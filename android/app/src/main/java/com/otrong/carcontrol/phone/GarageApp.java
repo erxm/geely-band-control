@@ -37,6 +37,9 @@ public final class GarageApp extends Application {
     private static final String DISPATCHED = "已发送命令";
     private static final String UNMAPPED = "请在手机核对银河小组件配置";
     private static final String VOICE_ENABLED = "miHomeVoiceEnabled";
+    private static final String WEAR_SERVICE_ENABLED = "wearServiceEnabled";
+    private static final String ARMED_CARD_ID = "armedCardId";
+    private static final String ARMED_BRAND = "armedBrand";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
     private static final String PHONE_THEME_KEY = "phoneTheme";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
@@ -140,6 +143,7 @@ public final class GarageApp extends Application {
         if (!prefs.contains("brand") && prefs.contains("widgetCards")) prefs.edit().putString("brand", "GALAXY").apply();
         widgets = createWidgets();
         link = new WearLink(this, main, this::onBandMessage, confirmations::disconnect, this::changed, this::note);
+        restoreControlAuthorization();
     }
 
     private GalaxyWidgets createWidgets() {
@@ -154,12 +158,14 @@ public final class GarageApp extends Application {
     boolean needsBrandSelection() { return !prefs.contains("brand"); }
 
     void selectBrand(BrandConfig selected) {
-        prefs.edit().putString("brand", selected.brand.name()).apply();
-        if (brand == selected) return;
+        if (brand == selected) {
+            prefs.edit().putString("brand", selected.brand.name()).apply();
+            return;
+        }
         disarm();
         voiceEnabled = false;
         voiceTestResult = "";
-        prefs.edit().putBoolean(VOICE_ENABLED, false).apply();
+        prefs.edit().putString("brand", selected.brand.name()).putBoolean(VOICE_ENABLED, false).apply();
         widgets.cancelRefresh("品牌已切换，请重新读取车况");
         widgets.setListening(false);
         main.removeCallbacks(controlTimeout);
@@ -177,7 +183,8 @@ public final class GarageApp extends Application {
 
     boolean isArmed() {
         GalaxyWidgets.Card card = widgets.primary();
-        return card != null && armedCardId == card.id;
+        return card != null && armedCardId == card.id
+                && (!brand.recognizedIconsOnly() || !(widgets.showsSetup(card) || widgets.showsUnavailable(card)));
     }
     boolean hasService() { return serviceRunning; }
     String lastResult() { return lastResult; }
@@ -347,7 +354,17 @@ public final class GarageApp extends Application {
         updateWidgetListening();
     }
 
+    boolean wearServiceEnabled() {
+        return prefs.getBoolean(WEAR_SERVICE_ENABLED, false);
+    }
+
+    void setWearServiceEnabled(boolean enabled) {
+        if (wearServiceEnabled() == enabled) return;
+        prefs.edit().putBoolean(WEAR_SERVICE_ENABLED, enabled).apply();
+    }
+
     void setService(boolean running) {
+        if (serviceRunning == running) return;
         serviceRunning = running;
         if (running) {
             link.start();
@@ -365,12 +382,26 @@ public final class GarageApp extends Application {
                 screenVisible, serviceRunning, voiceEnabled, isArmed()));
     }
 
+    private void restoreControlAuthorization() {
+        armedCardId = prefs.getInt(ARMED_CARD_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+        if (brand.brand.name().equals(prefs.getString(ARMED_BRAND, ""))) {
+            widgets.restore();
+            if (isArmed()) {
+                updateWidgetListening();
+                return;
+            }
+        }
+        disarm();
+    }
+
     void arm() {
         GalaxyWidgets.Card card = widgets.primary();
         boolean hasReady = card != null && widgets.controls().values().stream()
                 .anyMatch(GalaxyWidgets.Control::ready);
         if (ControlPolicy.canArm(card != null, hasReady)) {
             armedCardId = card.id;
+            prefs.edit().putInt(ARMED_CARD_ID, card.id).putString(ARMED_BRAND, brand.brand.name()).apply();
             appendEvent("车控授权已开启", "当前" + brand.name + "中号卡片", false);
             updateWidgetListening();
             changed();
@@ -385,6 +416,7 @@ public final class GarageApp extends Application {
         lynkAuthorization++;
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
+        prefs.edit().remove(ARMED_CARD_ID).remove(ARMED_BRAND).apply();
         appendEvent("车控授权已关闭", "车控与语音直控", false);
         updateWidgetListening();
         changed();
@@ -435,15 +467,7 @@ public final class GarageApp extends Application {
 
     private void onWidgetChange(int id) {
         if (brand == BrandConfig.LYNKCO) confirmations.clear();
-        GalaxyWidgets.Card card = widgets.primary();
-        if (brand.recognizedIconsOnly() && card != null && id == card.id
-                && (widgets.showsSetup(card) || widgets.showsUnavailable(card))) disarm();
-        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()) {
-            armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
-            confirmations.clear();
-            lynkAuthorization++;
-            updateWidgetListening();
-        }
+        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()) disarm();
         if (voiceConfirmation != null && !voiceTargetMatches(voiceConfirmation, control(voiceConfirmation.action()))) {
             clearVoiceConfirmation();
             appendEvent("米家语音确认已取消", "车控按钮已变化", true);

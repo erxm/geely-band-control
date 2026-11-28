@@ -741,7 +741,7 @@ class GalaxyWidgets {
         return Math.round(context.getResources().getDisplayMetrics().density * size);
     }
 
-    private void restore() {
+    void restore() {
         if (!cards.isEmpty()) return;
         try {
             JSONArray saved = new JSONArray(prefs.getString(cardsKey, "[]"));

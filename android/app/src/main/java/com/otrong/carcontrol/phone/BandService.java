@@ -15,7 +15,13 @@ public final class BandService extends Service {
     private static final int NOTIFICATION_ID = 1;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        GarageApp app = (GarageApp) getApplication();
         if (intent != null && STOP.equals(intent.getAction())) {
+            app.setWearServiceEnabled(false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (intent == null && !app.wearServiceEnabled()) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -36,11 +42,14 @@ public final class BandService extends Service {
                 .build();
         try {
             startForeground(NOTIFICATION_ID, notice);
-            ((GarageApp) getApplication()).setService(true);
         } catch (SecurityException denied) {
+            app.note("穿戴通信未启动", "请检查系统「附近设备」权限", true);
             stopSelf();
+            return START_NOT_STICKY;
         }
-        return START_NOT_STICKY;
+        app.setWearServiceEnabled(true);
+        app.setService(true);
+        return START_STICKY;
     }
 
     @Override public void onDestroy() {

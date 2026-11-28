@@ -207,6 +207,7 @@ public final class MainActivity extends Activity {
         boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
         batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
         updateVoiceControls();
+        if (app.wearServiceEnabled() && !app.hasService() && canConnectBluetooth()) startBandService();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -927,12 +928,12 @@ public final class MainActivity extends Activity {
 
     private void toggleService() {
         if (app.hasService()) {
+            app.setWearServiceEnabled(false);
             stopService(new Intent(this, BandService.class));
             return;
         }
         List<String> permissions = new ArrayList<>();
-        if (Build.VERSION.SDK_INT >= 31
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+        if (!canConnectBluetooth()) {
             permissions.add(Manifest.permission.BLUETOOTH_CONNECT);
         }
         if (Build.VERSION.SDK_INT >= 33
@@ -948,12 +949,16 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request != BLUETOOTH_REQUEST) return;
-        if (Build.VERSION.SDK_INT >= 31
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+        if (!canConnectBluetooth()) {
             toast("请在系统设置里允许连接附近设备");
             return;
         }
         startBandService();
+    }
+
+    private boolean canConnectBluetooth() {
+        return Build.VERSION.SDK_INT < 31
+                || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void startBandService() {
