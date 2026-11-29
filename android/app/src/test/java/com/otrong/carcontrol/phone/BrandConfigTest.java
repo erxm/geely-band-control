@@ -13,7 +13,7 @@ public final class BrandConfigTest {
         assertEquals(java.util.List.of("ll_car_control_1", "ll_car_control_2", "ll_car_control_3", "ll_car_control_4"),
                 zeekr.slots);
         assertEquals("iv_car_control_loading_4", zeekr.slot("ll_car_control_4").progress());
-        for (BrandConfig other : BrandConfig.OPTIONS) {
+        for (BrandConfig other : BrandConfig.options()) {
             if (other == zeekr) continue;
             assertNotEquals(other.hostId, zeekr.hostId);
             assertNotEquals(other.cardsKey, zeekr.cardsKey);

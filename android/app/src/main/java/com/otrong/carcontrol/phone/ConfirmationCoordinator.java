@@ -1,0 +1,176 @@
+package com.otrong.carcontrol.phone;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.SystemClock;
+
+/** Owns the v1 wearable tickets and the phone confirmation lifecycle. */
+final class ConfirmationCoordinator {
+    private static final int MI_HOME_NOTICE = 3;
+    private static final String MI_HOME_CHANNEL = "voice_control_confirmation";
+    private static final long MI_HOME_TIMEOUT_MS = 30_000;
+    private static final int OPPO_NOTICE = 4;
+    private static final String OPPO_CHANNEL = "oppo_voice_trial";
+
+    record Settings(boolean wearable, boolean voice) {}
+    record VoiceConfirmation(String id, BrandConfig.Brand brand, CarAction action, String targetKey,
+                             String title, LynkConfirmation toggle, long expiresAt) {}
+    record OppoPage(String id, BrandConfig.Brand brand, long expiresAt) {}
+
+    private final GarageApp app;
+    private final SharedPreferences prefs;
+    private final Handler main;
+    private final Confirmation wearable = new Confirmation();
+    private final Runnable miHomeTimeout = this::expireMiHome;
+    private final Runnable oppoTimeout = this::expireOppo;
+    private VoiceConfirmation miHome;
+    private OppoPage oppoPage;
+
+    ConfirmationCoordinator(GarageApp app, SharedPreferences prefs, Handler main) {
+        this.app = app;
+        this.prefs = prefs;
+        this.main = main;
+    }
+
+    String prepare(WearTransport.Session session, CarAction action, BrandAdapter.Target target) {
+        return wearable.prepare(session.confirmationKey(), action, target.key(), SystemClock.elapsedRealtime());
+    }
+
+    boolean consume(WearTransport.Session session, CarAction action, String token, String key) {
+        return wearable.consume(session.confirmationKey(), action, token, key, SystemClock.elapsedRealtime());
+    }
+
+    void cancel(WearTransport.Session session, String token) {
+        wearable.cancel(session.confirmationKey(), token);
+    }
+
+    void disconnect(WearTransport.Session session) {
+        wearable.disconnect(session.confirmationKey());
+    }
+
+    void clearWearable() { wearable.clear(); }
+
+    private String confirmationKey(CarAction action, BrandAdapter.Target target) {
+        String key = "confirm." + app.brand.brand.name() + "." + action.id;
+        if (app.brand != BrandConfig.LYNKCO) return key;
+        String function = target.lockState();
+        if (target.isLynkLock()) function = "车锁";
+        else if (target.isLynkWindow()) function = "车窗";
+        else if (target.isLynkTrunk()) function = "后备箱";
+        else if (function.isEmpty()) {
+            function = target.lynkIcon() == null ? target.fingerprint() : target.lynkIcon().category;
+        }
+        return key + "." + target.slot() + "." + function;
+    }
+
+    Settings confirmationSettings(CarAction action, BrandAdapter.Target target) {
+        String key = confirmationKey(action, target);
+        return new Settings(prefs.getBoolean(key + ".wearable", true), prefs.getBoolean(key + ".voice", false));
+    }
+
+    void setConfirmationSettings(CarAction action, BrandAdapter.Target shown, Settings settings) {
+        BrandAdapter.Control current = app.widgets.resolve().get(action);
+        if (current == null || current.target() == null || !current.target().key().equals(shown.key())) {
+            app.setResult("车控按钮已变化，请重新打开确认设置");
+            return;
+        }
+        String key = confirmationKey(action, shown);
+        if (confirmationSettings(action, shown).equals(settings)) return;
+        prefs.edit().putBoolean(key + ".wearable", settings.wearable())
+                .putBoolean(key + ".voice", settings.voice()).apply();
+        wearable.clear();
+        clearMiHome();
+        app.note("车控确认设置已保存", shown.title(), false);
+    }
+
+    VoiceConfirmation pendingMiHome() {
+        return miHome != null && SystemClock.elapsedRealtime() < miHome.expiresAt() ? miHome : null;
+    }
+
+    VoiceConfirmation currentMiHome() { return miHome; }
+
+    void requestMiHome(String id, CarAction action, BrandAdapter.Target target, String title,
+                       LynkConfirmation toggle) {
+        miHome = new VoiceConfirmation(id, app.brand.brand, action, target.key(), title, toggle,
+                SystemClock.elapsedRealtime() + MI_HOME_TIMEOUT_MS);
+        main.postDelayed(miHomeTimeout, MI_HOME_TIMEOUT_MS);
+        NotificationManager manager = app.getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled()) return;
+        manager.createNotificationChannel(new NotificationChannel(MI_HOME_CHANNEL, "米家语音车控确认",
+                NotificationManager.IMPORTANCE_HIGH));
+        Intent open = new Intent(app, MainActivity.class).setAction(MainActivity.SHOW_VOICE_CONFIRMATION)
+                .setData(Uri.fromParts("carcontrol-voice", id, null))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent intent = PendingIntent.getActivity(app, MI_HOME_NOTICE, open, PendingIntent.FLAG_IMMUTABLE);
+        manager.notify(MI_HOME_NOTICE, new Notification.Builder(app, MI_HOME_CHANNEL)
+                .setSmallIcon(R.drawable.ic_garage).setContentTitle("确认米家语音操作")
+                .setContentText(app.brand.name + " · " + title).setContentIntent(intent)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
+                .setTimeoutAfter(MI_HOME_TIMEOUT_MS).build());
+    }
+
+    void clearMiHome() {
+        if (miHome == null) return;
+        miHome = null;
+        main.removeCallbacks(miHomeTimeout);
+        app.getSystemService(NotificationManager.class).cancel(MI_HOME_NOTICE);
+    }
+
+    private void expireMiHome() {
+        clearMiHome();
+        app.setResult("米家语音确认已超时");
+    }
+
+    OppoPage pendingOppoPage() {
+        return oppoPage != null && oppoPage.brand() == app.brand.brand && SystemClock.elapsedRealtime() < oppoPage.expiresAt()
+                ? oppoPage : null;
+    }
+
+    void requestOppoPage(String id, long postedAt) {
+        long remaining = VoiceIngress.MAX_AGE_MS - (System.currentTimeMillis() - postedAt);
+        if (remaining <= 0) return;
+        clearOppoPage();
+        oppoPage = new OppoPage(id, app.brand.brand, SystemClock.elapsedRealtime() + remaining);
+        main.postDelayed(oppoTimeout, remaining);
+        NotificationManager manager = app.getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled()) return;
+        manager.createNotificationChannel(new NotificationChannel(OPPO_CHANNEL, "小布语音试点", NotificationManager.IMPORTANCE_DEFAULT));
+        Intent show = new Intent(app, MainActivity.class).setAction(MainActivity.SHOW_OPPO_CONFIRMATION)
+                .setData(Uri.fromParts("carcontrol-oppo", id, null))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent open = PendingIntent.getActivity(app, OPPO_NOTICE, show, PendingIntent.FLAG_IMMUTABLE);
+        try {
+            manager.notify(OPPO_NOTICE, new Notification.Builder(app, OPPO_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_garage).setContentTitle("小布语音试点")
+                    .setContentText("点按打开手机确认页").setContentIntent(open)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
+                    .setTimeoutAfter(remaining).build());
+        } catch (SecurityException denied) {
+            // The in-app entry remains available if notification permission is revoked.
+        }
+    }
+
+    void clearOppoPage() {
+        if (oppoPage == null) return;
+        oppoPage = null;
+        main.removeCallbacks(oppoTimeout);
+        app.getSystemService(NotificationManager.class).cancel(OPPO_NOTICE);
+    }
+
+    void acknowledgeOppoPage(OppoPage shown) {
+        if (shown != pendingOppoPage()) return;
+        clearOppoPage();
+        app.changed();
+    }
+
+    private void expireOppo() {
+        clearOppoPage();
+        app.changed();
+    }
+}

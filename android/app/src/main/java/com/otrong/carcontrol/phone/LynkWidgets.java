@@ -16,8 +16,8 @@ final class LynkWidgets extends GalaxyWidgets {
         SlotState(String wireValue) { this.wireValue = wireValue; }
     }
 
-    LynkWidgets(Context context, SharedPreferences prefs, Handler main, IntConsumer onChange) {
-        super(context, prefs, main, onChange, BrandConfig.LYNKCO);
+    LynkWidgets(Context context, SharedPreferences prefs, Handler main, IntConsumer onChange, BrandConfig config) {
+        super(context, prefs, main, onChange, config);
     }
 
     static Binding binding(WidgetTree.Button button) {

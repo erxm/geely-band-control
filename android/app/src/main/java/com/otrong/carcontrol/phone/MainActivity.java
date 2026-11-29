@@ -69,6 +69,7 @@ import java.util.Map;
 public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
     static final String SHOW_VOICE_CONFIRMATION = "com.garage.bandcontrol.SHOW_VOICE_CONFIRMATION";
+    static final String SHOW_OPPO_CONFIRMATION = "com.otrong.carcontrol.phone.SHOW_OPPO_CONFIRMATION";
     private static final int BG = Color.rgb(16, 22, 27);
     private static final int PANEL = Color.rgb(25, 35, 43);
     private static final int CONTROL = Color.rgb(35, 49, 59);
@@ -102,6 +103,8 @@ public final class MainActivity extends Activity {
     private TextView lynkIconStatus;
     private TextView batteryStatus;
     private TextView voiceStatus;
+    private Button oppoTrial;
+    private Button oppoConfirmation;
     private Button connection;
     private Button authorize;
     private Button addWidget;
@@ -141,20 +144,20 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseBrand() {
-        String[] names = BrandConfig.OPTIONS.stream().map(config -> config.name).toArray(String[]::new);
+        String[] names = BrandConfig.options().stream().map(config -> config.name).toArray(String[]::new);
         var choices = new ArrayAdapter<String>(dialogs.context(), android.R.layout.select_dialog_singlechoice, names) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 CheckedTextView row = (CheckedTextView) super.getView(position, convertView, parent);
-                showBrandIcon(row, BrandConfig.OPTIONS.get(position), 28);
+                showBrandIcon(row, BrandConfig.options().get(position), 28);
                 return row;
             }
         };
         dialogs.builder().setTitle("选择车辆品牌")
-                .setSingleChoiceItems(choices, BrandConfig.OPTIONS.indexOf(app.brand),
+                .setSingleChoiceItems(choices, BrandConfig.options().indexOf(app.brand),
                         (dialog, index) -> {
-                            if (pendingBind != NO_WIDGET) app.widgets.cancelBind(pendingBind);
+                            if (pendingBind != NO_WIDGET && app.widgets != null) app.widgets.cancelBind(pendingBind);
                             pendingBind = NO_WIDGET;
-                            app.selectBrand(BrandConfig.OPTIONS.get(index));
+                            app.selectBrand(BrandConfig.options().get(index));
                             dialog.dismiss();
                             recreate();
                         }).setCancelable(false).setPositiveButton("使用当前品牌", (dialog, which) -> {
@@ -207,6 +210,12 @@ public final class MainActivity extends Activity {
         boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
         batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
         updateVoiceControls();
+        OppoVoiceShortcut.sync(this, app.oppoEnabled());
+        Intent entry = getIntent();
+        if (entry != null && SHOW_OPPO_CONFIRMATION.equals(entry.getAction())) {
+            entry.setAction(null);
+            showOppoConfirmation(entry.getData() == null ? null : entry.getData().getSchemeSpecificPart());
+        }
         if (app.wearServiceEnabled() && !app.hasService() && canConnectBluetooth()) startBandService();
     }
 
@@ -247,7 +256,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout screen = column();
-        int horizontal = dp(app.widgets.screenPaddingDp());
+        int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
         screen.setPadding(horizontal, dp(14), horizontal, dp(24));
         if (Build.VERSION.SDK_INT >= 30) {
             layout.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -358,6 +367,10 @@ public final class MainActivity extends Activity {
         add(voicePanel, text(app.brand == BrandConfig.ZEEKR ? "极氪目前提供米家通知测试。"
                 : "无需手环或手表，开启「允许车控」与通知权限后，通过小爱触发米家场景即可控车。",
                 13, MUTED, false), 8);
+        oppoTrial = button("小布语音试点", this::showOppoTrial);
+        add(voicePanel, oppoTrial, 10);
+        oppoConfirmation = button("查看小布确认请求", () -> showOppoConfirmation(null));
+        add(voicePanel, oppoConfirmation, 8);
         add(screen, voicePanel, 12);
 
         LinearLayout backgroundPanel = panel();
@@ -550,7 +563,7 @@ public final class MainActivity extends Activity {
         vehicleNameText.setContentDescription(app.vehicleName() + "，修改名称");
         bandDisplayButton.setText("手环布局 · " + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
         hapticsToggle.setChecked(app.wearableHaptics());
-        GalaxyWidgets.Card card = app.widgets.primary();
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         showWidget(card);
         String link = app.link.status();
         String compact = WearDiagnostics.compactLinkStatus(link, app.hasService());
@@ -569,13 +582,14 @@ public final class MainActivity extends Activity {
         controlPanel.setVisibility(card == null ? View.GONE : View.VISIBLE);
         if (card == null) {
             phoneConfirmation.setVisibility(View.GONE);
-            boolean hasProvider = app.widgets.isProviderInstalled();
-            setupStatus.setText(hasProvider ? "授权添加后，同步卡片车况和四个车控按钮。"
+            boolean hasProvider = app.widgets != null && app.widgets.probe();
+            setupStatus.setText(app.needsBrandSelection() ? "请先选择车辆品牌"
+                    : hasProvider ? "授权添加后，同步卡片车况和四个车控按钮。"
                     : "请先安装并登录" + app.brand.appName + " App。");
             addWidget.setEnabled(hasProvider && pendingBind == NO_WIDGET);
             return;
         }
-        updateBandControls(app.widgets.controls());
+        updateBandControls(app.widgets.resolve());
         if (app.widgets.showsUnavailable(card)) {
             mappingStatus.setText("当前车辆不支持远程控制");
         } else if (app.brand.recognizedIconsOnly() && app.widgets.showsSetup(card)) {
@@ -590,7 +604,9 @@ public final class MainActivity extends Activity {
         String permission = !MiHomeNotificationListener.hasAccess(this) ? "待授权通知权限"
                 : app.voiceListenerConnected() ? "通知已就绪" : "正在连接通知服务";
         voiceStatus.setText((enabled ? "已开启" : "已关闭") + " · " + permission);
-
+        oppoTrial.setEnabled(!app.needsBrandSelection());
+        oppoConfirmation.setVisibility(app.oppoEnabled() && app.actions.confirmations.pendingOppoPage() != null
+                ? View.VISIBLE : View.GONE);
     }
 
     private void updateLogs() {
@@ -668,6 +684,68 @@ public final class MainActivity extends Activity {
         } catch (ActivityNotFoundException unavailable) {
             toast("请在系统设置中搜索通知使用权");
         }
+    }
+
+    private void showOppoTrial() {
+        if (app.needsBrandSelection()) return;
+        BrandConfig selected = app.brand;
+        boolean enabled = app.oppoEnabled();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = column();
+        content.setPadding(dp(24), dp(4), dp(24), dp(12));
+        scroll.addView(content);
+        String state = enabled ? "已为" + selected.name + "启用" : "当前品牌未启用";
+        add(content, text(state + " · 连接测试与手机确认页", 15, INK, true), 0);
+        if (enabled) {
+            String dependency = !ModuleRegistry.Voice.OPPO.isInstalled(this) ? "未检测到小布指令应用"
+                    : !MiHomeNotificationListener.hasAccess(this) ? "待授权通知使用权"
+                    : app.voiceListenerConnected() ? "通知监听已连接" : "正在连接通知服务";
+            add(content, text(dependency, 14, MUTED, false), 6);
+            add(content, text("如系统支持发送固定文本通知，请把对应指令码完整填入通知字段。"
+                    + "支持应用捷径的桌面也可打开确认页。", 14, MUTED, false), 6);
+            if (!app.oppoTestResult().isEmpty()) add(content, text(app.oppoTestResult(), 14, INK, false), 6);
+            add(content, button("通知使用权", this::openNotificationAccess), 10);
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                add(content, button("允许确认提醒", () -> {
+                    if (app.oppoEnabled()) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                            VOICE_NOTIFICATIONS_REQUEST);
+                }), 6);
+            }
+            add(content, button("复制 TEST 指令码", () -> copyOppoCommand(selected, OppoVoiceAdapter.TEST)), 6);
+            add(content, button("复制确认页指令码", () -> copyOppoCommand(selected, OppoVoiceAdapter.OPEN_CONFIRMATION)), 6);
+        }
+        AlertDialog.Builder dialog = dialogs.builder().setTitle("小布语音试点").setView(scroll)
+                .setNegativeButton("关闭", null)
+                .setPositiveButton(enabled ? "停用" : "为当前品牌启用", (ignored, which) -> {
+                    if (app.brand != selected) return;
+                    app.setOppoEnabled(!enabled);
+                    OppoVoiceShortcut.sync(this, app.oppoEnabled());
+                    showOppoTrial();
+                });
+        if (enabled) dialog.setNeutralButton("打开确认页", (ignored, which) -> showOppoConfirmation(null));
+        dialog.show();
+    }
+
+    private void copyOppoCommand(BrandConfig selected, String action) {
+        if (selected != app.brand || !app.oppoEnabled()) return;
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null) return;
+        clipboard.setPrimaryClip(ClipData.newPlainText("小布指令码", selected.namespace + ":" + action));
+        toast("已复制指令码");
+    }
+
+    private void showOppoConfirmation(String id) {
+        android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
+        if (!app.oppoEnabled() || keyguard == null || keyguard.isDeviceLocked()) return;
+        ConfirmationCoordinator.OppoPage pending = app.actions.confirmations.pendingOppoPage();
+        boolean requested = pending != null && (id == null || id.equals(pending.id()));
+        dialogs.builder().setTitle("车控确认页")
+                .setMessage(app.brand.name + " · " + (requested ? "已收到小布的确认页请求。" : "请核对当前车辆品牌。")
+                        + "\n如需操作车辆，请在品牌官方 App 完成。")
+                .setPositiveButton("完成核对", (dialog, which) -> {
+                    if (requested) app.actions.confirmations.acknowledgeOppoPage(pending);
+                }).show();
     }
 
     private void showVoiceCommands() {
@@ -763,17 +841,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void updateBandControls(Map<CarAction, GalaxyWidgets.Control> controls) {
+    private void updateBandControls(Map<CarAction, BrandAdapter.Control> controls) {
         boolean armed = app.isArmed();
-        boolean hasReady = controls.values().stream().anyMatch(GalaxyWidgets.Control::ready);
+        boolean hasReady = controls.values().stream().anyMatch(BrandAdapter.Control::ready);
         mappingStatus.setText(app.brand == BrandConfig.LYNKCO
                 ? "已同步 " + controls.size() + " 个功能"
                 : "功能已同步 · " + controls.size() + "/" + app.brand.slots.size());
         List<String> recognized = new ArrayList<>();
         if (app.brand == BrandConfig.LYNKCO) {
-            for (GalaxyWidgets.Control control : controls.values()) {
+            for (BrandAdapter.Control control : controls.values()) {
                 if (control.target() == null) continue;
-                LynkWidgetIcons.Kind icon = control.target().button().lynkIcon();
+                LynkWidgetIcons.Kind icon = control.target().lynkIcon();
                 if (icon != null && !recognized.contains(icon.label())) recognized.add(icon.label());
             }
         }
@@ -790,18 +868,18 @@ public final class MainActivity extends Activity {
         liveControl.setEnabled(armed || hasReady);
         confirmationSettings.setVisibility(controls.values().stream().anyMatch(control -> control.target() != null)
                 ? View.VISIBLE : View.GONE);
-        voiceConfirmation.setVisibility(app.pendingVoiceConfirmation() != null ? View.VISIBLE : View.GONE);
-        phoneConfirmation.setVisibility(app.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
+        voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);
+        phoneConfirmation.setVisibility(app.actions.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
     }
 
     private void showControlConfirmationSettings() {
-        List<Map.Entry<CarAction, GalaxyWidgets.Control>> controls = new ArrayList<>(app.widgets.controls().entrySet());
+        List<Map.Entry<CarAction, BrandAdapter.Control>> controls = new ArrayList<>(app.widgets.resolve().entrySet());
         controls.removeIf(entry -> entry.getValue().target() == null);
         String[] labels = controls.stream().map(entry -> {
-            GalaxyWidgets.Target target = entry.getValue().target();
+            BrandAdapter.Target target = entry.getValue().target();
             String action = app.brand == BrandConfig.LYNKCO ? target.lynkShortLabel() : entry.getKey().label;
-            GarageApp.ConfirmationSettings settings = app.confirmationSettings(entry.getKey(), target);
-            String voice = app.hasVoiceCommand(entry.getKey(), target)
+            ConfirmationCoordinator.Settings settings = app.actions.confirmations.confirmationSettings(entry.getKey(), target);
+            String voice = app.actions.hasVoiceCommand(entry.getKey(), target)
                     ? " · 米家语音" + (settings.voice() ? "确认" : "直控") : "";
             return action + "\n穿戴端" + (settings.wearable() ? "确认" : "直控") + voice;
         }).toArray(String[]::new);
@@ -811,9 +889,9 @@ public final class MainActivity extends Activity {
         }).setNegativeButton("关闭", null).show();
     }
 
-    private void editControlConfirmation(CarAction action, GalaxyWidgets.Target target) {
-        boolean voiceAvailable = app.hasVoiceCommand(action, target);
-        GarageApp.ConfirmationSettings initial = app.confirmationSettings(action, target);
+    private void editControlConfirmation(CarAction action, BrandAdapter.Target target) {
+        boolean voiceAvailable = app.actions.hasVoiceCommand(action, target);
+        ConfirmationCoordinator.Settings initial = app.actions.confirmations.confirmationSettings(action, target);
         LinearLayout fields = column();
         fields.setPadding(dp(24), dp(4), dp(24), dp(8));
         Switch wearable = styledSwitch("手环和手表二次确认");
@@ -835,8 +913,8 @@ public final class MainActivity extends Activity {
         dialogs.builder().setTitle(title + "二次确认").setView(fields)
                 .setNegativeButton("取消", null).setPositiveButton("保存", (dialog, which) -> {
                     boolean confirmVoice = voiceAvailable ? voice.isChecked() : initial.voice();
-                    app.setConfirmationSettings(action, target,
-                            new GarageApp.ConfirmationSettings(wearable.isChecked(), confirmVoice));
+                    app.actions.confirmations.setConfirmationSettings(action, target,
+                            new ConfirmationCoordinator.Settings(wearable.isChecked(), confirmVoice));
                     if (voiceAvailable && confirmVoice && !initial.voice() && Build.VERSION.SDK_INT >= 33
                             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, VOICE_NOTIFICATIONS_REQUEST);
@@ -856,7 +934,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showVoiceConfirmation(String id) {
-        GarageApp.VoiceConfirmation pending = app.pendingVoiceConfirmation();
+        ConfirmationCoordinator.VoiceConfirmation pending = app.actions.confirmations.pendingMiHome();
         if (pending == null || (id != null && !id.equals(pending.id()))) {
             Toast.makeText(this, "米家语音确认已失效", Toast.LENGTH_SHORT).show();
             return;
@@ -864,15 +942,15 @@ public final class MainActivity extends Activity {
         if (voiceConfirmationDialog != null) voiceConfirmationDialog.dismiss();
         voiceConfirmationDialog = dialogs.builder().setTitle("确认米家语音操作")
                 .setMessage(app.brand.name + " · " + pending.title())
-                .setNegativeButton("取消指令", (dialog, which) -> app.respondToVoiceConfirmation(pending, false))
-                .setPositiveButton("确认执行", (dialog, which) -> app.respondToVoiceConfirmation(pending, true))
+                .setNegativeButton("取消指令", (dialog, which) -> app.actions.respondToVoiceConfirmation(pending, false))
+                .setPositiveButton("确认执行", (dialog, which) -> app.actions.respondToVoiceConfirmation(pending, true))
                 .show();
     }
 
     private void showOfficialConfirmation() {
         if (officialDialog != null && officialDialog.isShowing()) return;
-        GalaxyWidgets.Card card = app.phoneConfirmationCard();
-        WidgetTree.OfficialConfirmation prompt = app.widgets.officialConfirmation(card);
+        GalaxyWidgets.Card card = app.actions.phoneConfirmationCard();
+        WidgetTree.OfficialConfirmation prompt = card == null ? null : app.widgets.officialConfirmation(card);
         if (prompt == null) {
             toast("请打开" + app.brand.appName + "查看当前操作");
             return;
@@ -882,8 +960,8 @@ public final class MainActivity extends Activity {
                 .setTitle(prompt.title())
                 .setMessage("由银河官方小组件请求确认。".replace("银河", app.brand.name))
                 .setNeutralButton("返回", null)
-                .setNegativeButton("取消", (dialog, which) -> app.respondOnPhone(card, prompt, revision, false))
-                .setPositiveButton("确认", (dialog, which) -> app.respondOnPhone(card, prompt, revision, true))
+                .setNegativeButton("取消", (dialog, which) -> app.actions.respondOnPhone(card, prompt, revision, false))
+                .setPositiveButton("确认", (dialog, which) -> app.actions.respondOnPhone(card, prompt, revision, true))
                 .show();
     }
 
@@ -1293,7 +1371,7 @@ public final class MainActivity extends Activity {
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
             if (app.widgets.showsSetup(card)) return;
-            VehicleStatus reading = app.widgets.vehicle();
+            VehicleStatus reading = app.widgets.read();
             StringBuilder label = new StringBuilder("银河官方小组件".replace("银河", app.brand.name));
             if (reading.totalKm() != null) label.append("，总续航 ").append(reading.totalKm()).append(" 公里");
             if (reading.electricKm() != null) label.append("，纯电 ").append(reading.electricKm()).append(" 公里");

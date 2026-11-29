@@ -24,15 +24,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-final class XiaomiLink {
-    interface Receiver {
-        void onMessage(String node, byte[] data);
-    }
-
-    interface DiagnosticSink {
-        void log(String title, String detail, boolean warning);
-    }
-
+final class XiaomiLink implements WearTransport {
     private static final String TAG = "XiaomiLink";
     private static final String SERVICE_ACTION = "com.xiaomi.wearable.XMS_WEARABLE_SERVICE";
     private static final String MI_HEALTH_PACKAGE = "com.mi.health";
@@ -46,7 +38,7 @@ final class XiaomiLink {
     private final Runnable onChange;
     private final DiagnosticSink diagnostics;
     private final Set<String> connected = new HashSet<>();
-    private final Set<String> listening = new HashSet<>();
+    private final java.util.Map<String, Object> listening = new java.util.HashMap<>();
     private final Set<String> permissionNeeded = new HashSet<>();
     private final Set<String> registering = new HashSet<>();
     private final Set<String> checkedWearApp = new HashSet<>();
@@ -63,6 +55,14 @@ final class XiaomiLink {
         @Override public void onServiceDisconnected() {
             main.post(() -> {
                 if (!active) return;
+                generation++;
+                for (String node : connected) onDisconnect.accept(node);
+                connected.clear();
+                listening.clear();
+                registering.clear();
+                checkedWearApp.clear();
+                permissionNeeded.clear();
+                cancelAuthorizationWait();
                 lastPollResult = pollSequence;
                 connectedDevices = List.of();
                 setStatus("等待小米运动健康连接");
@@ -105,11 +105,11 @@ final class XiaomiLink {
         this.preferBluetoothWatch = prefer;
     }
 
-    String status() {
+    @Override public String status() {
         return status;
     }
 
-    List<String> connectedDevices() {
+    @Override public List<String> connectedDevices() {
         return connectedDevices;
     }
 
@@ -198,7 +198,22 @@ final class XiaomiLink {
         setStatus("设备授权未完成：" + detail);
     }
 
-    void start() {
+    @Override public Availability probe() {
+        PackageManager pm = context.getPackageManager();
+        String miHealthVersion = packageVersion(pm, MI_HEALTH_PACKAGE);
+        String resolvedPackage = resolveWearableServicePackage(pm);
+        if (resolvedPackage.isEmpty()) {
+            environmentSummary = "未解析到穿戴服务 (小米运动健康: " + miHealthVersion + ")";
+            diagnostics.log("未检测到小米通信服务",
+                    "未解析到 " + SERVICE_ACTION + "（小米运动健康版本: " + miHealthVersion + "）", true);
+            return Availability.MISSING_DEPENDENCY;
+        }
+        environmentSummary = "服务包 " + resolvedPackage + " · 小米运动健康 " + miHealthVersion;
+        diagnostics.log("检测到小米通信环境", environmentSummary, false);
+        return Availability.READY;
+    }
+
+    @Override public void connect() {
         if (active) return;
         active = true;
         generation++;
@@ -206,7 +221,8 @@ final class XiaomiLink {
         lastCheckError = "";
         lastNodeSignature = "";
         emptyNodesLogged = false;
-        environmentSummary = inspectWearableService();
+        // Keep the existing SDK reconnect behavior even if the initial package probe fails.
+        probe();
         setStatus("正在连接小米运动健康");
         try {
             messages = Wearable.getMessageApi(context);
@@ -225,8 +241,7 @@ final class XiaomiLink {
         }
     }
 
-    void stop() {
-        if (!active) return;
+    @Override public void close() {
         active = false;
         generation++;
         main.removeCallbacks(poll);
@@ -238,18 +253,28 @@ final class XiaomiLink {
             }
             serviceListenerRegistered = false;
         }
-        for (String id : listening) messages.removeListener(id);
+        for (String id : listening.keySet()) {
+            try {
+                messages.removeListener(id);
+            } catch (RuntimeException unavailable) {
+                Log.w(TAG, "Unable to remove wearable listener", unavailable);
+            }
+        }
         listening.clear();
         connected.clear();
         permissionNeeded.clear();
         registering.clear();
         checkedWearApp.clear();
+        messages = null;
+        nodes = null;
+        auth = null;
+        serviceApi = null;
         connectedDevices = List.of();
         setStatus("通信服务未启动");
     }
 
-    void send(String node, String text, Consumer<String> onFailure) {
-        if (!active || !listening.contains(node)) {
+    @Override public void send(String node, String text, Consumer<String> onFailure) {
+        if (!active || !listening.containsKey(node)) {
             onFailure.accept("not_connected");
             return;
         }
@@ -263,20 +288,6 @@ final class XiaomiLink {
         } catch (RuntimeException unavailable) {
             onFailure.accept(WearDiagnostics.describeSdkError(unavailable));
         }
-    }
-
-    private String inspectWearableService() {
-        PackageManager pm = context.getPackageManager();
-        String miHealthVersion = packageVersion(pm, MI_HEALTH_PACKAGE);
-        String resolvedPackage = resolveWearableServicePackage(pm);
-        if (resolvedPackage.isEmpty()) {
-            diagnostics.log("未检测到小米通信服务",
-                    "未解析到 " + SERVICE_ACTION + "（小米运动健康版本: " + miHealthVersion + "）", true);
-            return "未解析到穿戴服务 (小米运动健康: " + miHealthVersion + ")";
-        }
-        String summary = "服务包 " + resolvedPackage + " · 小米运动健康 " + miHealthVersion;
-        diagnostics.log("检测到小米通信环境", summary, false);
-        return summary;
     }
 
     private static String packageVersion(PackageManager pm, String packageName) {
@@ -355,7 +366,7 @@ final class XiaomiLink {
         }
         connected.clear();
         connected.addAll(current);
-        for (String previous : new HashSet<>(listening)) {
+        for (String previous : new HashSet<>(listening.keySet())) {
             if (!current.contains(previous)) {
                 messages.removeListener(previous);
                 listening.remove(previous);
@@ -383,7 +394,7 @@ final class XiaomiLink {
             diagnostics.log("发现已连接小米设备", signature, false);
         }
         for (String id : current) {
-            if (listening.contains(id) || (authorizing && permissionNeeded.contains(id)) || !registering.add(id)) continue;
+            if (listening.containsKey(id) || (authorizing && permissionNeeded.contains(id)) || !registering.add(id)) continue;
             auth.checkPermission(id, Permission.DEVICE_MANAGER).addOnSuccessListener(granted -> main.post(() -> {
                 registering.remove(id);
                 if (!active || generation != requestGeneration || !connected.contains(id)) return;
@@ -421,20 +432,22 @@ final class XiaomiLink {
     }
 
     private void register(String id, int requestGeneration) {
-        if (!listening.add(id)) return;
+        Object session = new Object();
+        if (listening.putIfAbsent(id, session) != null) return;
         checkWearAppInstalled(id, requestGeneration);
         messages.addListener(id, (device, data) -> main.post(() -> {
             if (!active || generation != requestGeneration || !connected.contains(id)
-                    || !listening.contains(id) || !id.equals(device)) return;
+                    || listening.get(id) != session || !id.equals(device)) return;
             setStatus("已收到手环消息");
             receiver.onMessage(id, data);
         })).addOnSuccessListener(value -> main.post(() -> {
-            if (active && generation == requestGeneration && !status.equals("已收到手环消息")) {
+            if (active && generation == requestGeneration && listening.get(id) == session
+                    && !status.equals("已收到手环消息")) {
                 setStatus("手环已连接，等待打开腕上车控");
             }
         })).addOnFailureListener(error -> main.post(() -> {
-            if (!active || generation != requestGeneration) return;
-            listening.remove(id);
+            if (!active || generation != requestGeneration || !listening.remove(id, session)) return;
+            onDisconnect.accept(id);
             String detail = WearDiagnostics.describeSdkError(error);
             Log.w(TAG, "addListener failed: " + detail, error);
             diagnostics.log("消息监听注册失败", detail, true);

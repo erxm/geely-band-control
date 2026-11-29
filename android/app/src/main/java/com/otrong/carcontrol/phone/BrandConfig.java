@@ -12,7 +12,6 @@ final class BrandConfig {
     static final BrandConfig LYNKCO = new BrandConfig(Brand.LYNKCO);
     static final BrandConfig GEELY = new BrandConfig(Brand.GEELY);
     static final BrandConfig ZEEKR = new BrandConfig(Brand.ZEEKR);
-    static final List<BrandConfig> OPTIONS = List.of(GALAXY, LYNKCO, GEELY, ZEEKR);
     final Brand brand;
     final String name;
     final String appName;
@@ -152,7 +151,9 @@ final class BrandConfig {
     boolean recognizedIconsOnly() { return this == GEELY || this == ZEEKR; }
 
     Slot slot(String container) { return slotModels.stream().filter(slot -> slot.container().equals(container)).findFirst().orElse(null); }
+    static List<BrandConfig> options() { return ModuleRegistry.BRAND_CONFIGS; }
+
     static BrandConfig fromId(String id) {
-        return OPTIONS.stream().filter(config -> config.brand.name().equals(id)).findFirst().orElse(GALAXY);
+        return options().stream().filter(config -> config.brand.name().equals(id)).findFirst().orElse(GALAXY);
     }
 }

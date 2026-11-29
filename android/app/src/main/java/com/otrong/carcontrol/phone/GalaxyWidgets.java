@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
 
-class GalaxyWidgets {
+class GalaxyWidgets implements BrandAdapter {
     static final int BIND_REQUEST = 71;
     static final int CONFIGURE_REQUEST = 72;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
@@ -42,59 +42,6 @@ class GalaxyWidgets {
         boolean matches(WidgetTree.Button button) {
             return slot.equals(button.slot()) && fingerprint.equals(button.fingerprint())
                     && (mark == null || mark.matches(button.slot(), button.fingerprint(), button.label()));
-        }
-    }
-
-    record Target(int cardId, WidgetTree.Button button, String title, String lockState, ControlDirection direction) {
-        String key() {
-            return cardId + ":" + button.slot() + ":" + button.fingerprint() + ":" + direction + ":" + title;
-        }
-
-        boolean isLynkWindow() {
-            if (!lockState.isEmpty()) return "车窗微开".equals(lockState) || "车窗全开".equals(lockState);
-            return button.lynkIcon() != null && "车窗".equals(button.lynkIcon().category);
-        }
-
-        boolean isLynkLock() {
-            if (!lockState.isEmpty()) return "锁".equals(lockState);
-            return button.lynkIcon() != null && "车锁".equals(button.lynkIcon().category);
-        }
-
-        boolean isLynkTrunk() {
-            if (!lockState.isEmpty()) return "后备箱".equals(lockState);
-            return button.lynkIcon() == LynkWidgetIcons.Kind.TRUNK;
-        }
-
-        String lynkShortLabel() {
-            String category = lockState;
-            LynkWidgetIcons.Kind icon = button.lynkIcon();
-            if (category.isEmpty() && icon != null) {
-                category = switch (icon) {
-                    case WINDOW_VENT -> "车窗微开";
-                    case WINDOW_OPEN -> "车窗全开";
-                    default -> icon.category;
-                };
-            }
-            return switch (category) {
-                case "锁", "车锁" -> direction == ControlDirection.LOCK ? "上锁"
-                        : direction == ControlDirection.UNLOCK ? "解锁" : "车锁";
-                case "车窗微开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗微开";
-                case "车窗全开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗全开";
-                case "快速降温" -> "快降温";
-                case "快速升温" -> "快升温";
-                case "车窗", "发动机", "天窗", "后备箱", "寻车", "充电口" -> category;
-                default -> "";
-            };
-        }
-    }
-
-    record Control(Target target, String blockedReason, String slotState, String slotLabel) {
-        Control(Target target, String blockedReason) {
-            this(target, blockedReason, "", "");
-        }
-
-        boolean ready() {
-            return blockedReason.isEmpty();
         }
     }
 
@@ -224,7 +171,9 @@ class GalaxyWidgets {
         listening = active;
     }
 
-    boolean isProviderInstalled() {
+    @Override public BrandConfig config() { return config; }
+
+    @Override public boolean probe() {
         return provider() != null;
     }
 
@@ -369,7 +318,7 @@ class GalaxyWidgets {
         return true;
     }
 
-    VehicleStatus vehicle() {
+    @Override public VehicleStatus read() {
         Card card = primary();
         return card == null ? VehicleStatus.EMPTY : card.latest;
     }
@@ -401,10 +350,11 @@ class GalaxyWidgets {
         }
         layoutForScan(card);
         Map<String, CarImage.Packaged> extracted = new LinkedHashMap<>();
+        List<WidgetTree.Button> buttons = buttons(card);
         for (Map.Entry<CarAction, Control> entry : controls.entrySet()) {
-            Control control = entry.getValue();
-            Target target = control == null ? null : control.target();
-            View iconView = target == null ? null : target.button().iconView();
+            Target target = entry.getValue().target();
+            WidgetTree.Button button = target == null ? null : findButton(buttons, target);
+            View iconView = button == null ? null : button.iconView();
             if (iconView == null) continue;
             CarImage.Packaged icon = ControlIcons.extract(iconView, themeDay);
             if (icon == null) continue;
@@ -473,10 +423,10 @@ class GalaxyWidgets {
         }
     }
 
-    Map<CarAction, Control> controls() {
+    @Override public Map<CarAction, Control> resolve() {
         Card card = primary();
         if (card == null || !hasNormalLayout(card)) return Collections.emptyMap();
-        if (config == BrandConfig.LYNKCO) return lynkControls(card);
+        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) return lynkControls(card);
         Map<CarAction, Control> result = new LinkedHashMap<>();
         boolean loading = tree.loading(card.view);
         if (loading || tree.confirmationVisible(card.view)) {
@@ -513,7 +463,7 @@ class GalaxyWidgets {
                 if (direction == null) blockedReason = "请在手机核对" + action.label + "开关状态";
                 else title = (direction == ControlDirection.OPEN ? "开启" : "关闭") + action.label;
             }
-            Target target = new Target(card.id, button, title, lockState, direction);
+            Target target = target(card, button, title, lockState, direction);
             boolean unknown = !blockedReason.isEmpty()
                     && (action == CarAction.LOCK || action.isWindow() || action.isSwitch())
                     && direction == null;
@@ -574,7 +524,7 @@ class GalaxyWidgets {
             String title = mark != null
                     ? action.label + " · 车主标记：" + category + (direction == null ? " · 请核对方向" : " · " + direction.id)
                     : button.lynkIcon() == null ? action.label : button.lynkIcon().label() + " · 请核对方向";
-            Target target = new Target(card.id, button, title, category, direction);
+            Target target = target(card, button, title, category, direction);
             String label = target.lynkShortLabel();
             if (label.isEmpty()) card.lynkSlotLabels.remove(slot);
             else card.lynkSlotLabels.put(slot, label);
@@ -582,6 +532,28 @@ class GalaxyWidgets {
         }
         card.lastMapped = mapped;
         return result;
+    }
+
+    private Target target(Card card, WidgetTree.Button button, String title, String state, ControlDirection direction) {
+        return new Target(config.brand, card.id, card.view.revision, button.slot(), button.fingerprint(),
+                title, state, direction, button.lynkIcon());
+    }
+
+    private static WidgetTree.Button findButton(List<WidgetTree.Button> buttons, Target target) {
+        for (WidgetTree.Button button : buttons) {
+            if (button.role().isEmpty() && target.slot().equals(button.slot())
+                    && target.fingerprint().equals(button.fingerprint())) return button;
+        }
+        return null;
+    }
+
+    boolean clickAuthorizedControl(CarAction action, Target authorized) {
+        Card card = primary();
+        if (card == null || card.id != authorized.cardId() || card.view.revision != authorized.revision()) return false;
+        Control current = resolve().get(action);
+        if (current == null || !current.ready() || !authorized.equals(current.target())) return false;
+        WidgetTree.Button button = findButton(buttons(card), authorized);
+        return button != null && button.view().performClick();
     }
 
     void refresh(RefreshResult result) {
@@ -697,12 +669,12 @@ class GalaxyWidgets {
         }
     }
 
-    int screenPaddingDp() {
+    static int screenPaddingDp(Context context) {
         return Math.min(20, Math.max(4, (context.getResources().getConfiguration().screenWidthDp - 330) / 2));
     }
 
     private int widthDp() {
-        return Math.max(1, context.getResources().getConfiguration().screenWidthDp - 2 * screenPaddingDp());
+        return Math.max(1, context.getResources().getConfiguration().screenWidthDp - 2 * screenPaddingDp(context));
     }
 
     private Bundle widgetOptions() {

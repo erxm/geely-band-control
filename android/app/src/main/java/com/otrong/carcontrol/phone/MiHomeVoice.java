@@ -1,16 +1,8 @@
 package com.otrong.carcontrol.phone;
 
-import java.util.EnumMap;
-import java.util.LinkedHashSet;
-import java.util.Map;
-import java.util.Set;
-
-final class MiHomeVoice {
+final class MiHomeVoice implements VoiceAdapter {
     static final String PACKAGE = "com.xiaomi.smarthome";
     private static final String[] FIELDS = {"正文", "展开正文", "标题"};
-    static final long MAX_AGE_MS = 30_000;
-    static final long CONTROL_REPEAT_MS = 5_000;
-    private static final int RECENT_LIMIT = 64;
 
     enum Command {
         TEST(null, "测试", null),
@@ -86,13 +78,7 @@ final class MiHomeVoice {
         return command.action;
     }
 
-    enum Admission { ACCEPTED, STALE, DUPLICATE }
-
     record Match(Command command, String field) {}
-    private record Notice(String key, long postedAt) {}
-
-    private final Set<Notice> notices = new LinkedHashSet<>();
-    private final Map<Command, Long> nextControlAt = new EnumMap<>(Command.class);
 
     static boolean isSource(String packageName) { return PACKAGE.equals(packageName); }
 
@@ -105,28 +91,47 @@ final class MiHomeVoice {
         Match match = null;
         for (int index = 0; index < values.length; index++) {
             CharSequence value = values[index];
+            if (value == null) continue;
+            String textField = value.toString();
+            int separator = textField.indexOf(':');
+            if (separator < 0) continue;
+            String fieldNamespace = textField.substring(0, separator);
+            String action = textField.substring(separator + 1);
             Command command = null;
             for (Command candidate : Command.values()) {
-                if (value != null && (namespace + ":" + candidate.name()).contentEquals(value)) command = candidate;
+                if (candidate.name().equals(action)) {
+                    command = candidate;
+                    break;
+                }
             }
-            if (command != null && !enabled(namespace, command)) return null;
             if (command == null) continue;
+            if (!namespace.equals(fieldNamespace)) {
+                if (BrandConfig.options().stream().anyMatch(brand -> brand.namespace.equals(fieldNamespace))) return null;
+                continue;
+            }
+            if (!enabled(namespace, command)) return null;
             if (match == null) match = new Match(command, FIELDS[index]);
             else if (match.command() != command) return null;
         }
         return match;
     }
 
-    Admission receive(String key, long postedAt, long now, long elapsed, Command command) {
-        long age = now - postedAt;
-        if (postedAt <= 0 || age < 0 || age > MAX_AGE_MS) return Admission.STALE;
-        notices.removeIf(notice -> now - notice.postedAt() > MAX_AGE_MS);
-        if (!notices.add(new Notice(key, postedAt))) return Admission.DUPLICATE;
-        if (notices.size() > RECENT_LIMIT) notices.remove(notices.iterator().next());
-        if (command.action != null) {
-            if (elapsed < nextControlAt.getOrDefault(command, 0L)) return Admission.DUPLICATE;
-            nextControlAt.put(command, elapsed + CONTROL_REPEAT_MS);
-        }
-        return Admission.ACCEPTED;
+    static LynkConfirmation toggle(Command command) {
+        return switch (command) {
+            case WINDOW_TOGGLE -> LynkConfirmation.WINDOW_TOGGLE;
+            case LOCK_TOGGLE -> LynkConfirmation.LOCK_TOGGLE;
+            case TRUNK_TOGGLE -> LynkConfirmation.TRUNK_TOGGLE;
+            default -> null;
+        };
+    }
+
+    @Override public Proposal parse(BrandConfig brand, Notice notice) {
+        if (!isSource(notice.sourcePackage())) return null;
+        Match match = match(brand.namespace, notice.text(), notice.bigText(), notice.title());
+        if (match == null) return null;
+        Command command = match.command();
+        return new Proposal(ModuleRegistry.Voice.MI_HOME, brand.namespace, command == Command.TEST ? Kind.TEST : Kind.CONTROL,
+                action(brand.namespace, command), command.requiredDirection, toggle(command), command.label, match.field(),
+                notice.postedAt());
     }
 }
