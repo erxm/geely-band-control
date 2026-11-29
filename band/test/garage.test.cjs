@@ -738,6 +738,58 @@ test('layout keeps two columns for round and square displays and one for tall di
   assert.equal(start().page.layoutProfile, 'square')
 })
 
+test('round RPK restores single-page mode on reopen even when storage responds after startup', () => {
+  const fixture = hapticsFixture()
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' }) }
+  }
+  const first = start(fixture)
+  assert.equal(first.page.layoutProfile, 'circle')
+  assert.equal(first.page.useTwoPageShell, true)
+  first.page.openSettings()
+  first.page.changeTwoPage({ checked: false })
+  assert.equal(first.page.useTwoPageShell, false)
+  assert.equal(fixture.values.get('circle-two-page'), 'off')
+  first.page.onDestroy()
+
+  const storage = fixture.native['@app-module/system.storage']
+  const get = storage.get
+  let restoreDisplay
+  storage.get = request => {
+    if (request.key === 'circle-two-page') restoreDisplay = () => get(request)
+    else get(request)
+  }
+  const reopened = start(fixture)
+  reopened.advance(400)
+  assert.equal(reopened.page.homeLayoutReady, true)
+  restoreDisplay()
+  assert.equal(reopened.page.useTwoPageShell, false)
+  assert.equal(reopened.page.twoPageChecked, false)
+  reopened.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 5 } })
+  reopened.reply({ bandDisplay: { twoPage: true, revision: 5 } })
+  assert.equal(reopened.page.useTwoPageShell, false)
+})
+
+test('a round display change made during startup wins over a delayed storage read', () => {
+  const fixture = hapticsFixture()
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }) }
+  }
+  const storage = fixture.native['@app-module/system.storage']
+  const get = storage.get
+  let restoreDisplay
+  storage.get = request => {
+    if (request.key === 'circle-two-page') restoreDisplay = request.success
+    else get(request)
+  }
+  const link = start(fixture)
+  link.advance(400)
+  link.page.changeTwoPage({ checked: false })
+  restoreDisplay('on')
+  assert.equal(link.page.useTwoPageShell, false)
+  assert.equal(fixture.values.get('circle-two-page'), 'off')
+})
+
 test('rect profile can toggle 2-page watch mode in Settings and persists across reopen', () => {
   const fixture = hapticsFixture()
   fixture.native['@app-module/system.device'] = {

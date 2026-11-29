@@ -478,7 +478,7 @@ export function createGaragePage(options = {}) {
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
     this.circleTwoPageLoaded = false
-    this.circleDisplayTimer = null
+    this.circleDisplayLoading = false
     this.displayRevision = 0
     this.displayPending = false
     this.deferredDisplay = null
@@ -1129,26 +1129,13 @@ export function createGaragePage(options = {}) {
   },
 
   loadCircleTwoPageSetting() {
-    if (this.circleTwoPageLoaded || this.circleDisplayTimer !== null) return
+    if (this.circleTwoPageLoaded || this.circleDisplayLoading) return
+    this.circleDisplayLoading = true
+    // The home layout timeout only affects rendering. A late read can still restore the choice.
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
-      clearTimeout(this.circleDisplayTimer)
-      this.circleDisplayTimer = null
-      const enabled = value !== 'off'
-      this.circleTwoPageLoaded = true
-      if (this.circleTwoPage !== enabled) {
-        this.circleTwoPage = enabled
-        if (!enabled) {
-          this.clearControlsPull()
-          this.watchPage = 0
-        }
-        this.updateRows()
-      }
-      this.updateHomeLayoutReady()
-      if (this.isTwoPageShell()) this.focusWatchSwiper()
-      else this.scheduleFocusActive()
+      this.applyCircleTwoPage(value !== 'off')
     }
-    this.circleDisplayTimer = setTimeout(() => loaded(''), 300)
     try {
       const storage = this.eventStorage || require('@system.storage')
       storage.get({ key: CIRCLE_TWO_PAGE_KEY, success: loaded, fail: () => loaded('') })
@@ -1157,23 +1144,28 @@ export function createGaragePage(options = {}) {
     }
   },
 
-  changeTwoPage(event) {
-    if (LITE || !this.canChangeDisplay) return
-    if (this.isCircularProfile()) {
-      const enabled = event.checked === true
-      if (this.circleTwoPageLoaded && this.circleTwoPage === enabled) return
-      clearTimeout(this.circleDisplayTimer)
-      this.circleDisplayTimer = null
-      this.circleTwoPageLoaded = true
+  applyCircleTwoPage(enabled) {
+    this.circleDisplayLoading = false
+    this.circleTwoPageLoaded = true
+    if (this.circleTwoPage !== enabled) {
       this.circleTwoPage = enabled
       if (!enabled) {
         this.clearControlsPull()
         this.watchPage = 0
       }
       this.updateRows()
-      this.updateHomeLayoutReady()
-      if (this.isTwoPageShell()) this.focusWatchSwiper()
-      else this.scheduleFocusActive()
+    }
+    this.updateHomeLayoutReady()
+    if (this.isTwoPageShell()) this.focusWatchSwiper()
+    else this.scheduleFocusActive()
+  },
+
+  changeTwoPage(event) {
+    if (LITE || !this.canChangeDisplay) return
+    if (this.isCircularProfile()) {
+      const enabled = event.checked === true
+      if (this.circleTwoPageLoaded && this.circleTwoPage === enabled) return
+      this.applyCircleTwoPage(enabled)
       try {
         const storage = this.eventStorage || this.themeStorage || require('@system.storage')
         storage.set({ key: CIRCLE_TWO_PAGE_KEY, value: enabled ? 'on' : 'off' })
@@ -1297,7 +1289,6 @@ export function createGaragePage(options = {}) {
     this.focusTimer = null
     clearTimeout(this.layoutReadyTimer)
     clearTimeout(this.rectDisplayTimer)
-    clearTimeout(this.circleDisplayTimer)
     this.stopSession()
     if (this.connection) {
       this.connection.onopen = null
