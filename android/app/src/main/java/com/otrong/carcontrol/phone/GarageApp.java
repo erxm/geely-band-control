@@ -74,6 +74,7 @@ public final class GarageApp extends Application {
     record VoiceConfirmation(String id, CarAction action, String targetKey, String title,
                              LynkConfirmation toggle, long expiresAt) {}
     record ConfirmationSettings(boolean wearable, boolean voice) {}
+    record ConfirmationChange(CarAction action, GalaxyWidgets.Target target, ConfirmationSettings settings) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Confirmation confirmations = new Confirmation();
@@ -212,19 +213,25 @@ public final class GarageApp extends Application {
         return new ConfirmationSettings(prefs.getBoolean(key + ".wearable", true), prefs.getBoolean(key + ".voice", false));
     }
 
-    void setConfirmationSettings(CarAction action, GalaxyWidgets.Target shown, ConfirmationSettings settings) {
-        GalaxyWidgets.Control current = control(action);
-        if (current == null || current.target() == null || !current.target().key().equals(shown.key())) {
-            setResult("车控按钮已变化，请重新打开确认设置");
-            return;
+    boolean saveConfirmationSettings(List<ConfirmationChange> changes) {
+        if (changes.isEmpty()) return true;
+        Map<CarAction, GalaxyWidgets.Control> current = widgets.controls();
+        SharedPreferences.Editor editor = prefs.edit();
+        for (ConfirmationChange change : changes) {
+            GalaxyWidgets.Control control = current.get(change.action());
+            if (control == null || control.target() == null || !control.target().key().equals(change.target().key())) {
+                setResult("车控按钮已变化，请重新打开确认设置");
+                return false;
+            }
+            String key = confirmationKey(change.action(), change.target());
+            editor.putBoolean(key + ".wearable", change.settings().wearable())
+                    .putBoolean(key + ".voice", change.settings().voice());
         }
-        String key = confirmationKey(action, shown);
-        if (confirmationSettings(action, shown).equals(settings)) return;
-        prefs.edit().putBoolean(key + ".wearable", settings.wearable())
-                .putBoolean(key + ".voice", settings.voice()).apply();
+        editor.apply();
         confirmations.clear();
         clearVoiceConfirmation();
-        note("车控确认设置已保存", shown.title(), false);
+        note("车控确认设置已保存", "已更新 " + changes.size() + " 个动作", false);
+        return true;
     }
 
     ThemeConfig phoneTheme() { return phoneTheme; }
@@ -753,8 +760,18 @@ public final class GarageApp extends Application {
             dispatchReply(node, request, "blocked", "确认已失效或按钮已变化，请重新选择");
             return;
         }
-        DispatchResult result = dispatchControl(request.action(), target, false, lynkConfirmation(target));
-        receipt(node, request, result.state(), result.note());
+        LynkConfirmation expected = lynkConfirmation(target);
+        DispatchResult result = dispatchControl(request.action(), target, false, expected);
+        String note = result.note();
+        if ("dispatched".equals(result.state())) {
+            String command = target.title();
+            if (brand == BrandConfig.LYNKCO) {
+                String label = expected == null ? target.lynkShortLabel() : expected.label;
+                if (!label.isEmpty()) command = label;
+            }
+            note = "已发送「" + command + "」";
+        }
+        receipt(node, request, result.state(), note);
     }
 
     private DispatchResult dispatchControl(CarAction action, GalaxyWidgets.Target target, boolean fromVoice,

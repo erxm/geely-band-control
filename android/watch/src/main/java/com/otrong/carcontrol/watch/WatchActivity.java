@@ -103,7 +103,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String PHONE_THEME_KEY = "theme-phone";
     private static final String FOLLOW_THEME_KEY = "theme-follow-phone";
 
-    private record PendingRequest(String id, String type, String action, String controlDirection) {}
+    private record PendingRequest(String id, String type, String action, String controlDirection, String command) {}
     private record EventEntry(long ts, String event, String id, String type, String detail) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -285,7 +285,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         statusOnly = hasReply || interruptedExecution;
         if (interruptedExecution) {
             interruptedExecution = false;
-            showExecutionReceipt("unknown", "");
+            showExecutionReceipt("unknown", "", "");
         }
         updateBackInvokedCallback();
         ensureBluetoothAndConnect();
@@ -556,6 +556,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void sendRequest(String type, String action, String token, String direction) {
+        sendRequest(type, action, token, direction, "");
+    }
+
+    private void sendRequest(String type, String action, String token, String direction, String command) {
         if (!visible || !confirmTitle.isEmpty()) return;
         if (!"hello".equals(type) && !handshakeComplete) return;
         if (!supportsRequest(type)) {
@@ -570,7 +574,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         main.removeCallbacks(pollTask);
 
         String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
-        PendingRequest req = new PendingRequest(id, type, action, direction);
+        PendingRequest req = new PendingRequest(id, type, action, direction, command);
         pending = req;
         renderMeta();
 
@@ -693,7 +697,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             controlNotice = "";
             statusOnly = true;
             String status = reply.optString("status");
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"));
+            showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"), request.command());
             renderAll();
             syncStatus();
             return;
@@ -856,7 +860,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             confirmAction = request.action();
             confirmToken = token;
             if (Boolean.FALSE.equals(reply.opt("confirmationRequired"))) {
-                executeConfirmation();
+                executeConfirmation(message);
                 return;
             }
             confirmIconAsset = WatchProtocol.iconAsset(request.action(), directions.get(request.action()),
@@ -865,14 +869,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             main.removeCallbacks(confirmTimeoutTask);
             main.postDelayed(confirmTimeoutTask, CONFIRM_TIMEOUT_MS);
         } else if ("execute".equals(request.type()) && "live".equals(mode)) {
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : message);
+            showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
         } else if (!"status".equals(request.type())) {
             boolean dispatched = "execute".equals(request.type()) && "dispatched".equals(status);
             String toastMessage = message;
             if (controlPending && (phoneConfirmation || !"dispatched".equals(status))) {
                 toastMessage = controlNotice.isEmpty() ? "正在同步车况" : controlNotice;
-            } else if (dispatched && "live".equals(mode)) {
-                toastMessage = "指令已发送";
             } else if ("confirm".equals(status) && (directionChanged || lynkTargetUnavailable)) {
                 toastMessage = "按钮状态已变化，请重新选择";
             }
@@ -953,14 +955,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void executeConfirmation() {
+        executeConfirmation(confirmTitle);
+    }
+
+    private void executeConfirmation(String command) {
         if (confirmToken.isEmpty()) return;
         String action = confirmAction;
         String token = confirmToken;
         clearConfirmationState();
         vibrateShort();
-        showToast("demo".equals(mode) ? "正在执行演示…" : "正在发送命令…");
+        showToast("demo".equals(mode) ? "正在执行演示…" : "正在发送「" + command + "」…");
         renderScreens();
-        sendRequest("execute", action, token, null);
+        sendRequest("execute", action, token, null, command);
     }
 
     private void cancelConfirmation() {
@@ -1016,7 +1022,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         modeLabel = "demo".equals(mode) ? "演示离线" : "离线";
         available.clear();
         if (controlInterrupted && !waitingForControl) vibrateFailure();
-        if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "");
+        if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "", "");
         else if (!receiptShowing && !reconnectScheduled && reconnectAttempt == 0) showToast(message);
         renderAll();
         if (replyError) schedulePoll();
@@ -1431,9 +1437,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         toastBox.setVisibility(View.GONE);
     }
 
-    private void showExecutionReceipt(String status, String message) {
+    private void showExecutionReceipt(String status, String message, String command) {
         String text = switch (status) {
-            case "dispatched" -> "指令已发送";
+            case "dispatched" -> WatchProtocol.dispatchedMessage(message, command);
             case "unknown" -> (message.isEmpty() ? "" : message + "，") + "结果待核对，请在" + brandName() + " App 查看";
             default -> message;
         };

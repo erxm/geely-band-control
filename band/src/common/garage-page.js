@@ -450,6 +450,7 @@ export function createGaragePage(options = {}) {
     this.protocol = null
     this.features = null
     this.pending = null
+    this.pendingCommand = ''
     this.startTimer = null
     this.openTimer = null
     this.requestTimer = null
@@ -1462,10 +1463,13 @@ export function createGaragePage(options = {}) {
     this.receiptShowing = false
   },
 
-  showExecutionReceipt(status, message) {
-    const text = status === 'dispatched' ? '指令已发送'
-      : status === 'unknown' ? (message ? message + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
-        : typeof message === 'string' ? message : ''
+  showExecutionReceipt(status, message, command = '') {
+    let text = typeof message === 'string' ? message : ''
+    if (status === 'dispatched' && ['', '指令已发送', '已发送命令', '命令已发送'].includes(text)) {
+      text = command ? '已发送「' + command + '」' : '指令已发送'
+    } else if (status === 'unknown') {
+      text = (text ? text + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
+    }
     this.showToast(text)
     this.receiptShowing = !!text
     if (status === 'dispatched') this.vibrateShort()
@@ -1598,13 +1602,17 @@ export function createGaragePage(options = {}) {
   },
 
   execute() {
+    this.executeConfirmed(this.confirmTitle)
+  },
+
+  executeConfirmed(command) {
     if (!this.confirmToken) return
     const action = this.confirmAction
     const token = this.confirmToken
     this.clearConfirmation()
     this.vibrateShort()
-    this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送命令…')
-    this.request('execute', action, token)
+    this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送「' + command + '」…')
+    this.request('execute', action, token, command)
   },
 
   cancel() {
@@ -1627,7 +1635,7 @@ export function createGaragePage(options = {}) {
     this.scheduleFocusActive()
   },
 
-  request(type, action, token) {
+  request(type, action, token, command = '') {
     if (!this.connection || !this.visible || this.confirmTitle) return
     if (type !== 'hello' && !this.handshakeComplete) return
     if (!this.supportsRequest(type)) {
@@ -1670,6 +1678,7 @@ export function createGaragePage(options = {}) {
       if (this.controlDirections[action]) request.controlDirection = this.controlDirections[action]
     }
     this.pending = request
+    this.pendingCommand = command
     this.busy = type !== 'status' && type !== 'car_image' && type !== 'control_icon'
     this.refreshing = type === 'refresh'
     this.requestTimer = setTimeout(() => {
@@ -1761,6 +1770,7 @@ export function createGaragePage(options = {}) {
   receive(raw) {
     if (!this.visible) return
     const request = this.pending
+    const command = this.pendingCommand
     let reply
     try {
       const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
@@ -1803,7 +1813,7 @@ export function createGaragePage(options = {}) {
       this.available = []
       this.statusOnly = true
       this.updateRows()
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message)
+      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
       this.syncStatus()
       return
     }
@@ -1961,7 +1971,7 @@ export function createGaragePage(options = {}) {
       this.confirmAction = request.action
       this.confirmToken = reply.token
       if (reply.confirmationRequired === false) {
-        this.execute()
+        this.executeConfirmed(reply.message)
         return
       }
       const syncedIcon = this.controlIconThemeDay === this.themeDay && this.controlIconUris[request.action]
@@ -1973,14 +1983,12 @@ export function createGaragePage(options = {}) {
         this.vibrateFailure()
       }, 13000)
     } else if (request.type === 'execute' && this.mode === 'live') {
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message)
+      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
     } else if (request.type !== 'status') {
       const dispatched = request.type === 'execute' && reply.status === 'dispatched'
       let message = reply.message
       if (this.controlPending && (this.phoneConfirmation || reply.status !== 'dispatched')) {
         message = this.controlNotice || '正在同步车况'
-      } else if (dispatched && this.mode === 'live') {
-        message = '指令已发送'
       } else if (reply.status === 'confirm' && (directionChanged || lynkTargetUnavailable)) {
         message = '按钮状态已变化，请重新选择'
       }
@@ -2114,6 +2122,7 @@ export function createGaragePage(options = {}) {
     clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.pending = null
+    this.pendingCommand = ''
     this.busy = false
     this.refreshing = false
   },

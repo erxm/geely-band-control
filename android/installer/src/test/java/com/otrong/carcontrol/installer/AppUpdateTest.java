@@ -53,9 +53,10 @@ public class AppUpdateTest {
                         + tag + "/" + GitHubRelease.INSTALLER_ASSET);
         GitHubRelease.Release release = new GitHubRelease.Release(tag, new JSONArray().put(asset));
 
-        assertEquals("0.3.4", AppUpdate.availableInstallerVersion(release, "0.3.3"));
-        assertNull(AppUpdate.availableInstallerVersion(release, "0.3.4"));
-        assertNull(AppUpdate.availableInstallerVersion(release, "0.3.5"));
+        GitHubRelease.Asset installer = release.installerAsset();
+        assertEquals("0.3.4", AppUpdate.availableInstallerVersion(installer, "0.3.3"));
+        assertNull(AppUpdate.availableInstallerVersion(installer, "0.3.4"));
+        assertNull(AppUpdate.availableInstallerVersion(installer, "0.3.5"));
         assertNull(AppUpdate.availableInstallerVersion(null, "0.3.3"));
     }
 

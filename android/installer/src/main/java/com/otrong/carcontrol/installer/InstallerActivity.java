@@ -158,6 +158,7 @@ public final class InstallerActivity extends Activity {
     private LinearLayout selfUpdatePanel;
     private TextView selfUpdateText;
     private GitHubRelease.Release latestRelease;
+    private GitHubRelease.Asset latestInstaller;
     private boolean checkingRelease;
     private long lastReleaseCheck = -UPDATE_INTERVAL_MS;
     private String watchProbeEndpoint = "";
@@ -1589,19 +1590,18 @@ public final class InstallerActivity extends Activity {
 
     private void updateInstaller() {
         if (current != null || phoneSession >= 0) return;
-        GitHubRelease.Release release = latestRelease;
+        GitHubRelease.Asset asset = latestInstaller;
         AppUpdate.Installed installed = PhoneInstall.selfVersion(this);
-        if (installed == null || AppUpdate.availableInstallerVersion(release, installed.version()) == null) return;
+        if (installed == null || AppUpdate.availableInstallerVersion(asset, installed.version()) == null) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
             openInstallPermission(REQUEST_SELF_INSTALL_PERMISSION);
             return;
         }
         runOperation("正在下载安装助手新版", "安装助手更新失败。请检查网络或重试。", 90, false, operation -> {
-            GitHubRelease.Asset asset = release.installerAsset();
-            operation.report("正在下载安装助手 " + asset.tag(), -1);
+            operation.report("正在下载安装助手 v" + asset.version(), -1);
             GitHubRelease.Download download = GitHubRelease.download(asset);
             operation.report("正在提交给安卓安装程序", -1);
-            return new PreparedPhone(PhoneInstall.prepareSelf(this, download.bytes()), download.source() + " · " + asset.tag());
+            return new PreparedPhone(PhoneInstall.prepareSelf(this, download.bytes()), download.source() + " · v" + asset.version());
         }, this::submitPhone, prepared -> PhoneInstall.abandon(this, prepared.id()));
     }
 
@@ -1707,6 +1707,12 @@ public final class InstallerActivity extends Activity {
                 latestRelease = result;
                 checkingRelease = false;
                 refreshUpdates();
+            });
+            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(result);
+            main.post(() -> {
+                if (isDestroyed() || lastReleaseCheck != now) return;
+                latestInstaller = installer;
+                refreshSelfUpdate();
             });
         });
     }
@@ -1827,7 +1833,7 @@ public final class InstallerActivity extends Activity {
     private void refreshSelfUpdate() {
         if (selfUpdatePanel == null || selfUpdateText == null) return;
         AppUpdate.Installed self = PhoneInstall.selfVersion(this);
-        String next = AppUpdate.availableInstallerVersion(latestRelease, self == null ? "" : self.version());
+        String next = AppUpdate.availableInstallerVersion(latestInstaller, self == null ? "" : self.version());
         if (next == null || self == null) {
             selfUpdatePanel.setVisibility(View.GONE);
             return;

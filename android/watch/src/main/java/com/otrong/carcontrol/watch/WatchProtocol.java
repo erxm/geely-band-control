@@ -316,6 +316,14 @@ final class WatchProtocol {
                 };
     }
 
+    static String dispatchedMessage(String message, String command) {
+        return switch (message) {
+            case "", "指令已发送", "已发送命令", "命令已发送" ->
+                    command.isEmpty() ? "指令已发送" : "已发送「" + command + "」";
+            default -> message;
+        };
+    }
+
     static String iconAsset(String action, String direction) {
         return iconAsset(action, direction, "");
     }

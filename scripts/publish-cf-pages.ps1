@@ -1,48 +1,84 @@
 ﻿param(
     [string]$BaseUrl = 'https://car.otrong.com',
-    [string]$OutputDir
+    [string]$OutputDir,
+    [string]$CompanionTag,
+    [string]$InstallerTag,
+    [string[]]$ArchiveTags = @()
 )
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$manifest = Get-Content -LiteralPath (Join-Path $project 'band\src\manifest.json') -Raw | ConvertFrom-Json
-$version = $manifest.versionName
-$tag = 'v' + $version
-$artifacts = Join-Path $project ('artifacts\' + $tag)
-if (!(Test-Path -LiteralPath $artifacts -PathType Container)) {
-    throw "Artifacts directory not found: $artifacts"
+if (!$CompanionTag) {
+    $manifest = Get-Content -LiteralPath (Join-Path $project 'band\src\manifest.json') -Raw | ConvertFrom-Json
+    $CompanionTag = 'v' + $manifest.versionName
 }
+if ($CompanionTag -notmatch '^v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid companion release tag.' }
+$installerName = 'wrist-car-control-installer.apk'
+if (!$InstallerTag) {
+    $bundledInstaller = Join-Path $project "artifacts/$CompanionTag/$installerName"
+    if (!(Test-Path -LiteralPath $bundledInstaller -PathType Leaf)) {
+        throw 'Set -InstallerTag to the separately published installer release.'
+    }
+    $InstallerTag = $CompanionTag
+}
+if ($InstallerTag -notmatch '^(installer-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid installer release tag.' }
+$tag = $CompanionTag
+$version = $tag.Substring(1)
 
 if (!$OutputDir) {
     $OutputDir = Join-Path $project 'artifacts\cf-pages'
 }
-if (Test-Path -LiteralPath $OutputDir) {
-    Remove-Item -LiteralPath $OutputDir -Recurse -Force
-}
-
-$versionDir = Join-Path $OutputDir $tag
-New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
-Copy-Item -Path (Join-Path $artifacts '*') -Destination $versionDir -Force
-
 $base = $BaseUrl.TrimEnd('/')
-$assets = @()
-$checksumFile = Join-Path $artifacts 'SHA256SUMS.txt'
-if (!(Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
-    throw "SHA256SUMS.txt not found in $artifacts"
-}
-foreach ($line in Get-Content -LiteralPath $checksumFile) {
-    if ($line -match '^([a-fA-F0-9]{64})\s+(\S+)$') {
+function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
+    $artifacts = Join-Path $project "artifacts/$ReleaseTag"
+    $versionDir = Join-Path $OutputDir $ReleaseTag
+    $checksumFile = Join-Path $artifacts 'SHA256SUMS.txt'
+    New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
+    $assets = foreach ($line in Get-Content -LiteralPath $checksumFile) {
+        if ($line -notmatch '^([a-fA-F0-9]{64})\s+([a-zA-Z0-9][a-zA-Z0-9_.-]+\.(apk|rpk|zip))$') {
+            throw "Invalid checksum line in $checksumFile"
+        }
         $digest = $Matches[1].ToLowerInvariant()
         $name = $Matches[2]
         $file = Get-Item -LiteralPath (Join-Path $artifacts $name)
-        $assets += [ordered]@{
+        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ine $digest) {
+            throw "Checksum mismatch for $ReleaseTag/$name"
+        }
+        Copy-Item -LiteralPath $file.FullName -Destination $versionDir -Force
+        [ordered]@{
             name = $name
             size = [int64]$file.Length
             state = 'uploaded'
             digest = 'sha256:' + $digest
-            browser_download_url = "$base/$tag/$name"
+            browser_download_url = "$base/$ReleaseTag/$name"
         }
     }
+    foreach ($name in $Required) {
+        if ($name -notin @($assets | ForEach-Object { $_.name })) { throw "Missing $ReleaseTag/$name" }
+    }
+    Copy-Item -LiteralPath $checksumFile -Destination $versionDir -Force
+    return $assets
+}
+
+$companionNames = @('pocket-car-control.apk','wrist-car-control-watch.apk','wrist-car-control.rpk','wrist-car-control-lite.rpk')
+$assets = @(Copy-VerifiedRelease $tag $companionNames)
+$iconLink = ''
+if ('vela-icon-variants.zip' -in $assets.name) {
+    $iconLink = "<li><a href=`"./$tag/vela-icon-variants.zip`">Vela 可选桌面图标</a></li>"
+    $assets = @($assets | Where-Object { $_.name -ne 'vela-icon-variants.zip' })
+}
+if ($InstallerTag -eq $tag) {
+    $installerAssets = @($assets | Where-Object { $_.name -eq $installerName })
+    if ($installerAssets.Count -ne 1) { throw "Missing $InstallerTag/$installerName" }
+} else {
+    $assets = @($assets | Where-Object { $_.name -in $companionNames })
+    $installerAssets = @(Copy-VerifiedRelease $InstallerTag @($installerName) | Where-Object { $_.name -eq $installerName })
+}
+foreach ($archiveTag in ($ArchiveTags | Select-Object -Unique)) {
+    if ($archiveTag -eq $tag -or $archiveTag -eq $InstallerTag) { continue }
+    if ($archiveTag -notmatch '^(installer-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid archive release tag.' }
+    $required = if ($archiveTag.StartsWith('installer-')) { @($installerName) } else { $companionNames }
+    $null = Copy-VerifiedRelease $archiveTag $required
 }
 
 $notes = ''
@@ -66,6 +102,18 @@ $release = [ordered]@{
 $latestJson = $release | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $OutputDir 'latest.json'), $latestJson, (New-Object System.Text.UTF8Encoding($false)))
 
+$installerManifestDir = Join-Path $OutputDir 'installer'
+New-Item -ItemType Directory -Path $installerManifestDir -Force | Out-Null
+$installerVersion = $InstallerTag -replace '^installer-', ''
+$installerRelease = [ordered]@{
+    tag_name = $InstallerTag
+    name = $installerVersion
+    draft = $false
+    prerelease = $false
+    assets = $installerAssets
+}
+[IO.File]::WriteAllText((Join-Path $installerManifestDir 'latest.json'), ($installerRelease | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+
 $indexHtml = @"
 <!doctype html>
 <html lang="zh-CN">
@@ -86,11 +134,12 @@ $indexHtml = @"
   <p>Cloudflare Pages 国内加速分发节点。</p>
   <div class="card">
     <ul>
-      <li><a href="./$tag/wrist-car-control-installer.apk">车控安装助手 (wrist-car-control-installer.apk)</a></li>
+      <li id="installer"><a href="./$InstallerTag/$installerName">车控安装助手 $installerVersion</a></li>
       <li><a href="./$tag/pocket-car-control.apk">口袋车控手机端 (pocket-car-control.apk)</a></li>
       <li><a href="./$tag/wrist-car-control-watch.apk">小米 Watch 5 APK (wrist-car-control-watch.apk)</a></li>
       <li><a href="./$tag/wrist-car-control.rpk">Vela 完整版 RPK (wrist-car-control.rpk)</a></li>
       <li><a href="./$tag/wrist-car-control-lite.rpk">Vela Lite RPK (wrist-car-control-lite.rpk)</a></li>
+      $iconLink
       <li><a href="./latest.json">latest.json</a></li>
     </ul>
   </div>
@@ -98,4 +147,4 @@ $indexHtml = @"
 </html>
 "@
 [IO.File]::WriteAllText((Join-Path $OutputDir 'index.html'), $indexHtml, (New-Object System.Text.UTF8Encoding($false)))
-Write-Output "Prepared Cloudflare Pages bundle at $OutputDir ($tag, $($assets.Count) assets)"
+Write-Output "Prepared Cloudflare Pages bundle at $OutputDir (companion $tag, installer $InstallerTag)"

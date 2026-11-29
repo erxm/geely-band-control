@@ -43,15 +43,8 @@ record AppUpdate(String available, boolean online, Comparison comparison) {
         }
     }
 
-    static String availableInstallerVersion(GitHubRelease.Release release, String currentVersion) {
-        if (release == null || !GitHubRelease.isVersion(currentVersion)) {
-            return null;
-        }
-        try {
-            String remote = release.installerAsset().version();
-            return GitHubRelease.compareVersions(remote, currentVersion) > 0 ? remote : null;
-        } catch (IOException unavailable) {
-            return null;
-        }
+    static String availableInstallerVersion(GitHubRelease.Asset installer, String currentVersion) {
+        if (installer == null || !GitHubRelease.isVersion(currentVersion)) return null;
+        return GitHubRelease.compareVersions(installer.version(), currentVersion) > 0 ? installer.version() : null;
     }
 }

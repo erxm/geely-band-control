@@ -38,6 +38,13 @@ public final class WatchProtocolTest {
         assertEquals("", WatchProtocol.controlHint(states, "lock"));
     }
 
+    @Test public void sentReceiptUsesThePhoneMessageOrFallsBackToThePreparedAction() {
+        assertEquals("已发送「切换车锁」", WatchProtocol.dispatchedMessage("已发送「切换车锁」", "领克 · 切换车锁"));
+        assertEquals("已发送「解锁车门」", WatchProtocol.dispatchedMessage("已发送命令", "解锁车门"));
+        assertEquals("已发送「关闭车窗」", WatchProtocol.dispatchedMessage("", "关闭车窗"));
+        assertEquals("指令已发送", WatchProtocol.dispatchedMessage("", ""));
+    }
+
     @Test public void lynkDistinguishesUnverifiedCategoryFromUnverifiedVehicleState() throws Exception {
         var labels = new JSONObject().put("lynk_unlock", "车锁").put("lynk_kjck", "车窗").put("lynk_ccqk", "功能4");
         var states = new JSONObject().put("lynk_unlock", "state_unknown").put("lynk_window", "unknown")

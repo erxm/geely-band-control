@@ -134,6 +134,49 @@ public class GitHubReleaseTest {
         assertArrayEquals(bytes, download.bytes());
     }
 
+    @Test
+    public void installerMetadataDoesNotUseTheCompanionVersion() throws Exception {
+        byte[] independent = installerJson("installer-v0.3.12", false);
+        GitHubRelease.Release companion = GitHubRelease.parse(new JSONObject(release(asset("pocket-car-control.apk")))
+                .put("tag_name", "v0.4.5").toString());
+        GitHubRelease.Asset installer = GitHubRelease.latestInstaller(companion, (url, size, timeout) -> {
+            assertEquals("https://car.otrong.com/installer/latest.json", url);
+            return independent;
+        });
+        assertEquals("installer-v0.3.12", installer.tag());
+        assertEquals("0.3.12", AppUpdate.availableInstallerVersion(installer, "0.3.9"));
+        assertNull(AppUpdate.availableInstallerVersion(installer, "0.3.12"));
+        assertThrows(IOException.class, () -> GitHubRelease.latestRelease((url, size, timeout) -> independent));
+    }
+
+    @Test
+    public void githubInstallerLookupSkipsUnpublishedTagsAndOrdersVersionsNumerically() throws Exception {
+        List<String> fetched = new ArrayList<>();
+        byte[] draft = installerJson("installer-v0.3.12", true);
+        byte[] stable = installerJson("installer-v0.3.11", false);
+        byte[] refs = new JSONArray().put(new JSONObject().put("ref", "refs/tags/installer-v0.3.9"))
+                .put(new JSONObject().put("ref", "refs/tags/installer-v0.3.11"))
+                .put(new JSONObject().put("ref", "refs/tags/installer-v0.3.12"))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        GitHubRelease.Asset installer = GitHubRelease.latestInstaller(null, (url, size, timeout) -> {
+            fetched.add(url);
+            if (url.endsWith("/installer/latest.json")) throw new IOException("mirror unavailable");
+            if (url.contains("/git/matching-refs/")) return refs;
+            return url.endsWith("installer-v0.3.12") ? draft : stable;
+        });
+        assertEquals("0.3.11", installer.version());
+        assertEquals(4, fetched.size());
+        assertTrue(fetched.get(2).endsWith("/releases/tags/installer-v0.3.12"));
+        assertTrue(fetched.get(3).endsWith("/releases/tags/installer-v0.3.11"));
+    }
+
+    private static byte[] installerJson(String tag, boolean draft) throws Exception {
+        String name = GitHubRelease.INSTALLER_ASSET;
+        JSONObject item = asset(name).put("browser_download_url", "https://car.otrong.com/" + tag + "/" + name);
+        return new JSONObject(release(item)).put("tag_name", tag).put("draft", draft)
+                .toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     private static String release(JSONObject... items) throws Exception {
         JSONArray assets = new JSONArray();
         for (JSONObject item : items) assets.put(item);

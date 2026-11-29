@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -16,9 +18,14 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubRelease {
     private static final String REPO = "/zjs215/geely-band-control";
+    private static final String API = "https://api.github.com/repos" + REPO;
     private static final String MIRROR_BASE = "https://car.otrong.com";
     private static final String MIRROR_LATEST = MIRROR_BASE + "/latest.json";
-    private static final String LATEST = "https://api.github.com/repos" + REPO + "/releases/latest";
+    private static final String MIRROR_INSTALLER_LATEST = MIRROR_BASE + "/installer/latest.json";
+    private static final String LATEST = API + "/releases/latest";
+    private static final String INSTALLER_TAG_PREFIX = "installer-v";
+    private static final String INSTALLER_REF_PREFIX = "refs/tags/" + INSTALLER_TAG_PREFIX;
+    private static final String INSTALLER_REFS = API + "/git/matching-refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String DOWNLOAD = "https://github.com" + REPO + "/releases/download/";
     private static final int MAX_ASSET_BYTES = 24 * 1024 * 1024;
     private static final int METADATA_TIMEOUT_SECONDS = 15;
@@ -28,7 +35,7 @@ final class GitHubRelease {
     static final String INSTALLER_ASSET = "wrist-car-control-installer.apk";
 
     record Asset(String tag, String name, int size, String digest) {
-        String version() { return tag.substring(1); }
+        String version() { return versionOf(tag); }
     }
 
     record Download(byte[] bytes, String source) {}
@@ -43,16 +50,75 @@ final class GitHubRelease {
 
     static Release latestRelease(Fetch fetch) throws IOException {
         try {
-            return readRelease(MIRROR_LATEST, fetch);
+            return readCompanionRelease(MIRROR_LATEST, fetch);
         } catch (IOException mirrorUnavailable) {
             if (Thread.currentThread().isInterrupted()) throw mirrorUnavailable;
             try {
-                return readRelease(LATEST, fetch);
+                return readCompanionRelease(LATEST, fetch);
             } catch (IOException githubUnavailable) {
                 githubUnavailable.addSuppressed(mirrorUnavailable);
                 throw githubUnavailable;
             }
         }
+    }
+
+    private static Release readCompanionRelease(String url, Fetch fetch) throws IOException {
+        Release release = readRelease(url, fetch);
+        if (!release.tag().startsWith("v")) throw new IOException("暂无可用的手机和穿戴稳定版");
+        return release;
+    }
+
+    static Asset latestInstaller(Release companion) {
+        return latestInstaller(companion, GitHubRelease::get);
+    }
+
+    static Asset latestInstaller(Release companion, Fetch fetch) {
+        try {
+            return readRelease(MIRROR_INSTALLER_LATEST, fetch).installerAsset();
+        } catch (IOException mirrorUnavailable) {
+            if (Thread.currentThread().isInterrupted()) return null;
+        }
+        Asset independent = githubInstaller(fetch);
+        if (independent != null || companion == null) return independent;
+        try {
+            return companion.installerAsset();
+        } catch (IOException noLegacyInstaller) {
+            return null;
+        }
+    }
+
+    private static Asset githubInstaller(Fetch fetch) {
+        List<String> tags = new ArrayList<>();
+        try {
+            JSONArray refs = new JSONArray(new String(fetch.get(INSTALLER_REFS, 512 * 1024,
+                    METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
+            for (int index = 0; index < refs.length(); index++) {
+                JSONObject ref = refs.optJSONObject(index);
+                if (ref == null) continue;
+                String name = ref.optString("ref");
+                if (name.startsWith(INSTALLER_REF_PREFIX) && isVersion(name.substring(INSTALLER_REF_PREFIX.length()))) {
+                    tags.add(name.substring("refs/tags/".length()));
+                }
+            }
+        } catch (IOException | JSONException unavailable) {
+            return null;
+        }
+        tags.sort((left, right) -> compareVersions(versionOf(right), versionOf(left)));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(METADATA_TIMEOUT_SECONDS);
+        for (String tag : tags) {
+            try {
+                checkTime(deadline);
+            } catch (IOException timedOut) {
+                break;
+            }
+            try {
+                Release release = readRelease(API + "/releases/tags/" + tag, fetch);
+                if (tag.equals(release.tag())) return release.installerAsset();
+            } catch (IOException unpublished) {
+                // Tags can exist before an installer release is published.
+            }
+        }
+        return null;
     }
 
     private static Release readRelease(String url, Fetch fetch) throws IOException {
@@ -68,7 +134,7 @@ final class GitHubRelease {
             JSONObject release = new JSONObject(json);
             String tag = release.getString("tag_name");
             if (release.optBoolean("draft") || release.optBoolean("prerelease")
-                    || !tag.startsWith("v") || !isVersion(tag.substring(1))) {
+                    || !isVersion(versionOf(tag))) {
                 throw new IOException("暂无可用的线上稳定版");
             }
             String name = release.optString("name", "").trim();
@@ -121,6 +187,7 @@ final class GitHubRelease {
         }
 
         Asset asset(InstallTarget target) throws IOException {
+            if (!tag.startsWith("v")) throw new IOException("该发布仅提供安装助手");
             return assetByNames(target.asset, target.previousAsset);
         }
 
@@ -179,6 +246,11 @@ final class GitHubRelease {
 
     static boolean isVersion(String value) {
         return value != null && value.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
+    }
+
+    private static String versionOf(String tag) {
+        if (tag.startsWith(INSTALLER_TAG_PREFIX)) return tag.substring(INSTALLER_TAG_PREFIX.length());
+        return tag.startsWith("v") ? tag.substring(1) : "";
     }
 
     static int compareVersions(String first, String second) {

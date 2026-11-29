@@ -162,6 +162,9 @@ test('a valid wearable ticket skips the prompt only when the phone explicitly di
       assert.equal(link.sent.at(-1).data.token, CLIMATE_CONFIRMATION.token)
       assert.equal(link.sent.at(-1).data.action, 'climate')
       assert.equal(link.types().filter(type => type === 'execute').length, 1)
+      assert.equal(link.page.toastText, '正在发送「开启空调」…')
+      link.reply({ status: 'dispatched', message: '已发送命令' })
+      assert.equal(link.page.toastText, '已发送「开启空调」')
     } else {
       assert.equal(link.page.confirmTitle, CLIMATE_CONFIRMATION.message)
       assert.equal(link.sent.at(-1).data.type, 'prepare')
@@ -387,7 +390,8 @@ test('a compact execution acknowledgment shows the result while a separate reque
     assert.deepEqual(link.types().slice(-2), ['execute', 'status'])
     assert.equal(link.page.controlPending, true)
     const receipt = link.page.toastText
-    assert.match(receipt, status === 'dispatched' ? /指令已发送/ : /结果待核对/)
+    if (status === 'dispatched') assert.equal(receipt, '已发送「开启空调」')
+    else assert.match(receipt, /结果待核对/)
     link.reply()
     assert.equal(link.page.toastText, receipt)
   }
@@ -588,7 +592,7 @@ test('the confirmation prompt is silent and control tap, confirmation tap and di
   link.page.execute()
   assert.deepEqual(fixture.pulses, ['short', 'short'])
   link.reply({ status: 'dispatched', controlPending: true, message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.deepEqual(fixture.pulses, ['short', 'short', 'short'])
   link.advance(1500)
   link.reply({ phoneConfirmation: true })
@@ -660,7 +664,7 @@ test('a missing vibrator leaves confirmations and dispatch usable', () => {
   confirmClimate(link)
   link.page.execute()
   link.reply({ status: 'dispatched', message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.equal(link.page.vibrator, null)
 })
 
