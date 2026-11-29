@@ -91,7 +91,7 @@ final class BandProtocol implements AutoCloseable {
         Stage stage = Stage.APP_PREPARE;
         try {
             progress.report("正在请求设备安装 RPK", -1);
-            sendEncrypted(BandMessages.prepareApp(BundledPackages.APP_PACKAGE, rpk.length));
+            sendEncrypted(BandMessages.prepareApp(InstallTarget.BAND.packageName, rpk.length));
             BandMessages.Response app = awaitResponse(BandMessages.APP, BandMessages.PREPARE_APP, 30,
                     "等待手环准备安装超时");
             trace.event("install.app_prepare", "status", app.status(), "slice_hint", app.sliceLength());
@@ -152,7 +152,7 @@ final class BandProtocol implements AutoCloseable {
             sendEncrypted(BandMessages.requestInstalledApps());
             BandMessages.InstalledApp installed = await(2, "设备未返回应用列表", frame -> {
                 byte[] body = protobufBody(frame, true);
-                return body == null ? null : BandMessages.installedApp(body, BundledPackages.APP_PACKAGE);
+                return body == null ? null : BandMessages.installedApp(body, InstallTarget.BAND.packageName);
             });
             trace.event("install.readback", "present", installed.present(), "version_code", installed.versionCode());
             if (installed.present() && installed.versionCode() >= 0) {

@@ -8,12 +8,12 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <permission android:name="com.garage.bandcontrol.installer.PHONE_INSTALL_STATUS"
+    <permission android:name="${applicationId}.PHONE_INSTALL_STATUS"
         android:protectionLevel="signature" />
-    <uses-permission android:name="com.garage.bandcontrol.installer.PHONE_INSTALL_STATUS" />
+    <uses-permission android:name="${applicationId}.PHONE_INSTALL_STATUS" />
 
     <queries>
-        <package android:name="com.garage.bandcontrol" />
+        <package android:name="com.otrong.carcontrol.phone" />
         <package android:name="com.mi.health" />
         <package android:name="com.xiaomi.wearable" />
     </queries>

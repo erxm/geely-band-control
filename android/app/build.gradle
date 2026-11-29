@@ -15,7 +15,7 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.garage.bandcontrol'
+        applicationId 'com.otrong.carcontrol.phone'
         minSdk 28
         targetSdk 35
         versionCode 58

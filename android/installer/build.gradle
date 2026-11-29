@@ -10,8 +10,9 @@ def fullRpk = 'wrist-car-control.rpk'
 def liteRpk = 'wrist-car-control-lite.rpk'
 def watchApk = 'wrist-car-control-watch.apk'
 def phoneApk = 'pocket-car-control.apk'
-def productPackage = 'com.garage.bandcontrol'
 def bandManifest = new JsonSlurper().parse(file('../../band/src/manifest.json'))
+def phonePackage = bandManifest.package
+def watchPackage = 'com.otrong.carcontrol.watch'
 def packageDir = providers.gradleProperty('wearablePackageDir').map { file(it) }
     .getOrElse(file("../../artifacts/v${bandManifest.versionName}"))
 def assetsDir = layout.buildDirectory.dir('generated/assets/wearable')
@@ -22,7 +23,7 @@ android {
     buildToolsVersion '36.0.0'
 
     defaultConfig {
-        applicationId 'com.garage.bandcontrol.installer'
+        applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
         versionCode 58
@@ -84,7 +85,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
                     throw new GradleException('Incorrect RPK variant or missing signature in ' + name)
                 }
                 def manifest = zip.getInputStream(entry).withCloseable { stream -> new JsonSlurper().parse(stream) }
-                if (manifest.package != productPackage || !manifest.deviceTypeList?.contains('watch') ||
+                if (manifest.package != phonePackage || !manifest.deviceTypeList?.contains('watch') ||
                         !manifest.versionName || !(manifest.versionCode instanceof Number) || manifest.versionCode <= 0) {
                     throw new GradleException('Incorrect wrist app manifest in ' + name)
                 }
@@ -108,7 +109,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
         def watchManifest = providers.exec {
             commandLine aapt, 'dump', 'xmltree', stagedWatch, 'AndroidManifest.xml'
         }.standardOutput.asText.get()
-        if (!details.find() || details.group(1) != productPackage ||
+        if (!details.find() || details.group(1) != watchPackage ||
                 !watchManifest.contains('android.hardware.type.watch') ||
                 !watchManifest.contains('com.otrong.carcontrol.watch.WatchActivity') ||
                 details.group(2) != manifest.versionCode.toString() || details.group(3) != manifest.versionName) {
@@ -121,7 +122,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
         def phoneManifest = providers.exec {
             commandLine aapt, 'dump', 'xmltree', new File(sealedDir, phoneApk), 'AndroidManifest.xml'
         }.standardOutput.asText.get()
-        if (!phoneDetails.find() || phoneDetails.group(1) != productPackage ||
+        if (!phoneDetails.find() || phoneDetails.group(1) != phonePackage ||
                 !phoneManifest.contains('com.otrong.carcontrol.phone.MainActivity') ||
                 phoneManifest.contains('android.hardware.type.watch') ||
                 phoneDetails.group(2) != manifest.versionCode.toString() || phoneDetails.group(3) != manifest.versionName) {

@@ -16,6 +16,7 @@ import java.util.List;
 
 public final class LauncherIcons {
     private static final String[] TITLES = {"紫色软胶", "黑白几何", "红色复古", "钴蓝折角"};
+    private static final String ICON_ALIAS_PREFIX = "com.garage.bandcontrol.LauncherIcon";
 
     private LauncherIcons() {}
 
@@ -24,9 +25,9 @@ public final class LauncherIcons {
         String appId = context.getPackageName();
         List<ComponentName> aliases = List.of(
                 new ComponentName(appId, defaultAlias),
-                new ComponentName(appId, appId + ".LauncherIconMono"),
-                new ComponentName(appId, appId + ".LauncherIconCoral"),
-                new ComponentName(appId, appId + ".LauncherIconCobalt"));
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Mono"),
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Coral"),
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Cobalt"));
         PackageManager packages = context.getPackageManager();
         int selected = 0;
         for (int i = 1; i < aliases.size(); i++) {

@@ -82,7 +82,6 @@ public final class InstallerActivity extends Activity {
     private static final int REQUEST_INSTALL_PERMISSION = 4;
     private static final int REQUEST_EXPORT_RPK = 5;
     private static final int REQUEST_EXPORT_DIAGNOSTICS = 6;
-    private static final String PHONE_STATUS_PERMISSION = "com.garage.bandcontrol.installer.PHONE_INSTALL_STATUS";
     private static final String LOG_SETTINGS = "mi-fitness-log";
     private static final String LOG_FOLDER_URI = "folder";
     private static final String LOG_BAND_ADDRESS = "lastBandAddress";
@@ -213,7 +212,7 @@ public final class InstallerActivity extends Activity {
     };
     private final BroadcastReceiver phoneInstallResults = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (PhoneInstall.ACTION.equals(intent.getAction())
+            if (PhoneInstall.resultAction(context).equals(intent.getAction())
                     && phoneSession >= 0 && intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == phoneSession) {
                 onPhoneInstallResult(intent);
             }
@@ -493,7 +492,7 @@ public final class InstallerActivity extends Activity {
         add(phonePanel, phoneFeedback, 0);
         add(phonePanel, text(getString(R.string.phone_guide), 14, COLOR_SECONDARY), 10);
         openPhoneButton = button(R.string.open_companion, false,
-                () -> launch(new String[]{BundledPackages.APP_PACKAGE}, "请先安装口袋车控。"));
+                () -> launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。"));
         add(phonePanel, openPhoneButton, 4);
     }
 
@@ -1590,12 +1589,13 @@ public final class InstallerActivity extends Activity {
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void registerPhoneResults() {
-        IntentFilter filter = new IntentFilter(PhoneInstall.ACTION);
+        IntentFilter filter = new IntentFilter(PhoneInstall.resultAction(this));
+        String permission = getPackageName() + ".PHONE_INSTALL_STATUS";
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(phoneInstallResults, filter, PHONE_STATUS_PERMISSION, null, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(phoneInstallResults, filter, permission, null, Context.RECEIVER_NOT_EXPORTED);
         } else {
             // The app declares and holds a signature permission on versions before receiver flags.
-            registerReceiver(phoneInstallResults, filter, PHONE_STATUS_PERMISSION, null);
+            registerReceiver(phoneInstallResults, filter, permission, null);
         }
     }
 
