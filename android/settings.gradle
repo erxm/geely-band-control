@@ -12,6 +12,6 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = 'CarControl'
+rootProject.name = 'pocket-car-control'
 include ':app'
 include ':watch'

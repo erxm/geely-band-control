@@ -10,7 +10,7 @@
 
 ## 从全新目录构建
 
-在项目根目录运行以下命令。
+在 pocket-car-control 工作树根目录运行以下命令。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build.ps1

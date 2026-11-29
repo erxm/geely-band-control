@@ -51,7 +51,7 @@
 
 ## 构建
 
-先准备版本目录中的 `pocket-car-control.apk`、`wrist-car-control.rpk`、`wrist-car-control-lite.rpk`、`wrist-car-control-watch.apk` 及对应的 `SHA256SUMS.txt`，然后从项目根目录运行。
+先准备版本目录中的 `pocket-car-control.apk`、`wrist-car-control.rpk`、`wrist-car-control-lite.rpk`、`wrist-car-control-watch.apk` 及对应的 `SHA256SUMS.txt`，然后从 pocket-car-control 工作树根目录运行。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1

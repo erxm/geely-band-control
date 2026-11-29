@@ -1,4 +1,4 @@
-# CHANGELOG
+# pocket-car-control 更新日志
 
 ## 0.3.8
 
