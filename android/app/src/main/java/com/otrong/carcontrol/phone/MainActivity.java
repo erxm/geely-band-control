@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private int pendingBind = NO_WIDGET;
     private WidgetPreview preview;
     private FrameLayout widgetContainer;
+    private Button lynkSample;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
     private Button brandButton;
@@ -301,6 +302,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams widgetBounds = new LinearLayout.LayoutParams(-1, dp(app.brand.heightDp));
         widgetBounds.topMargin = dp(10);
         screen.addView(widgetContainer, widgetBounds);
+
+        lynkSample = button("查看领克卡片采样", this::showLynkSample);
+        lynkSample.setVisibility(View.GONE);
+        add(screen, lynkSample, 6);
 
         setupPanel = panel();
         add(setupPanel, text("银河官方小组件".replace("银河", app.brand.name), 19, INK, true), 0);
@@ -1011,6 +1016,7 @@ public final class MainActivity extends Activity {
 
     private void showWidget(GalaxyWidgets.Card card) {
         widgetContainer.setVisibility(card == null ? View.GONE : View.VISIBLE);
+        lynkSample.setVisibility(card != null && app.brand == BrandConfig.LYNKCO ? View.VISIBLE : View.GONE);
         setupPanel.setVisibility(card == null ? View.VISIBLE : View.GONE);
         if (card == (preview == null ? null : preview.card)) return;
         widgetContainer.removeAllViews();
@@ -1019,6 +1025,23 @@ public final class MainActivity extends Activity {
         if (card.view.getParent() instanceof ViewGroup parent) parent.removeView(card.view);
         preview = new WidgetPreview(card);
         widgetContainer.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void showLynkSample() {
+        if (preview == null || app.brand != BrandConfig.LYNKCO) return;
+        try {
+            var report = app.lynkSample(preview.card);
+            if (report == null) return;
+            String text = report.toString(2);
+            dialogs.builder().setTitle("领克卡片采样").setMessage(text)
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("复制记录", (dialog, which) -> {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("领克卡片采样", text));
+                    }).show();
+        } catch (org.json.JSONException invalid) {
+            toast("暂时无法生成领克卡片采样");
+        }
     }
 
     private void configure(GalaxyWidgets.Card card) {

@@ -38,6 +38,25 @@ public final class WatchProtocolTest {
         assertEquals("", WatchProtocol.controlHint(states, "lock"));
     }
 
+    @Test public void lynkDistinguishesUnverifiedCategoryFromUnverifiedVehicleState() throws Exception {
+        var labels = new JSONObject().put("lynk_unlock", "车锁").put("lynk_kjck", "车窗").put("lynk_ccqk", "功能4");
+        var states = new JSONObject().put("lynk_unlock", "state_unknown").put("lynk_window", "unknown")
+                .put("lynk_kjck", "loading");
+        var mapped = new JSONArray().put("lynk_unlock").put("lynk_window").put("lynk_kjck").put("lynk_ccqk");
+        assertEquals(java.util.List.of("lynk_unlock", "lynk_window", "lynk_kjck", "lynk_ccqk"), WatchProtocol.knownActions(mapped));
+        assertEquals("车锁", WatchProtocol.lynkControlLabel(labels, states, "lynk_unlock"));
+        assertEquals("状态未知", WatchProtocol.controlHint(states, "lynk_unlock"));
+        assertFalse(WatchProtocol.blocksControl(labels, states, "lynk_unlock"));
+        assertEquals("待验证", WatchProtocol.lynkControlLabel(labels, states, "lynk_window"));
+        labels.put("lynk_window", "后备箱");
+        assertEquals("待验证", WatchProtocol.lynkControlLabel(labels, states, "lynk_window"));
+        assertTrue(WatchProtocol.blocksControl(labels, states, "lynk_window"));
+        assertEquals("加载中", WatchProtocol.controlHint(states, "lynk_kjck"));
+        assertTrue(WatchProtocol.blocksControl(labels, states, "lynk_kjck"));
+        assertTrue(WatchProtocol.blocksControl(labels, states, "lynk_ccqk"));
+        assertTrue(WatchProtocol.blocksControl(null, null, "lynk_window"));
+    }
+
     @Test public void controlGridUsesShapeAndAspectRatio() {
         assertEquals(2, WatchProtocol.controlColumns(true, 480, 480));
         assertEquals(2, WatchProtocol.controlColumns(false, 400, 400));

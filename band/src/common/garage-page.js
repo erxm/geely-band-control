@@ -167,25 +167,36 @@ function controlLabel(action, direction) {
   return ACTIONS.find(item => item[0] === action)[1]
 }
 
-function readLynkControlLabels(brand, labels, mapped) {
+function readLynkControlLabels(brand, labels, mapped, states) {
   const result = {}
   if (brand !== 'LYNKCO' || !labels) return result
   for (const action of mapped) {
-    if (action.indexOf('lynk_') !== 0 || typeof labels[action] !== 'string') continue
+    if (action.indexOf('lynk_') !== 0 || states[action] === 'unknown' || typeof labels[action] !== 'string') continue
     const label = labels[action].trim()
-    if (label && Array.from(label).length <= 3) result[action] = label
+    if (label && Array.from(label).length <= 3 && !/^功能[1-4]$/.test(label) && label !== '待验证') result[action] = label
   }
   return result
 }
 
-function readControlStates(states, mapped) {
+function readControlStates(states, mapped, confirming = false) {
   const result = {}
   if (!states) return result
   for (const action of mapped) {
-    if (states[action] === 'loading') result[action] = '加载中'
-    else if (states[action] === 'unknown') result[action] = '状态未知'
+    const state = states[action]
+    if (state === 'unknown' || (state === 'loading' && !confirming)
+        || (state === 'state_unknown' && action.indexOf('lynk_') === 0)) result[action] = state
   }
   return result
+}
+
+function controlHint(action, state) {
+  if (state === 'loading') return '加载中'
+  if (state === 'state_unknown' || (state === 'unknown' && action.indexOf('lynk_') !== 0)) return '状态未知'
+  return ''
+}
+
+function blocksControl(action, labels, states) {
+  return states[action] === 'loading' || states[action] === 'unknown' || (action.indexOf('lynk_') === 0 && !labels[action])
 }
 
 function actionRows(ids, available, linked, controlPending, directions, profile = DEFAULT_LAYOUT,
@@ -196,18 +207,21 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
   const watchTileClass = base => base + ' ' + base + '-' + watchSize
   const rect = profile === 'rect'
   function tile(id, solo) {
-    const label = labels[id] || controlLabel(id, directions[id])
+    const unverified = id.indexOf('lynk_') === 0 && !labels[id]
+    const label = unverified ? '待验证' : labels[id] || controlLabel(id, directions[id])
     const path = actionIcon(id, directions[id], labels[id])
-    const synced = syncedIcons && typeof syncedIcons[id] === 'string' ? syncedIcons[id] : ''
+    const synced = !unverified && syncedIcons && typeof syncedIcons[id] === 'string' ? syncedIcons[id] : ''
     const icon = synced || (day ? path.replace('/common/images/', '/common/day-icons/') : path)
-    const isAvailable = !states[id] && available.indexOf(id) >= 0
+    const isAvailable = !blocksControl(id, labels, states) && available.indexOf(id) >= 0
     const isActive = isAvailable && (directions[id] === 'close' || (id === 'lock' && directions[id] === 'lock'))
     const size = solo ? ' full-tile' : ''
     const state = isAvailable ? 'ready' : linked ? 'paused' : 'unassigned'
-    const isLoading = states[id] === '加载中'
+    const slotHint = controlHint(id, states[id])
+    const isLoading = states[id] === 'loading'
     let hint = ''
     if (!linked) hint = '待连接'
-    else if (states[id]) hint = states[id]
+    else if (slotHint) hint = slotHint
+    else if (unverified) hint = controlLabel(id, null)
     else if (!isAvailable && !controlPending) hint = '暂不可用'
     const displayLabel = isLoading ? '加载中' : label
     const displayHint = isLoading ? '' : hint
@@ -786,7 +800,10 @@ export function createGaragePage(options = {}) {
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
       this.mapped = knownActions(snapshot.mapped).slice(0, HOME_ACTIONS)
-      this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped)
+      if (this.brand === 'LYNKCO' && snapshot.controlStates) {
+        this.controlStates = readControlStates(snapshot.controlStates, this.mapped)
+        this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
+      }
       this.updateRows()
       this.snapshotChecked = true
       this.resolveCarImageCache()
@@ -1555,12 +1572,12 @@ export function createGaragePage(options = {}) {
       this.vibrateFailure()
       return
     }
-    if (this.controlStates[action]) {
-      this.showToast(this.controlStates[action])
+    if (blocksControl(action, this.lynkControlLabels, this.controlStates)) {
+      this.showToast(controlHint(action, this.controlStates[action]) || '待验证')
       return
     }
     if (this.mode === 'live' && !this.available.includes(action)
-        && (needsDirection(action, this.controlDirectionsSupported) || action === 'lock' && this.cachedVehicle)) {
+        && (action.indexOf('lynk_') === 0 || needsDirection(action, this.controlDirectionsSupported) || action === 'lock' && this.cachedVehicle)) {
       const reason = this.blockedControls[action]
       const notice = this.controlDirectionsSupported || action === 'lock'
         ? this.controlNotice || (typeof reason === 'string' && reason) || '请刷新车况，核对按钮状态'
@@ -1886,8 +1903,8 @@ export function createGaragePage(options = {}) {
     const partialUpdate = this.controlPending && !firstReply && mapped.length < this.mapped.length
       && mapped.every(action => this.mapped.indexOf(action) >= 0)
     if (!partialUpdate) this.mapped = mapped
-    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped)
-    this.controlStates = readControlStates(reply.controlStates, this.mapped)
+    this.controlStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
+    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, this.controlStates)
     const reportedDirections = reply.controlDirections
     this.controlDirectionsSupported = !!reportedDirections && typeof reportedDirections === 'object'
       && !Array.isArray(reportedDirections)
@@ -1895,7 +1912,8 @@ export function createGaragePage(options = {}) {
     this.cachedVehicle = cachedVehicle
     const directions = cachedVehicle ? {} : readControlDirections(
       this.controlDirectionsSupported ? reportedDirections : null, reply.lockState)
-    this.available = this.controlPending ? [] : available.filter(action => this.mapped.includes(action) && !this.controlStates[action]
+    this.available = this.controlPending ? [] : available.filter(action => this.mapped.includes(action)
+      && !blocksControl(action, this.lynkControlLabels, this.controlStates)
       && (this.mode === 'demo' || directions[action]
         || !needsDirection(action, this.controlDirectionsSupported) && !(action === 'lock' && cachedVehicle)))
     this.controlDirections = this.controlPending && !firstReply && !cachedVehicle
@@ -1911,7 +1929,8 @@ export function createGaragePage(options = {}) {
     if (this.mode === 'live') {
       const snapshot = vehicle.updatedAt > 0
         ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, mapped: this.mapped,
-          vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels }))
+          vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
+        this.brand === 'LYNKCO' ? { controlStates: this.controlStates } : {}))
         : ''
       if (snapshot !== this.storedSnapshot) {
         this.storedSnapshot = snapshot
@@ -1930,7 +1949,8 @@ export function createGaragePage(options = {}) {
       this.select(reply.voiceAction)
       return
     }
-    if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged
+    const lynkTargetUnavailable = request.type === 'prepare' && this.brand === 'LYNKCO' && !this.available.includes(request.action)
+    if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged && !lynkTargetUnavailable
         && typeof reply.token === 'string' && reply.token.length === 36
         && typeof reply.message === 'string' && reply.message) {
       this.clearToast()
@@ -1956,7 +1976,7 @@ export function createGaragePage(options = {}) {
         message = this.controlNotice || '正在同步车况'
       } else if (dispatched && this.mode === 'live') {
         message = '指令已发送'
-      } else if (reply.status === 'confirm' && directionChanged) {
+      } else if (reply.status === 'confirm' && (directionChanged || lynkTargetUnavailable)) {
         message = '按钮状态已变化，请重新选择'
       }
       this.showToast(typeof message === 'string' ? message : '')

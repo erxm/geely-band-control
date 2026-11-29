@@ -182,6 +182,32 @@ public final class BandMessageTest {
         assertError(id, "too_large", BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())));
     }
 
+    @Test public void anOversizedLynkReplyKeepsAllFourSlotStatesAndLabels() throws Exception {
+        String id = "lynk-431";
+        var mapped = new org.json.JSONArray(java.util.List.of("lynk_unlock", "lynk_window", "lynk_kjck", "lynk_ccqk"));
+        var labels = new JSONObject().put("lynk_unlock", "车锁").put("lynk_ccqk", "车窗");
+        var states = new JSONObject().put("lynk_unlock", "state_unknown").put("lynk_window", "unknown")
+                .put("lynk_kjck", "loading").put("lynk_ccqk", "state_unknown");
+        var reply = BandMessage.reply(id, "ready", "车况").put("brand", "LYNKCO").put("mapped", mapped)
+                .put("controlLabels", labels).put("controlStates", states).put("phoneConfirmation", false)
+                .put("available", new org.json.JSONArray().put("lynk_unlock"))
+                .put("actionIcons", new JSONObject().put("lynk_unlock", "x".repeat(100)))
+                .put("vehicle", new JSONObject().put("totalKm", 447).put("motion", "停".repeat(650)));
+        assertTrue(reply.toString().getBytes(StandardCharsets.UTF_8).length > BandMessage.MAX_BYTES);
+        String wire = BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString()));
+        assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
+        var compact = new JSONObject(wire);
+        assertEquals(mapped.toString(), compact.getJSONArray("mapped").toString());
+        for (int i = 0; i < mapped.length(); i++) {
+            String slot = mapped.getString(i);
+            assertEquals(labels.optString(slot), compact.getJSONObject("controlLabels").optString(slot));
+            assertEquals(states.getString(slot), compact.getJSONObject("controlStates").getString(slot));
+        }
+        assertEquals("lynk_unlock", compact.getJSONArray("available").getString(0));
+        assertEquals(false, compact.getBoolean("phoneConfirmation"));
+        assertEquals(447, compact.getJSONObject("vehicle").getInt("totalKm"));
+    }
+
     @Test public void aReplyBuilderExceptionReturnsAnImmediateCorrelatedError() throws Exception {
         for (Exception problem : new Exception[]{new JSONException("failed"), new IllegalStateException("failed")}) {
             AtomicReference<Exception> reported = new AtomicReference<>();

@@ -7,8 +7,11 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,7 +25,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 
-/** Runs the same scanner against a fixture and, when installed, the official 4.3.1 layout. */
+/** Runs the same scanner against a fixture and either supported official package. */
 @SuppressLint("DiscouragedApi")
 public final class LynkCardInstrumentation extends Instrumentation {
     private static final BrandConfig BRAND = BrandConfig.LYNKCO;
@@ -66,12 +69,12 @@ public final class LynkCardInstrumentation extends Instrumentation {
         try {
             pkg = context.getPackageManager().getPackageInfo(BRAND.packageName, 0);
         } catch (PackageManager.NameNotFoundException missing) {
-            if (requireOfficial) throw new AssertionError("Install official Lynk 4.3.1 before this test.");
-            return "PASS fixture. SKIP official Lynk 4.3.1 (provider absent).";
+            if (requireOfficial) throw new AssertionError("Install official Lynk 4.2.9 or 4.3.1 before this test.");
+            return "PASS fixture. SKIP official Lynk (provider absent).";
         }
-        if (!"4.3.1".equals(pkg.versionName)) {
-            if (requireOfficial) throw new AssertionError("Expected Lynk 4.3.1, found " + pkg.versionName);
-            return "PASS fixture. SKIP official Lynk 4.3.1 (found " + pkg.versionName + ").";
+        if (!List.of("4.2.9", "4.3.1").contains(pkg.versionName)) {
+            if (requireOfficial) throw new AssertionError("Expected Lynk 4.2.9 or 4.3.1, found " + pkg.versionName);
+            return "PASS fixture. SKIP official Lynk (found " + pkg.versionName + ").";
         }
         resources = context.getPackageManager().getResourcesForApplication(BRAND.packageName);
         ViewGroup real = (ViewGroup) new RemoteViews(BRAND.packageName,
@@ -81,7 +84,8 @@ public final class LynkCardInstrumentation extends Instrumentation {
         show(real, resources, BRAND.packageName, "ll_loading_auth", false);
         show(real, resources, BRAND.packageName, "fr_sx", false);
         scan(real, resources, BRAND.packageName, pkg.getLongVersionCode() + ":test");
-        return "PASS fixture and installed official Lynk 4.3.1 resources.";
+        officialSelectors(real, resources, pkg.getLongVersionCode() + ":test");
+        return "PASS fixture and installed official Lynk " + pkg.versionName + " resources.";
     }
 
     private void scan(ViewGroup root, Resources resources, String owner, String version) {
@@ -92,6 +96,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         WidgetTree.Button original = button(root, version, UNLOCK);
         expect(original != null && original.lynkIcon() == LynkWidgetIcons.Kind.TRUNK, "opening state");
         expect(state(root, UNLOCK, original) == LynkWidgets.SlotState.READY, "opening is ready");
+        inspectUnavailableSlots(root, resources, owner, version, first);
 
         first.setContentDescription("关闭后备箱");
         WidgetTree.Button toggled = button(root, version, UNLOCK);
@@ -140,6 +145,67 @@ public final class LynkCardInstrumentation extends Instrumentation {
         expect(tree.confirmation(root) != null, "official confirmation is recognized");
         expect(button(root, version, UNLOCK) == null, "ordinary buttons hidden by confirmation");
         expect(state(root, UNLOCK, null) == LynkWidgets.SlotState.CONFIRMING, "confirmation pauses the control");
+    }
+
+    private void inspectUnavailableSlots(ViewGroup root, Resources resources, String owner, String version, ImageView icon) {
+        View container = view(root, resources, owner, UNLOCK);
+        icon.setImageDrawable(null);
+        var missing = sample(root, version, UNLOCK);
+        expect(missing.result() == WidgetTree.LynkScanResult.NO_DRAWABLE && missing.button() == null, "missing drawable");
+        expect(missing.evidence().source() == LynkWidgetIcons.Source.DESCRIPTION, "description survives missing drawable");
+        icon.setImageDrawable(new StateListDrawable());
+        var emptySelector = sample(root, version, UNLOCK);
+        expect(emptySelector.result() == WidgetTree.LynkScanResult.NO_CURRENT_DRAWABLE, "empty selector has no active image");
+        icon.setImageDrawable(new BitmapDrawable(resources, (Bitmap) null));
+        var emptyBitmap = sample(root, version, UNLOCK);
+        expect(emptyBitmap.evidence().icon().status() == LynkWidgetIcons.IconStatus.UNREADABLE_BITMAP, "empty bitmap evidence");
+        expect(emptyBitmap.evidence().kind() == LynkWidgetIcons.Kind.TRUNK, "description survives an unreadable bitmap");
+        icon.setImageDrawable(new ColorDrawable(Color.WHITE));
+        layout(root);
+        icon.layout(icon.getLeft(), icon.getTop(), icon.getLeft(), icon.getBottom());
+        expect(sample(root, version, UNLOCK).result() == WidgetTree.LynkScanResult.ZERO_SIZE, "zero size");
+        icon.requestLayout();
+        layout(root);
+        container.setOnClickListener(v -> {});
+        var duplicate = sample(root, version, UNLOCK);
+        expect(duplicate.result() == WidgetTree.LynkScanResult.MULTIPLE_CLICK_TARGETS
+                && duplicate.nodes().clicks() == 2 && duplicate.button() == null, "duplicate click targets");
+        container.setOnClickListener(null);
+        container.setClickable(false);
+        expect(!sample(root, version, UNLOCK).renderFingerprint().isEmpty(), "restored render fingerprint");
+    }
+
+    private void officialSelectors(ViewGroup root, Resources resources, String version) {
+        record Selector(String suffix, String category, String unselected, String selected) {}
+        List<Selector> selectors = List.of(
+                new Selector("lock", "车锁", "ic_ck_js_off", "ic_ck_js_on"),
+                new Selector("window", "车窗", "ic_ck_cc_off", "ic_ck_cc_on"),
+                new Selector("engine", "发动机", "ic_ck_yq_off", "ic_ck_yq_on"),
+                new Selector("fast_down_temperature", "快速降温", "ic_hj_jsjw_off", "ic_hj_jsjw_on"),
+                new Selector("fast_up_temperature", "快速升温", "ic_hj_jssw_off", "ic_hj_jssw_on"),
+                new Selector("sky_window", "天窗", "ic_ck_tc_off", "ic_ck_tc_on"),
+                new Selector("trunk", "后备箱", "ic_ck_hbx_off3", "ic_ck_hbx_on3"));
+        String owner = BRAND.packageName;
+        show(root, resources, owner, BRAND.confirm, false);
+        ImageView first = enableSlot(root, resources, owner, UNLOCK, null, Color.WHITE);
+        for (Selector selector : selectors) {
+            first.setImageDrawable(resources.getDrawable(id(resources, owner, "selector_widget_control_" + selector.suffix(), "drawable"), null));
+            for (boolean selected : new boolean[]{false, true}) {
+                first.setSelected(selected);
+                layout(root);
+                var evidence = sample(root, version, UNLOCK).evidence();
+                expect(evidence.kind() != null && selector.category().equals(evidence.kind().category), selector.suffix());
+                expect(evidence.source() == LynkWidgetIcons.Source.SILHOUETTE, selector.suffix() + " source");
+                expect(evidence.icon().resources().contains(selected ? selector.selected() : selector.unselected()), selector.suffix() + " resource");
+            }
+        }
+        first.setContentDescription("关闭车窗");
+        var conflict = sample(root, version, UNLOCK);
+        expect(conflict.evidence().conflict() && conflict.button().lynkIcon() == null, "icon and description conflict");
+    }
+
+    private WidgetTree.LynkSlotScan sample(ViewGroup root, String version, String slot) {
+        return tree.lynkSlots(root, version).stream().filter(scan -> scan.slot().equals(slot)).findFirst().orElseThrow();
     }
 
     private WidgetTree.Button button(ViewGroup root, String version, String slot) {

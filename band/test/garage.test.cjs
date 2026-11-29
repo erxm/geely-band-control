@@ -358,15 +358,17 @@ test('Galaxy and Lynk keep loading and unknown slots in place and cannot prepare
     link.reply({ brand, mapped: ids, available: ids, controlStates: { [ids[0]]: 'loading', [ids[1]]: 'unknown' } })
     const tiles = link.page.displayRows.flatMap(row => [row.first, row.second]).filter(tile => tile.id)
     assert.deepEqual(Array.from(tiles, tile => tile.id), ids)
-    assert.deepEqual(Array.from(tiles.slice(0, 2), tile => tile.hint), ['加载中', '状态未知'])
+    const unknownHint = brand === 'LYNKCO' ? '功能2' : '状态未知'
+    assert.deepEqual(Array.from(tiles.slice(0, 2), tile => tile.hint), ['加载中', unknownHint])
     assert.equal(tiles[0].displayLabel, '加载中')
     assert.equal(tiles[0].displayHint, '')
-    assert.equal(tiles[1].displayHint, '状态未知')
+    assert.equal(tiles[1].displayHint, unknownHint)
+    if (brand === 'LYNKCO') assert.equal(tiles[1].displayLabel, '待验证')
     const count = link.sent.length
     link.page.select(ids[0])
     link.page.select(ids[1])
     assert.equal(link.sent.length, count)
-    assert.equal(link.page.toastText, '状态未知')
+    assert.equal(link.page.toastText, brand === 'LYNKCO' ? '待验证' : '状态未知')
   }
 })
 
@@ -1216,27 +1218,53 @@ test('energy readings fall back to battery percentage when kilometers are unavai
 })
 
 
-test('Lynk fixed slots use neutral fallbacks and retain prepare/token/execute', () => {
+test('Lynk distinguishes category from vehicle state and keeps stable IDs for verified controls', () => {
   const link = start()
   link.hello({ brand: 'LYNKCO' })
   const state = { brand: 'LYNKCO', mapped: ['lynk_unlock', 'lynk_window', 'lynk_kjck', 'lynk_ccqk'],
     available: ['lynk_unlock', 'lynk_window', 'lynk_kjck', 'lynk_ccqk'], controlDirections: {},
-    controlLabels: { lynk_unlock: '车锁' } }
+    controlLabels: { lynk_unlock: '车锁', lynk_kjck: '后备箱', lynk_window: '车窗' },
+    controlStates: { lynk_unlock: 'state_unknown', lynk_window: 'unknown', lynk_kjck: 'state_unknown' } }
   link.reply(state)
   assert.equal(link.page.brand, 'LYNKCO')
   assert.equal(link.page.displayRows[0].first.label, '车锁')
-  assert.equal(link.page.displayRows[1].first.label, '功能3')
-  assert.equal(link.page.displayRows[1].first.hint, '')
+  assert.equal(link.page.displayRows[0].first.hint, '状态未知')
+  assert.equal(link.page.displayRows[0].second.displayLabel, '待验证')
+  assert.equal(link.page.displayRows[0].second.displayHint, '功能2')
+  assert.equal(link.page.displayRows[1].second.displayLabel, '待验证')
+  assert.equal(link.page.displayRows[1].first.label, '后备箱')
+  const before = link.sent.length
+  link.page.select('lynk_window')
+  link.page.select('lynk_ccqk')
+  link.page.execute()
+  assert.equal(link.sent.length, before)
   link.page.select('lynk_kjck')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
   assert.equal(link.sent.at(-1).data.action, 'lynk_kjck')
   assert.equal(link.sent.at(-1).data.controlDirection, undefined)
-  link.reply({ ...state, status: 'confirm', action: 'lynk_kjck', token: 'a'.repeat(36), message: 'kjck（待验证）' })
-  assert.match(link.page.confirmTitle, /待验证/)
+  link.reply({ ...state, status: 'confirm', action: 'lynk_kjck', token: 'a'.repeat(36), message: '后备箱' })
+  assert.equal(link.page.confirmTitle, '后备箱')
   link.page.execute()
   assert.equal(link.sent.at(-1).data.type, "execute")
   assert.equal(link.sent.at(-1).data.token, "a".repeat(36))
   assert.equal(link.sent.at(-1).data.action, "lynk_kjck")
+})
+
+test('Lynk drops a hidden slot and ignores a confirmation after the requested slot becomes unverified', () => {
+  const link = start()
+  link.hello({ brand: 'LYNKCO' })
+  const state = { brand: 'LYNKCO', mapped: ['lynk_unlock', 'lynk_window'], available: ['lynk_unlock', 'lynk_window'],
+    controlLabels: { lynk_unlock: '车锁', lynk_window: '车窗', lynk_ccqk: '后备箱' } }
+  link.reply(state)
+  assert.deepEqual(Array.from(link.page.mapped), ['lynk_unlock', 'lynk_window'])
+  link.page.select('lynk_window')
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+  const before = link.sent.length
+  link.reply({ ...state, status: 'confirm', action: 'lynk_window', token: 'b'.repeat(36), message: '车窗',
+    confirmationRequired: false, controlStates: { lynk_window: 'unknown' } })
+  link.page.execute()
+  assert.equal(link.sent.length, before)
+  assert.equal(link.page.confirmTitle, '')
 })
 
 test('brand changes drop Galaxy actions, old vehicle state and image identity', () => {
@@ -1313,10 +1341,12 @@ test('Lynk voice routes only lock and window through prepare and wearable confir
   for (const action of ['lynk_unlock', 'lynk_window']) {
     const link = start()
     link.hello({ brand: 'LYNKCO' })
-    link.reply({ brand: 'LYNKCO', mapped: [action], available: [action], voiceAction: action })
+    const state = { brand: 'LYNKCO', mapped: [action], available: [action],
+      controlLabels: { [action]: action === 'lynk_unlock' ? '车锁' : '车窗' }, controlStates: { [action]: 'state_unknown' } }
+    link.reply({ ...state, voiceAction: action })
     assert.equal(link.sent.at(-1).data.type, 'prepare')
     assert.equal(link.sent.at(-1).data.action, action)
-    link.reply({ brand: 'LYNKCO', mapped: [action], available: [action], status: 'confirm', action,
+    link.reply({ ...state, status: 'confirm', action,
       token: 'v'.repeat(36), message: '领克语音 · 核对当前卡片' })
     assert.match(link.page.confirmTitle, /核对/)
     assert.notEqual(link.sent.at(-1).data.type, 'execute')
@@ -1327,7 +1357,8 @@ test('Lynk voice routes only lock and window through prepare and wearable confir
   for (const action of ['TEST', 'lynk_kjck', 'lynk_ccqk', 'engine', 'heat', 'cool', 'sunroof', 'trunk', 'find']) {
     const link = start()
     link.hello({ brand: 'LYNKCO' })
-    link.reply({ brand: 'LYNKCO', mapped: ['lynk_kjck', 'lynk_ccqk'], available: ['lynk_kjck', 'lynk_ccqk'], voiceAction: action })
+    link.reply({ brand: 'LYNKCO', mapped: ['lynk_kjck', 'lynk_ccqk'], available: ['lynk_kjck', 'lynk_ccqk'],
+      controlLabels: { lynk_kjck: '后备箱', lynk_ccqk: '天窗' }, voiceAction: action })
     assert.equal(link.sent.at(-1).data.type, 'status')
     assert.equal(link.page.confirmTitle, '')
   }
@@ -1350,7 +1381,7 @@ test('configurable Lynk slot and owner mark contracts remain separate from Galax
   assert.ok(mark.includes("this.fingerprint.equals(fingerprint)"))
   assert.ok(mark.includes("this.description.equals(description)"))
   assert.doesNotMatch(mark, /car_wg_funicon_/)
-  assert.ok(source("GalaxyWidgets.java").includes("button.slot().equals(binding.slot()) && !binding.matches(button)"))
+  assert.match(source('GalaxyWidgets.java'), /binding\.mark\(\)\.observe\(slot, button\.fingerprint\(\), button\.label\(\)\) == LynkMark\.Observation\.SIGNATURE_CHANGED/)
 })
 
 test('crown focus follows homeLayoutReady, settings, confirmation, and two-page transitions', () => {

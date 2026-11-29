@@ -1,0 +1,82 @@
+package com.otrong.carcontrol.phone;
+
+import org.junit.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static com.otrong.carcontrol.phone.LynkWidgetIcons.IconStatus.*;
+import static com.otrong.carcontrol.phone.LynkWidgetIcons.Kind.*;
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
+
+public final class LynkWidgetIconsTest {
+    @Test public void recognizedDescriptionSurvivesAnUnavailableDrawable() {
+        for (var status : List.of(NO_DRAWABLE, NO_CURRENT, UNREADABLE_BITMAP, UNSUPPORTED_DRAWABLE, UNMATCHED)) {
+            var icon = new LynkWidgetIcons.IconMatch(null, status, List.of());
+            var evidence = LynkWidgetIcons.resolve(LynkWidgetIcons.fromDescription("关闭车窗"), icon, "", "", "");
+            assertEquals(WINDOW, evidence.kind());
+            assertEquals(LynkWidgetIcons.Source.DESCRIPTION, evidence.source());
+            assertEquals(status, evidence.icon().status());
+        }
+        assertNull(LynkWidgetIcons.fromDescription("功能2"));
+        assertNull(LynkWidgetIcons.fromDescription("可能是车锁"));
+    }
+
+    @Test public void keepsSilhouetteAndDescriptionConflictsUnverified() {
+        BitSet shape = LynkWidgetIcons.silhouette(new int[]{0xFF000000, 0x7F000000, 0x80000000, 0});
+        assertEquals(2, shape.cardinality());
+        var lock = new LynkWidgetIcons.Icon(shape, CLOSED_LOCK, "ic_ck_js_off");
+        var window = new LynkWidgetIcons.Icon(shape, WINDOW, "ic_ck_cc_on");
+        var match = LynkWidgetIcons.matchSilhouette(shape, List.of(lock));
+        assertEquals(LynkWidgetIcons.Source.SILHOUETTE, LynkWidgetIcons.resolve(null, match, "", "", "").source());
+        assertEquals(LynkWidgetIcons.Source.BOTH, LynkWidgetIcons.resolve(LOCK, match, "", "", "").source());
+        assertTrue(LynkWidgetIcons.resolve(WINDOW, match, "", "", "").conflict());
+        var collision = LynkWidgetIcons.matchSilhouette(shape, List.of(lock, window));
+        assertEquals(CONFLICT, collision.status());
+        assertEquals(List.of("ic_ck_js_off", "ic_ck_cc_on"), collision.resources());
+        assertNull(LynkWidgetIcons.resolve(LOCK, collision, "", "", "").kind());
+        var bothLocks = LynkWidgetIcons.matchSilhouette(shape,
+                List.of(lock, new LynkWidgetIcons.Icon(shape, OPEN_LOCK, "ic_ck_js_on")));
+        assertEquals(LOCK, bothLocks.kind());
+    }
+
+    @Test public void matchesExtractedOfficialSelectorShapes() throws Exception {
+        // Local fixtures use aapt2 resource names and thresholded alpha from the verified APKs.
+        String fixtureDirectory = System.getenv("LYNK_SHAPE_FIXTURES");
+        assumeTrue(fixtureDirectory != null && !fixtureDirectory.isEmpty());
+        Path fixtures = Path.of(fixtureDirectory);
+        Map<String, List<LynkWidgetIcons.Icon>> catalog = new LinkedHashMap<>();
+        for (String row : Files.readAllLines(fixtures.resolve("lynk-catalog-shapes.tsv"))) {
+            String[] columns = row.split("\t", -1);
+            catalog.computeIfAbsent(columns[0], unused -> new ArrayList<>()).add(
+                    new LynkWidgetIcons.Icon(shape(columns[3]), LynkWidgetIcons.Kind.valueOf(columns[2]), columns[1]));
+        }
+        Map<String, Integer> sampled = new LinkedHashMap<>();
+        for (String row : Files.readAllLines(fixtures.resolve("lynk-expected-shapes.tsv"))) {
+            String[] columns = row.split("\t", -1);
+            var icon = LynkWidgetIcons.matchSilhouette(shape(columns[3]), catalog.get(columns[0]));
+            var result = LynkWidgetIcons.resolve(null, icon, "", "", "");
+            assertEquals(columns[1], MATCHED, icon.status());
+            assertEquals(columns[1], columns[2], result.kind().category);
+            assertEquals(LynkWidgetIcons.Source.SILHOUETTE, result.source());
+            assertTrue(columns[1], icon.resources().contains(columns[1]));
+            sampled.merge(columns[0], 1, Integer::sum);
+        }
+        assertEquals(Map.of("4.2.9", 17, "4.3.1", 17), sampled);
+    }
+
+    private static BitSet shape(String sample) {
+        byte[] alphaMask = HexFormat.of().parseHex(sample);
+        assertEquals(96 * 96, alphaMask.length);
+        int[] pixels = new int[alphaMask.length];
+        for (int i = 0; i < pixels.length; i++) pixels[i] = alphaMask[i] == 0 ? 0 : 0xFF000000;
+        return LynkWidgetIcons.silhouette(pixels);
+    }
+}
