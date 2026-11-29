@@ -7,47 +7,48 @@ record AppUpdate(String available, boolean online, Comparison comparison) {
         String label() { return version.isEmpty() ? "#" + code : "v" + version; }
     }
 
-    enum Comparison { UPDATE, CURRENT, UNKNOWN }
+    enum Comparison { UPDATE, CURRENT, UNKNOWN, CODE_CONFLICT }
 
     static AppUpdate compare(BundledPackages.Package bundled, GitHubRelease.Release release,
                              InstallTarget target, Installed installed) {
-        String remote = "";
-        if (release != null) {
-            try {
-                remote = release.asset(target).tag().substring(1);
-            } catch (IOException unavailable) {
-                // A release can omit one device's asset and still offer updates for the others.
-            }
-        }
-        boolean newerOnline = !remote.isEmpty() && GitHubRelease.compareVersions(remote, bundled.version()) > 0;
-        String available = newerOnline ? remote : bundled.version();
+        GitHubRelease.Asset asset = newerAsset(bundled, release, target);
+        boolean newerOnline = asset != null;
+        String available = newerOnline ? asset.version() : bundled.version();
         if (installed == null) return new AppUpdate(available, newerOnline, Comparison.UNKNOWN);
 
+        int codeOrder = Long.compare(bundled.versionCode(), installed.code());
+        if (GitHubRelease.isVersion(installed.version())) {
+            int versionOrder = GitHubRelease.compareVersions(available, installed.version());
+            if (versionOrder > 0 && !newerOnline && codeOrder < 0) {
+                return new AppUpdate(available, false, Comparison.CODE_CONFLICT);
+            }
+            if (versionOrder != 0 || newerOnline) {
+                return new AppUpdate(available, newerOnline, versionOrder > 0 ? Comparison.UPDATE : Comparison.CURRENT);
+            }
+        }
         if (!newerOnline) {
-            return new AppUpdate(available, false, installed.code() < bundled.versionCode()
-                    ? Comparison.UPDATE : Comparison.CURRENT);
+            return new AppUpdate(available, false, codeOrder > 0 ? Comparison.UPDATE : Comparison.CURRENT);
         }
-        if (installed.code() < bundled.versionCode()) {
-            return new AppUpdate(available, true, Comparison.UPDATE);
+        return new AppUpdate(available, true, codeOrder >= 0 ? Comparison.UPDATE : Comparison.UNKNOWN);
+    }
+
+    static GitHubRelease.Asset newerAsset(BundledPackages.Package bundled, GitHubRelease.Release release,
+                                        InstallTarget target) {
+        if (release == null) return null;
+        try {
+            GitHubRelease.Asset asset = release.asset(target);
+            return GitHubRelease.compareVersions(asset.version(), bundled.version()) > 0 ? asset : null;
+        } catch (IOException unavailable) {
+            return null;
         }
-        String installedName = installed.version();
-        if (installedName.isEmpty() && installed.code() == bundled.versionCode()) {
-            installedName = bundled.version();
-        }
-        if (!installedName.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")) {
-            return new AppUpdate(available, true, Comparison.UNKNOWN);
-        }
-        return new AppUpdate(available, true, GitHubRelease.compareVersions(available, installedName) > 0
-                ? Comparison.UPDATE : Comparison.CURRENT);
     }
 
     static String availableInstallerVersion(GitHubRelease.Release release, String currentVersion) {
-        if (release == null || currentVersion == null
-                || !currentVersion.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")) {
+        if (release == null || !GitHubRelease.isVersion(currentVersion)) {
             return null;
         }
         try {
-            String remote = release.installerAsset().tag().substring(1);
+            String remote = release.installerAsset().version();
             return GitHubRelease.compareVersions(remote, currentVersion) > 0 ? remote : null;
         } catch (IOException unavailable) {
             return null;

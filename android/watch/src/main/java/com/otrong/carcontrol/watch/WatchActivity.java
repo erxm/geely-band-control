@@ -2113,10 +2113,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         topPill.setOrientation(LinearLayout.HORIZONTAL);
         topPill.setGravity(Gravity.CENTER_VERTICAL);
         topPill.setPadding(u(12, 10), r(4), u(12, 10), r(4));
+        bindSurface(topPill, META, 14);
         ImageView refreshIcon = new ImageView(this);
         refreshIcon.setImageBitmap(assetBitmap("refresh.png"));
+        tintIcon(refreshIcon);
         topPill.addView(refreshIcon, new LinearLayout.LayoutParams(r(13), r(13)));
-        controlsRefreshView = photoText("等待车况", 13, 12, SUB_INK, false);
+        controlsRefreshView = text("等待车况", 13, 12, INK, false);
         controlsRefreshView.setSingleLine(true);
         LinearLayout.LayoutParams crParams = new LinearLayout.LayoutParams(-2, -2);
         crParams.setMarginStart(u(5, 4));

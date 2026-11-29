@@ -3,10 +3,6 @@ import { decodeBase64 } from './car-image.js'
 const CACHE_KEY = 'control-icon-cache'
 const MAX_CACHED_FILES = 24
 
-function emptyState(brand = 'GALAXY') {
-  return { brand, actions: {}, files: {}, order: [] }
-}
-
 export function readCachedControlIcons(onRead, onMissing) {
   let finished = false
   const miss = () => {
@@ -26,7 +22,11 @@ export function readCachedControlIcons(onRead, onMissing) {
         try {
           const parsed = JSON.parse(value)
           if (parsed && typeof parsed === 'object') {
-            const state = emptyState(typeof parsed.brand === 'string' && parsed.brand ? parsed.brand : 'GALAXY')
+            const state = {
+              brand: typeof parsed.brand === 'string' && parsed.brand ? parsed.brand : 'GALAXY',
+              themeDay: parsed.themeDay,
+              actions: {}, files: {}, order: []
+            }
             const rawFiles = parsed.files && typeof parsed.files === 'object' ? parsed.files : {}
             const rawActions = parsed.actions && typeof parsed.actions === 'object' ? parsed.actions : {}
             const rawOrder = Array.isArray(parsed.order) ? parsed.order : Object.keys(rawFiles)
@@ -71,7 +71,7 @@ export function readCachedControlIcons(onRead, onMissing) {
   }
 }
 
-export function persistControlIconCache(brand, actions, files, order) {
+export function persistControlIconCache(brand, actions, files, order, themeDay) {
   try {
     const storage = require('@system.storage')
     const persistedFiles = {}
@@ -98,6 +98,7 @@ export function persistControlIconCache(brand, actions, files, order) {
       key: CACHE_KEY,
       value: JSON.stringify({
         brand: brand || 'GALAXY',
+        themeDay,
         actions: persistedActions,
         files: persistedFiles,
         order: persistedOrder
@@ -150,7 +151,6 @@ export function saveControlIcon(hash, base64Text, cacheState, onSaved) {
     if (existingIndex >= 0) order.splice(existingIndex, 1)
     order.push(hash)
     pruneOldIcons(cacheState.actions, files, order, fileApi)
-    persistControlIconCache(cacheState.brand, cacheState.actions, files, order)
     onSaved(uri, hash)
   }
   try {

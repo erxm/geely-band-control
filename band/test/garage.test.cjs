@@ -1070,6 +1070,27 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   assert.equal(link.page.carImageSrc, '/common/images/starshine-8.png')
 })
 
+test('square startup keeps the displayed time through hello and cache-to-live status', () => {
+  const vehicle = { updatedAt: 1700000000000, updatedLabel: '11-29 19:20', totalKm: 520 }
+  const fixture = hapticsFixture(new Map([['vehicle-snapshot', JSON.stringify(vehicle)]]))
+  const link = start(fixture)
+  assert.equal(link.page.layoutProfile, 'square')
+  assert.equal(link.page.modeLabel, '离线缓存')
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.hello()
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.reply({ vehicle, vehicleCached: true })
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.advance(12000)
+  link.reply({ vehicle })
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.page.refresh()
+  assert.equal(link.page.refreshText, '正在刷新…')
+  const updatedVehicle = { ...vehicle, updatedAt: vehicle.updatedAt + 60000, updatedLabel: '11-29 19:21' }
+  link.reply({ vehicle: updatedVehicle })
+  assert.equal(link.page.refreshText, updatedVehicle.updatedLabel)
+})
+
 test('startup loads cached car image directly without flashing the bundled default car image', () => {
   const storage = new Map([
     ['vehicle-snapshot', JSON.stringify({ brand: 'GALAXY', updatedAt: 1700000000000, totalKm: 520 })],
@@ -1533,6 +1554,39 @@ test('watch controls keep distinct background and orb states across night and da
   })
   assert.equal(circle.page.displayRows[0].first.watchCellStateStyle, ' watch-cell-ready-day')
   assert.equal(circle.page.displayRows[0].second.watchCellStateStyle, ' watch-cell-active-day')
+})
+
+test('first status requests icons in the theme received during hello', () => {
+  const day = { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  const link = start()
+  link.hello({ features: ['control_icons'], theme: day })
+  assert.equal(link.sent.at(-1).data.themeDay, true)
+  link.reply()
+  assert.equal(link.page.displayRows[0].first.icon, '/common/day-icons/climate.png')
+  assert.equal(link.page.displayRows[0].first.labelToneStyle, ' theme-ink-day')
+})
+
+test('cold startup only shows cached or returned control icons for the active palette', () => {
+  const day = { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  const nightIcon = 'internal://files/cicon_nighthash.png'
+  const dayIcon = 'internal://files/cicon_dayhash.png'
+  const fixture = hapticsFixture(new Map([
+    ['vehicle-snapshot', JSON.stringify({ updatedAt: 1700000000000, mapped: ['climate'] })],
+    ['control-icon-cache', JSON.stringify({ brand: 'GALAXY', themeDay: false, actions: { climate: 'nighthash' },
+      files: { nighthash: nightIcon, dayhash: dayIcon } })]
+  ]))
+  const link = start(fixture)
+  assert.equal(link.page.displayRows[0].first.icon, nightIcon)
+  link.hello({ features: ['control_icons'] })
+  assert.equal(link.sent.at(-1).data.themeDay, false)
+  link.reply({ theme: day, actionIcons: { climate: ['nighthash', 1] } })
+  assert.equal(link.page.displayRows[0].first.icon, '/common/day-icons/climate.png')
+  assert.equal(link.page.displayRows[0].first.labelToneStyle, ' theme-ink-day')
+  link.advance(12000)
+  assert.equal(link.sent.at(-1).data.themeDay, true)
+  link.reply({ actionIcons: { climate: ['dayhash', 1] } })
+  assert.equal(link.page.displayRows[0].first.icon, dayIcon)
+  assert.equal(JSON.parse(fixture.values.get('control-icon-cache')).themeDay, true)
 })
 
 test('control icon sync pulls widget icons by hash, caches them, and falls back cleanly on error', () => {

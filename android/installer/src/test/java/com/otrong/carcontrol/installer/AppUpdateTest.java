@@ -59,6 +59,22 @@ public class AppUpdateTest {
         assertNull(AppUpdate.availableInstallerVersion(null, "0.3.3"));
     }
 
+    @Test
+    public void usesTheShownReleaseAndSkipsEqualOrOlderOnlinePackages() throws Exception {
+        BundledPackages.Package older = new BundledPackages.Package(InstallTarget.PHONE.asset, 500, "0.3.6", 56, "");
+        BundledPackages.Package current = new BundledPackages.Package(InstallTarget.PHONE.asset, 500, "0.3.8", 58, "");
+        GitHubRelease.Release online = release("0.3.8", InstallTarget.PHONE);
+        AppUpdate update = AppUpdate.compare(older, online, InstallTarget.PHONE, installed("0.3.7", 57));
+        assertEquals(AppUpdate.Comparison.UPDATE, update.comparison());
+        assertEquals("0.3.8", AppUpdate.newerAsset(older, online, InstallTarget.PHONE).version());
+        assertNull(AppUpdate.newerAsset(current, online, InstallTarget.PHONE));
+        assertNull(AppUpdate.newerAsset(current, release("0.3.7", InstallTarget.PHONE), InstallTarget.PHONE));
+        assertEquals(AppUpdate.Comparison.UPDATE,
+                AppUpdate.compare(current, online, InstallTarget.PHONE, installed("0.3.7", 57)).comparison());
+        assertEquals(AppUpdate.Comparison.CODE_CONFLICT,
+                AppUpdate.compare(current, online, InstallTarget.PHONE, installed("0.3.7", 59)).comparison());
+    }
+
     private static AppUpdate.Installed installed(String version, long code) {
         return new AppUpdate.Installed(version, code);
     }

@@ -13,19 +13,19 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 项目原创代码和自绘素材采用 [Apache-2.0](LICENSE)。通信 SDK 和主题素材的来源见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
-## v0.3.8 下载
+## v0.3.9 下载
 
-手机端为「口袋车控」，手环和手表端为「腕上车控」。各端与安装助手统一为 **0.3.8**（`versionCode` 58）。使用同签名的安装包覆盖旧版可沿用应用数据。从旧版首次升级时，在手机端按需重新点击一次「允许车控」和「启动通信」。
+手机端为「口袋车控」，手环和手表端为「腕上车控」。各端与安装助手统一为 **0.3.9**（`versionCode` 59）。使用同签名的安装包覆盖旧版可沿用应用数据。从 0.3.7 或更早的版本升级时，在手机端按需重新点击一次「允许车控」和「启动通信」。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/pocket-car-control.apk) |
-| 小米手环 10 Pro、支持 Vela RPK 的圆形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control.rpk) |
-| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-lite.rpk) |
-| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-watch.apk) |
-| Android 安装助手（内置手机与穿戴安装包） | [安装助手 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-installer.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/pocket-car-control.apk) |
+| 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/wrist-car-control.rpk) |
+| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/wrist-car-control-lite.rpk) |
+| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/wrist-car-control-watch.apk) |
+| Android 安装助手（内置手机与穿戴安装包） | [安装助手 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/wrist-car-control-installer.apk) |
 
-[发布说明](https://github.com/zjs215/geely-band-control/releases/tag/v0.3.8) · [下载镜像](https://car.otrong.com/) · [SHA-256 校验文件](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/SHA256SUMS.txt)
+[发布说明](https://github.com/zjs215/geely-band-control/releases/tag/v0.3.9) · [下载镜像](https://car.otrong.com/) · [SHA-256 校验文件](https://github.com/zjs215/geely-band-control/releases/download/v0.3.9/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)（朱砂红图标）可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端从首页调色盘打开「手机主题 → 桌面图标」，Watch 5 从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 

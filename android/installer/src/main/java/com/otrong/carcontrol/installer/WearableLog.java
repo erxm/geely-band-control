@@ -26,11 +26,17 @@ final class WearableLog {
     private static final int MAX_DEPTH = 32;
     private static final int MAX_DEVICES = 64;
     private static final String[] ADDRESS_FIELDS = {"mac", "macAddress", "deviceMac", "bluetoothAddress",
-            "deviceAddress", "bleMac", "bleAddress", "btMac", "btAddress", "address"};
+            "deviceAddress", "bluetoothMac", "bleMac", "bleMacAddress", "bleAddress",
+            "btMac", "btMacAddress", "btAddress", "address"};
     private static final Pattern KEY_FIELD = Pattern.compile(
             "(?i)(?<![\\w])(?:\"(?:encryptKey|authKey)\"\\s*:\\s*\""
                     + "|(?:encryptKey|authKey)\\s*=\\s*)(?:0x)?([0-9a-f]{32})(?=$|[\"\\s,})])");
     private static final Pattern ADDRESS = Pattern.compile("(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}");
+    private static final Pattern COMPACT_ADDRESS = Pattern.compile("[0-9a-fA-F]{12}");
+    private static final Pattern TEXT_DEVICE = Pattern.compile("(?<!\\w)(?:DeviceInfo|DeviceDetail)\\(");
+    private static final Pattern TEXT_ADDRESS = Pattern.compile("(?i)(?<!\\w)(?:"
+            + String.join("|", ADDRESS_FIELDS) + ")\\s*=\\s*\"?((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12})"
+            + "(?=$|[\"\\s,})])");
     private static final Pattern KEY = Pattern.compile("(?:0[xX])?[0-9a-fA-F]{32}");
 
     private WearableLog() {}
@@ -65,7 +71,7 @@ final class WearableLog {
                 throw new InstallFailure("这份日志里未找到可用的 AuthKey。请先连接手环并同步，再重新导出日志。");
             }
             if (keys.devices.isEmpty() && keys.ambiguousUnbound) {
-                throw new InstallFailure("日志中有多把 AuthKey，但缺少对应的蓝牙地址。请连接目标手环后重新导出日志。");
+                throw new InstallFailure("日志里的多把 AuthKey 缺少对应的设备地址。请在小米运动健康连接并同步目标穿戴，再导出新日志，或为所选设备手动填写 AuthKey。");
             }
             return keys;
         } catch (IOException | InterruptedException | RuntimeException failure) {
@@ -89,6 +95,9 @@ final class WearableLog {
 
     static String address(String value) {
         String address = value.trim().replace('-', ':');
+        if (COMPACT_ADDRESS.matcher(address).matches()) {
+            address = address.replaceAll("([0-9a-fA-F]{2})(?=.)", "$1:");
+        }
         if (!ADDRESS.matcher(address).matches() || address.equals("00:00:00:00:00:00")
                 || address.equals("02:00:00:00:00:00")) return "";
         return address.toUpperCase(Locale.ROOT);
@@ -154,7 +163,7 @@ final class WearableLog {
             }
             start = line.indexOf('{', end);
         }
-        if (parsed) return;
+        if (readTextBindings(line, keys, priority) || parsed) return;
 
         // Some log versions emit just the field. It has no dependable
         // address and can only be used when it is the sole unbound key.
@@ -162,6 +171,27 @@ final class WearableLog {
         while (fields.find()) {
             keys.add("", fields.group(1), priority);
         }
+    }
+
+    private static boolean readTextBindings(String line, Keys keys, int priority) throws InstallFailure {
+        boolean parsed = false;
+        Matcher devices = TEXT_DEVICE.matcher(line);
+        int start = 0;
+        while (devices.find(start)) {
+            int end = objectEnd(line, devices.end() - 1);
+            if (end < 0) break;
+            String record = line.substring(devices.end(), end);
+            start = end;
+            Matcher addresses = TEXT_ADDRESS.matcher(record);
+            if (!addresses.find()) continue;
+            String mac = address(addresses.group(1));
+            if (mac.isEmpty() || addresses.find()) continue;
+            Matcher fields = KEY_FIELD.matcher(record);
+            if (!fields.find()) continue;
+            String key = fields.group(1);
+            if (!fields.find()) parsed |= keys.add(mac, key, priority);
+        }
+        return parsed;
     }
 
     private static int objectEnd(String line, int start) {
@@ -173,9 +203,9 @@ final class WearableLog {
                 if (value == '\\') i++;
                 else if (value == '"') quoted = false;
             } else if (value == '"') quoted = true;
-            else if (value == '{' || value == '[') {
+            else if (value == '{' || value == '[' || value == '(') {
                 if (++depth > MAX_DEPTH) return -1;
-            } else if (value == '}' || value == ']') {
+            } else if (value == '}' || value == ']' || value == ')') {
                 if (--depth == 0) return i + 1;
             }
         }
@@ -269,10 +299,12 @@ final class WearableLog {
             return !devices.isEmpty() || unbound != null || ambiguousUnbound;
         }
 
-        String uniqueAddress() {
-            if (devices.size() != 1 || ambiguousUnbound) return "";
-            Map.Entry<String, Key> entry = devices.entrySet().iterator().next();
-            return unbound == null || Arrays.equals(entry.getValue().value(), unbound.value()) ? entry.getKey() : "";
+        int deviceCount() {
+            return devices.size();
+        }
+
+        boolean hasAddress(String selectedAddress) {
+            return devices.containsKey(selectedAddress);
         }
 
         boolean matches(String selectedAddress) {

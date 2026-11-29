@@ -1,17 +1,18 @@
 <resources>
     <string name="app_name">车控安装助手</string>
-    <string name="source_summary">打开助手时自动检查 GitHub 稳定版</string>
-    <string name="update_checking">正在检查 GitHub 稳定版…</string>
-    <string name="update_checked">GitHub 稳定版 %1$s · 支持离线安装</string>
-    <string name="update_checked_notes">GitHub 稳定版 %1$s · 点此查看更新内容</string>
-    <string name="update_unavailable">GitHub 暂不可用 · 可使用内置包</string>
-    <string name="release_notes_title">GitHub %1$s 更新内容</string>
+    <string name="source_summary">打开助手时自动检查线上稳定版</string>
+    <string name="update_checking">正在检查线上稳定版…</string>
+    <string name="update_checked">线上稳定版 %1$s · 支持离线安装</string>
+    <string name="update_checked_notes">线上稳定版 %1$s · 点此查看更新内容</string>
+    <string name="update_unavailable">线上版本暂不可用 · 可使用内置包</string>
+    <string name="release_notes_title">%1$s 更新内容</string>
     <string name="release_notes_more">点击查看完整更新内容</string>
-    <string name="update_github_version">GitHub v%1$s</string>
+    <string name="update_online_version">线上 v%1$s</string>
     <string name="update_local_version">内置 v%1$s</string>
     <string name="update_available">有可用更新 · %1$s</string>
     <string name="update_current">无可用更新 · %1$s</string>
     <string name="update_package">可用安装包 · %1$s</string>
+    <string name="update_code_conflict">%1$s 暂无法覆盖 · 已装构建号 #%2$d 高于安装包 #%3$d</string>
     <string name="update_tab">%1$s · 更新</string>
     <string name="target_phone">手机</string>
     <string name="target_wearable">穿戴</string>
@@ -91,7 +92,11 @@
     <string name="band_change_log_folder">已授权日志目录 · 点击更换</string>
     <string name="band_match_log">已匹配 AuthKey · 连接后可安装</string>
     <string name="band_log_select_device">已读取日志。请先选择要安装的手环。</string>
+    <string name="band_log_select_multiple">日志中有 %1$d 台设备的 AuthKey。请选择要安装的穿戴设备，助手会按蓝牙地址匹配。</string>
+    <string name="band_log_unbound">日志中的单把 AuthKey 未标记地址。请确认所选设备就是导出日志时同步的设备。</string>
     <string name="band_log_no_match">所选手环在日志中没有可匹配的 AuthKey。</string>
+    <string name="band_scan_filter">仅显示已识别的穿戴和日志匹配设备</string>
+    <string name="band_vehicle_excluded">此地址属于车机蓝牙。请选择要安装的手环或手表。</string>
     <string name="watch_host">手表无线调试 IP</string>
     <string name="watch_scan">扫描手表无线调试</string>
     <string name="watch_scan_idle">同一 Wi-Fi 下打开手表无线调试或配对弹窗，将自动填入 IP 与端口</string>
