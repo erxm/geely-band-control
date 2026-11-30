@@ -13,7 +13,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 项目原创代码和自绘素材采用 [Apache-2.0](LICENSE)。通信 SDK 和主题素材的来源见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
-当前本地构建的手机、Watch、Vela 完整版与 Lite、安装助手均为 **0.4.1**（`versionCode` 62）。下面的下载链接对应已发布版本。
+当前源码构建的手机、Watch、Vela 完整版与 Lite 为 **0.4.3**（`versionCode` 64），独立安装助手为 **0.4.2**（`versionCode` 63）。下面的下载链接对应已发布版本。
 
 ## v0.3.10 下载
 
