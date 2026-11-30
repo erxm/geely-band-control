@@ -485,7 +485,7 @@ test('the confirmation prompt is silent and control tap, confirmation tap and di
   link.page.execute()
   assert.deepEqual(fixture.pulses, ['short', 'short'])
   link.reply({ status: 'dispatched', controlPending: true, message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.deepEqual(fixture.pulses, ['short', 'short', 'short'])
   link.advance(1500)
   link.reply({ phoneConfirmation: true })
@@ -557,7 +557,7 @@ test('a missing vibrator leaves confirmations and dispatch usable', () => {
   confirmClimate(link)
   link.page.execute()
   link.reply({ status: 'dispatched', message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.equal(link.page.vibrator, null)
 })
 

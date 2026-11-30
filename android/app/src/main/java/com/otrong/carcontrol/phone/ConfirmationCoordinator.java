@@ -10,6 +10,9 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.SystemClock;
 
+import java.util.List;
+import java.util.Map;
+
 /** Owns the v1 wearable tickets and the phone confirmation lifecycle. */
 final class ConfirmationCoordinator {
     private static final int MI_HOME_NOTICE = 3;
@@ -19,6 +22,7 @@ final class ConfirmationCoordinator {
     private static final String OPPO_CHANNEL = "oppo_voice_trial";
 
     record Settings(boolean wearable, boolean voice) {}
+    record Change(CarAction action, BrandAdapter.Target target, Settings settings) {}
     record VoiceConfirmation(String id, BrandConfig.Brand brand, CarAction action, String targetKey,
                              String title, LynkConfirmation toggle, long expiresAt) {}
     record OppoPage(String id, BrandConfig.Brand brand, long expiresAt) {}
@@ -74,19 +78,25 @@ final class ConfirmationCoordinator {
         return new Settings(prefs.getBoolean(key + ".wearable", true), prefs.getBoolean(key + ".voice", false));
     }
 
-    void setConfirmationSettings(CarAction action, BrandAdapter.Target shown, Settings settings) {
-        BrandAdapter.Control current = app.widgets.resolve().get(action);
-        if (current == null || current.target() == null || !current.target().key().equals(shown.key())) {
-            app.setResult("车控按钮已变化，请重新打开确认设置");
-            return;
+    boolean saveConfirmationSettings(List<Change> changes) {
+        if (changes.isEmpty()) return true;
+        Map<CarAction, BrandAdapter.Control> current = app.widgets == null ? Map.of() : app.widgets.resolve();
+        SharedPreferences.Editor editor = prefs.edit();
+        for (Change change : changes) {
+            BrandAdapter.Control control = current.get(change.action());
+            if (control == null || control.target() == null || !control.target().key().equals(change.target().key())) {
+                app.setResult("车控按钮已变化，请重新打开确认设置");
+                return false;
+            }
+            String key = confirmationKey(change.action(), change.target());
+            editor.putBoolean(key + ".wearable", change.settings().wearable())
+                    .putBoolean(key + ".voice", change.settings().voice());
         }
-        String key = confirmationKey(action, shown);
-        if (confirmationSettings(action, shown).equals(settings)) return;
-        prefs.edit().putBoolean(key + ".wearable", settings.wearable())
-                .putBoolean(key + ".voice", settings.voice()).apply();
+        editor.apply();
         wearable.clear();
         clearMiHome();
-        app.note("车控确认设置已保存", shown.title(), false);
+        app.note("车控确认设置已保存", "已更新 " + changes.size() + " 个动作", false);
+        return true;
     }
 
     VoiceConfirmation pendingMiHome() {

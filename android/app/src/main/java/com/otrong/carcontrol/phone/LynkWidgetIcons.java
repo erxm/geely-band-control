@@ -8,8 +8,12 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.BitSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -44,23 +48,64 @@ final class LynkWidgetIcons {
 
     private static final int SIDE = 96;
     private static final String PACKAGE = "com.lynkco.customer";
-    private record Icon(BitSet silhouette, Kind kind) {}
+    enum IconStatus { NO_DRAWABLE, NO_CURRENT, UNREADABLE_BITMAP, UNSUPPORTED_DRAWABLE, UNMATCHED, MATCHED, CONFLICT }
+    enum Source { NONE, DESCRIPTION, SILHOUETTE, BOTH, CONFLICT }
+
+    record Icon(BitSet silhouette, Kind kind, String resource) {}
+    record IconMatch(Kind kind, IconStatus status, List<String> resources) {}
+    record Evidence(Kind kind, Kind descriptionKind, IconMatch icon, Source source,
+                    String drawableType, String currentType, String silhouetteFingerprint) {
+        boolean conflict() { return source == Source.CONFLICT; }
+    }
+
     private record Catalog(String version, int density, List<Icon> icons) {}
 
     private final Map<Resources, Catalog> catalogs = new WeakHashMap<>();
 
-    Kind identify(ImageView image, String description, String providerVersion) {
-        return match(fromDescription(description), fromIcon(image, providerVersion));
+    Evidence inspect(ImageView image, String description, String providerVersion) {
+        Drawable drawable = image == null ? null : image.getDrawable();
+        Drawable current = current(drawable);
+        BitSet silhouette = current instanceof BitmapDrawable bitmap ? silhouette(bitmap.getBitmap()) : null;
+        IconStatus unavailable = drawable == null ? IconStatus.NO_DRAWABLE
+                : current == null ? IconStatus.NO_CURRENT
+                : current instanceof BitmapDrawable ? IconStatus.UNREADABLE_BITMAP : IconStatus.UNSUPPORTED_DRAWABLE;
+        IconMatch match = silhouette == null ? new IconMatch(null, unavailable, List.of())
+                : matchSilhouette(silhouette, catalog(image.getResources(), providerVersion).icons());
+        return resolve(fromDescription(description), match, type(drawable), type(current),
+                silhouette == null ? "" : shapeFingerprint(silhouette));
     }
 
-    private static Kind match(Kind described, Kind drawn) {
-        if (described == null) return drawn;
-        if (drawn == null) return described;
-        if (!described.category.equals(drawn.category)) return null;
-        return described.detail.isEmpty() ? drawn : described;
+    private static Drawable current(Drawable drawable) {
+        // Selector delegates can themselves be selectors. An empty selector has no current child.
+        for (Drawable candidate = drawable; candidate != null; ) {
+            try {
+                Drawable child = candidate.getCurrent();
+                if (child == candidate) return candidate;
+                candidate = child;
+            } catch (RuntimeException unavailable) {
+                return null;
+            }
+        }
+        return null;
     }
 
-    private static Kind fromDescription(String value) {
+    private static String type(Drawable drawable) {
+        return drawable == null ? "" : drawable.getClass().getName();
+    }
+
+    static Evidence resolve(Kind described, IconMatch icon, String drawableType, String currentType, String fingerprint) {
+        Kind drawn = icon.kind();
+        boolean conflict = icon.status() == IconStatus.CONFLICT
+                || described != null && drawn != null && !described.category.equals(drawn.category);
+        Source source = conflict ? Source.CONFLICT : described == null
+                ? (drawn == null ? Source.NONE : Source.SILHOUETTE)
+                : (drawn == null ? Source.DESCRIPTION : Source.BOTH);
+        Kind kind = conflict ? null : described != null && (drawn == null || !described.detail.isEmpty())
+                ? described : drawn;
+        return new Evidence(kind, described, icon, source, drawableType, currentType, fingerprint);
+    }
+
+    static Kind fromDescription(String value) {
         return switch (value) {
             case "车锁", "锁车", "上锁", "解锁", "闭锁", "锁定车辆", "上锁车辆", "解锁车辆", "解锁车门",
                     "上锁车门", "车门已解锁", "车门已上锁", "车门未锁", "车辆已解锁", "车辆已上锁" -> Kind.LOCK;
@@ -79,13 +124,7 @@ final class LynkWidgetIcons {
         };
     }
 
-    private Kind fromIcon(ImageView image, String providerVersion) {
-        Drawable current = image.getDrawable().getCurrent();
-        if (!(current instanceof BitmapDrawable drawable)) return null;
-        BitSet silhouette = silhouette(drawable.getBitmap());
-        if (silhouette == null) return null;
-
-        Resources resources = image.getResources();
+    private Catalog catalog(Resources resources, String providerVersion) {
         int density = resources.getDisplayMetrics().densityDpi;
         Catalog catalog = catalogs.get(resources);
         if (catalog == null || !catalog.version().equals(providerVersion) || catalog.density() != density) {
@@ -100,6 +139,7 @@ final class LynkWidgetIcons {
             add(resources, icons, Kind.ENGINE, "ic_ck_yq_off", "ic_ck_yq_off2", "ic_ck_yq_offs",
                     "ic_ck_yq_on", "ic_ck_yq_on2", "ic_ck_yq_ons");
             add(resources, icons, Kind.SUNROOF, "ic_ck_tc_off", "ic_ck_tc_off2", "ic_ck_tc_on", "ic_ck_tc_on2");
+            // The 4.2.9 and 4.3.1 widget selectors use _off/_on for the temperature controls.
             add(resources, icons, Kind.HEAT, "ic_hj_jssw_off", "ic_hj_jssw_off2", "ic_hj_jssw_on", "ic_hj_jssw_on2");
             add(resources, icons, Kind.COOL, "ic_hj_jsjw_off", "ic_hj_jsjw_off2", "ic_hj_jsjw_on", "ic_hj_jsjw_on2");
             add(resources, icons, Kind.CHARGE_PORT, "icon_vehicle_widget_charging_port_close", "icon_vehicle_widget_charging_port_close2",
@@ -107,17 +147,25 @@ final class LynkWidgetIcons {
             catalog = new Catalog(providerVersion, density, icons);
             catalogs.put(resources, catalog);
         }
+        return catalog;
+    }
+
+    static IconMatch matchSilhouette(BitSet silhouette, List<Icon> icons) {
         Kind match = null;
-        for (Icon icon : catalog.icons()) {
+        boolean conflict = false;
+        LinkedHashSet<String> resources = new LinkedHashSet<>();
+        for (Icon icon : icons) {
             if (!silhouette.equals(icon.silhouette())) continue;
+            resources.add(icon.resource());
             if (match != null && match != icon.kind()) {
-                if (!match.category.equals(icon.kind().category)) return null;
-                match = Kind.LOCK;
+                if (!match.category.equals(icon.kind().category)) conflict = true;
+                else match = Kind.LOCK;
             } else {
                 match = icon.kind();
             }
         }
-        return match;
+        if (conflict) return new IconMatch(null, IconStatus.CONFLICT, new ArrayList<>(resources));
+        return new IconMatch(match, match == null ? IconStatus.UNMATCHED : IconStatus.MATCHED, new ArrayList<>(resources));
     }
 
     @SuppressLint("DiscouragedApi")
@@ -127,16 +175,20 @@ final class LynkWidgetIcons {
         for (String name : names) {
             int id = resources.getIdentifier(name, "mipmap", PACKAGE);
             if (id == 0) continue;
-            addBitmap(icons, kind, BitmapFactory.decodeResource(resources, id, unscaled));
-            addBitmap(icons, kind, BitmapFactory.decodeResource(resources, id));
+            try {
+                addBitmap(icons, kind, name, BitmapFactory.decodeResource(resources, id, unscaled));
+                addBitmap(icons, kind, name, BitmapFactory.decodeResource(resources, id));
+            } catch (Resources.NotFoundException unavailable) {
+                // The provider can update its resources while the host still displays an older card.
+            }
         }
     }
 
-    private static void addBitmap(List<Icon> icons, Kind kind, Bitmap bitmap) {
+    private static void addBitmap(List<Icon> icons, Kind kind, String resource, Bitmap bitmap) {
         if (bitmap == null) return;
         try {
             BitSet shape = silhouette(bitmap);
-            if (shape != null) icons.add(new Icon(shape, kind));
+            if (shape != null) icons.add(new Icon(shape, kind, resource));
         } finally {
             bitmap.recycle();
         }
@@ -145,17 +197,33 @@ final class LynkWidgetIcons {
     private static BitSet silhouette(Bitmap bitmap) {
         if (bitmap == null || bitmap.isRecycled() || !bitmap.hasAlpha()) return null;
         if (bitmap.getConfig() == Bitmap.Config.HARDWARE) return null;
-        Bitmap scaled = Bitmap.createScaledBitmap(bitmap, SIDE, SIDE, true);
+        Bitmap scaled = null;
         try {
+            scaled = Bitmap.createScaledBitmap(bitmap, SIDE, SIDE, true);
             int[] pixels = new int[SIDE * SIDE];
             scaled.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE);
-            BitSet shape = new BitSet(pixels.length);
-            for (int i = 0; i < pixels.length; i++) {
-                if ((pixels[i] >>> 24) >= 128) shape.set(i);
-            }
-            return shape.isEmpty() || shape.cardinality() == pixels.length ? null : shape;
+            return silhouette(pixels);
+        } catch (RuntimeException unreadable) {
+            return null;
         } finally {
-            if (scaled != bitmap) scaled.recycle();
+            if (scaled != null && scaled != bitmap) scaled.recycle();
+        }
+    }
+
+    static BitSet silhouette(int[] pixels) {
+        BitSet shape = new BitSet(pixels.length);
+        for (int i = 0; i < pixels.length; i++) {
+            if ((pixels[i] >>> 24) >= 128) shape.set(i);
+        }
+        return shape.isEmpty() || shape.cardinality() == pixels.length ? null : shape;
+    }
+
+    private static String shapeFingerprint(BitSet silhouette) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(silhouette.toByteArray());
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 }

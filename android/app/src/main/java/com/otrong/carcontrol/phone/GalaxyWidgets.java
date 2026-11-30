@@ -54,7 +54,7 @@ class GalaxyWidgets implements BrandAdapter {
         final HostedView view;
         final List<Binding> bindings;
         private Map<String, CarAction> lastMapped = Map.of();
-        private final Map<String, String> lynkSlotLabels = new LinkedHashMap<>();
+        private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private boolean validReading;
         private long carImageRevision = -1;
@@ -260,7 +260,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.lastMapped = Map.of();
-            card.lynkSlotLabels.clear();
+            for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
         }
         cancelRefresh("卡片配置正在重新核对");
         onChange.accept(AppWidgetManager.INVALID_APPWIDGET_ID);
@@ -280,14 +280,7 @@ class GalaxyWidgets implements BrandAdapter {
         String version = providerVersion();
         if (version == null) return Collections.emptyList();
         layoutForScan(card);
-        List<WidgetTree.Button> current = tree.buttons(card.view, version, card.validReading, icons);
-        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE && !tree.loading(card.view)
-                && !tree.confirmationVisible(card.view)) {
-            boolean removed = card.bindings.removeIf(binding -> binding.mark() != null
-                    && current.stream().anyMatch(button -> button.slot().equals(binding.slot()) && !binding.matches(button)));
-            if (removed) persist();
-        }
-        return current;
+        return tree.buttons(card.view, version, card.validReading, icons);
     }
 
     boolean bindButton(Card card, WidgetTree.Button original, String action, String lockState) {
@@ -301,17 +294,30 @@ class GalaxyWidgets implements BrandAdapter {
         }
         if (current == null || !current.role().isEmpty() || current.match() != null || config.recognizedIconsOnly()) return false;
         String fingerprint = current.fingerprint();
+        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) {
+            Binding replacement = null;
+            if (!action.isEmpty()) {
+                String[] evidence = lockState.split(":", -1);
+                Binding neutral = LynkWidgets.binding(current);
+                if (neutral == null || evidence.length != 2 || !LynkMark.CATEGORIES.contains(evidence[0])) return false;
+                replacement = new Binding(current.slot(), fingerprint, neutral.action(), "",
+                        new LynkMark(current.slot(), fingerprint, current.label(), evidence[0], evidence[1]));
+            }
+            card.bindings.removeIf(binding -> binding.slot().equals(original.slot()));
+            if (replacement != null) card.bindings.add(replacement);
+            LynkWidgets.SlotHistory history = card.lynkSlots.get(original.slot());
+            if (history != null) {
+                history.label = "";
+                history.markInvalidatedAt = -1;
+            }
+            persist();
+            onChange.accept(card.id);
+            return true;
+        }
         card.bindings.removeIf(binding -> binding.slot.equals(original.slot())
                 && (action.isEmpty() || binding.fingerprint.equals(fingerprint) || !binding.action.equals(action)));
         if (!action.isEmpty()) {
-            if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) {
-                String[] evidence = lockState.split(":", -1);
-                if (evidence.length != 2 || !LynkMark.CATEGORIES.contains(evidence[0])) return false;
-                Binding neutral = LynkWidgets.binding(current);
-                if (neutral == null) return false;
-                card.bindings.add(new Binding(current.slot(), fingerprint, neutral.action(), "",
-                        new LynkMark(current.slot(), fingerprint, current.label(), evidence[0], evidence[1])));
-            } else card.bindings.add(new Binding(original.slot(), fingerprint, action, lockState));
+            card.bindings.add(new Binding(original.slot(), fingerprint, action, lockState));
         }
         persist();
         onChange.accept(card.id);
@@ -401,7 +407,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.lastMapped = Map.of();
-            card.lynkSlotLabels.clear();
+            for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.carImage = null;
             card.carImageRevision = -1;
             card.controlIcons = Map.of();
@@ -426,7 +432,10 @@ class GalaxyWidgets implements BrandAdapter {
     @Override public Map<CarAction, Control> resolve() {
         Card card = primary();
         if (card == null || !hasNormalLayout(card)) return Collections.emptyMap();
-        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) return lynkControls(card);
+        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) {
+            layoutForScan(card);
+            return lynkControls(card, tree.lynkSlots(card.view, providerVersion()), true);
+        }
         Map<CarAction, Control> result = new LinkedHashMap<>();
         boolean loading = tree.loading(card.view);
         if (loading || tree.confirmationVisible(card.view)) {
@@ -463,7 +472,7 @@ class GalaxyWidgets implements BrandAdapter {
                 if (direction == null) blockedReason = "请在手机核对" + action.label + "开关状态";
                 else title = (direction == ControlDirection.OPEN ? "开启" : "关闭") + action.label;
             }
-            Target target = target(card, button, title, lockState, direction);
+            Target target = target(card, button, title, lockState, direction, 0);
             boolean unknown = !blockedReason.isEmpty()
                     && (action == CarAction.LOCK || action.isWindow() || action.isSwitch())
                     && direction == null;
@@ -491,52 +500,78 @@ class GalaxyWidgets implements BrandAdapter {
         return result;
     }
 
-    private Map<CarAction, Control> lynkControls(Card card) {
+    private Map<CarAction, Control> lynkControls(Card card, List<WidgetTree.LynkSlotScan> scans, boolean update) {
         Map<CarAction, Control> result = new LinkedHashMap<>();
         Map<String, CarAction> mapped = new LinkedHashMap<>();
-        Map<String, WidgetTree.Button> current = new LinkedHashMap<>();
-        for (WidgetTree.Button button : buttons(card)) {
-            if (button.role().isEmpty()) current.put(button.slot(), button);
-        }
         boolean paused = tree.loading(card.view) || tree.confirmationVisible(card.view);
-        for (String slot : config.slots) {
-            if (!tree.slotVisible(card.view, slot) && !(paused && card.lastMapped.containsKey(slot))) {
-                card.lynkSlotLabels.remove(slot);
+        boolean marksChanged = false;
+        for (WidgetTree.LynkSlotScan scan : scans) {
+            String slot = scan.slot();
+            LynkWidgets.SlotHistory history = update
+                    ? card.lynkSlots.computeIfAbsent(slot, name -> new LynkWidgets.SlotHistory()) : card.lynkSlots.get(slot);
+            if (!scan.visible() && !(paused && card.lastMapped.containsKey(slot))) {
+                if (update) history.label = "";
                 continue;
             }
             CarAction action = LynkWidgets.actionForSlot(slot);
             mapped.put(slot, action);
-            WidgetTree.Button button = current.get(slot);
+            WidgetTree.Button button = scan.button();
+            if (update && button != null) {
+                if (history.observe(button.fingerprint())) {
+                    history.signatureChangedAt = card.view.revision;
+                    card.controlIconsRevision = -1;
+                }
+                boolean removed = card.bindings.removeIf(binding -> binding.mark() != null && binding.slot().equals(slot)
+                        && binding.mark().observe(slot, button.fingerprint(), button.label()) == LynkMark.Observation.SIGNATURE_CHANGED);
+                if (removed) {
+                    history.label = "";
+                    history.markInvalidatedAt = card.view.revision;
+                    marksChanged = true;
+                }
+            }
             Binding binding = button == null ? null : card.binding(button);
             LynkMark mark = binding == null ? null : binding.mark();
             LynkWidgets.SlotState state = LynkWidgets.slotState(tree, card.view, slot, button, mark != null);
+            if (state == LynkWidgets.SlotState.READY && scan.evidence().conflict()) state = LynkWidgets.SlotState.UNKNOWN;
             if (state != LynkWidgets.SlotState.READY) {
-                String reason = state == LynkWidgets.SlotState.UNKNOWN ? "状态未知，请在领克 App 核对"
+                boolean unknown = state == LynkWidgets.SlotState.UNKNOWN;
+                String reason = unknown ? "状态未知，请在领克 App 核对"
                         : state == LynkWidgets.SlotState.LOADING ? "加载中" : WAITING_FOR_WIDGET.blockedReason();
-                result.put(action, new Control(null, reason, state.wireValue,
-                        card.lynkSlotLabels.getOrDefault(slot, "")));
+                String label = history == null ? "" : history.label;
+                if (unknown) {
+                    // A partial scan can establish a category, but only current, visible evidence is shown.
+                    label = switch (scan.result()) {
+                        case NO_DRAWABLE, NO_CURRENT_DRAWABLE, NO_CLICK_TARGET, MULTIPLE_CLICK_TARGETS, RENDER_FAILED ->
+                                Target.lynkShortLabel(Target.lynkCategory(scan.evidence().kind()), null);
+                        default -> "";
+                    };
+                    if (update) history.label = "";
+                }
+                String wireState = unknown && !label.isEmpty() ? LynkWidgets.STATE_UNKNOWN : state.wireValue;
+                result.put(action, new Control(null, reason, wireState, label));
                 continue;
             }
             String category = mark == null ? "" : mark.category();
-            ControlDirection direction = mark == null
-                    ? (button.match() == null ? null : button.match().direction())
-                    : ControlDirection.fromId(mark.direction());
+            ControlDirection direction = mark == null ? null : ControlDirection.fromId(mark.direction());
             String title = mark != null
                     ? action.label + " · 车主标记：" + category + (direction == null ? " · 请核对方向" : " · " + direction.id)
                     : button.lynkIcon() == null ? action.label : button.lynkIcon().label() + " · 请核对方向";
-            Target target = target(card, button, title, category, direction);
+            Target target = target(card, button, title, category, direction, history == null ? 0 : history.generation);
             String label = target.lynkShortLabel();
-            if (label.isEmpty()) card.lynkSlotLabels.remove(slot);
-            else card.lynkSlotLabels.put(slot, label);
-            result.put(action, new Control(target, "", "", label));
+            if (update) history.label = label;
+            result.put(action, new Control(target, "", LynkWidgets.STATE_UNKNOWN, label));
         }
-        card.lastMapped = mapped;
+        if (update) {
+            card.lastMapped = mapped;
+            if (marksChanged) persist();
+        }
         return result;
     }
 
-    private Target target(Card card, WidgetTree.Button button, String title, String state, ControlDirection direction) {
+    private Target target(Card card, WidgetTree.Button button, String title, String state,
+                          ControlDirection direction, long slotGeneration) {
         return new Target(config.brand, card.id, card.view.revision, button.slot(), button.fingerprint(),
-                title, state, direction, button.lynkIcon());
+                title, state, direction, button.lynkIcon(), slotGeneration);
     }
 
     private static WidgetTree.Button findButton(List<WidgetTree.Button> buttons, Target target) {
@@ -554,6 +589,59 @@ class GalaxyWidgets implements BrandAdapter {
         if (current == null || !current.ready() || !authorized.equals(current.target())) return false;
         WidgetTree.Button button = findButton(buttons(card), authorized);
         return button != null && button.view().performClick();
+    }
+
+    record LynkSample(JSONObject details, Map<CarAction, Control> controls) {}
+
+    LynkSample lynkSample(Card card) throws JSONException {
+        if (config != BrandConfig.LYNKCO || card == null || card != primary()) return null;
+        String version = providerVersion();
+        boolean normal = hasNormalLayout(card);
+        layoutForScan(card);
+        List<WidgetTree.LynkSlotScan> scans = tree.lynkSlots(card.view, normal ? version : null);
+        Map<CarAction, Control> controls = normal ? lynkControls(card, scans, false) : Map.of();
+        JSONArray slots = new JSONArray();
+        for (WidgetTree.LynkSlotScan scan : scans) {
+            String slot = scan.slot();
+            CarAction action = LynkWidgets.actionForSlot(slot);
+            Control control = controls.get(action);
+            Target target = control == null ? null : control.target();
+            WidgetTree.Button button = scan.button();
+            LynkWidgetIcons.Evidence evidence = scan.evidence();
+            WidgetTree.LynkNodes nodes = scan.nodes();
+            LynkWidgets.SlotHistory history = card.lynkSlots.get(slot);
+            String signature = button == null ? "" : button.fingerprint();
+            JSONArray marks = new JSONArray();
+            for (Binding binding : card.bindings) {
+                if (binding.mark() == null || !binding.slot().equals(slot)) continue;
+                marks.put(binding.mark().observe(slot, signature,
+                        button == null ? "" : button.label()).name());
+            }
+            slots.put(new JSONObject().put("container", slot).put("action", action.id)
+                    .put("scan", scan.result().name()).put("visible", scan.visible())
+                    .put("containerCount", nodes.containers()).put("visibleContainerCount", nodes.visibleContainers())
+                    .put("iconCount", nodes.icons()).put("visibleIconCount", nodes.visibleIcons())
+                    .put("listenerCount", nodes.listeners()).put("clickCount", nodes.clicks())
+                    .put("clickNode", scan.clickNode()).put("iconWidth", nodes.width()).put("iconHeight", nodes.height())
+                    .put("descriptionSource", scan.descriptionSource()).put("clickDescription", scan.clickDescription())
+                    .put("iconDescription", scan.iconDescription()).put("drawableType", evidence.drawableType())
+                    .put("currentType", evidence.currentType()).put("iconStatus", evidence.icon().status().name())
+                    .put("silhouetteFingerprint", evidence.silhouetteFingerprint()).put("renderFingerprint", scan.renderFingerprint())
+                    .put("signature", signature).put("signatureChanged", history != null && history.changedFrom(signature))
+                    .put("signatureChangedRevision", history == null ? -1 : history.signatureChangedAt)
+                    .put("matchedResources", new JSONArray(evidence.icon().resources()))
+                    .put("classificationSource", evidence.source().name()).put("describedCategory", Target.lynkCategory(evidence.descriptionKind()))
+                    .put("iconCategory", Target.lynkCategory(evidence.icon().kind()))
+                    .put("category", target != null && !target.lockState().isEmpty() ? target.lockState() : Target.lynkCategory(evidence.kind()))
+                    .put("vehicleState", "unknown").put("nextAction", target == null || target.direction() == null ? "" : target.direction().id)
+                    .put("marks", marks).put("markInvalidatedRevision", history == null ? -1 : history.markInvalidatedAt));
+        }
+        return new LynkSample(new JSONObject().put("brand", config.brand.name()).put("cardId", card.id)
+                .put("provider", config.provider).put("providerVersion", version == null ? JSONObject.NULL : version)
+                .put("layout", card.view.layout).put("revision", card.view.revision)
+                .put("capturedAt", java.time.ZonedDateTime.now().toString())
+                .put("loading", tree.loading(card.view)).put("confirming", tree.confirmationVisible(card.view))
+                .put("readings", new JSONObject(tree.lynkReadingTexts(card.view))).put("slots", slots), controls);
     }
 
     void refresh(RefreshResult result) {

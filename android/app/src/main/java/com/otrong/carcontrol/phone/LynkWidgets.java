@@ -6,7 +6,7 @@ import android.os.Handler;
 import android.view.View;
 import java.util.function.IntConsumer;
 
-/** Configurable slot identities from 4.2.9/4.3.0. No inferred functional directions. */
+/** Configurable slot identities shared by 4.2.9 through 4.3.1. */
 final class LynkWidgets extends GalaxyWidgets {
     enum SlotState {
         READY(""), LOADING("loading"), UNKNOWN("unknown"), CONFIRMING("");
@@ -14,6 +14,32 @@ final class LynkWidgets extends GalaxyWidgets {
         final String wireValue;
 
         SlotState(String wireValue) { this.wireValue = wireValue; }
+    }
+
+    // Vehicle state is independent of whether the official toggle has a current click target.
+    static final String STATE_UNKNOWN = "state_unknown";
+
+    static final class SlotHistory {
+        private String fingerprint = "";
+        long generation;
+        String label = "";
+        long signatureChangedAt = -1;
+        long markInvalidatedAt = -1;
+
+        boolean changedFrom(String current) {
+            return !current.isEmpty() && !fingerprint.isEmpty() && !fingerprint.equals(current);
+        }
+
+        boolean observe(String current) {
+            if (current.isEmpty()) return false;
+            boolean changed = changedFrom(current);
+            if (changed) {
+                generation++;
+                label = "";
+            }
+            fingerprint = current;
+            return changed;
+        }
     }
 
     LynkWidgets(Context context, SharedPreferences prefs, Handler main, IntConsumer onChange, BrandConfig config) {

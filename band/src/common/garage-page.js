@@ -167,25 +167,36 @@ function controlLabel(action, direction) {
   return ACTIONS.find(item => item[0] === action)[1]
 }
 
-function readLynkControlLabels(brand, labels, mapped) {
+function readLynkControlLabels(brand, labels, mapped, states) {
   const result = {}
   if (brand !== 'LYNKCO' || !labels) return result
   for (const action of mapped) {
-    if (action.indexOf('lynk_') !== 0 || typeof labels[action] !== 'string') continue
+    if (action.indexOf('lynk_') !== 0 || states[action] === 'unknown' || typeof labels[action] !== 'string') continue
     const label = labels[action].trim()
-    if (label && Array.from(label).length <= 3) result[action] = label
+    if (label && Array.from(label).length <= 3 && !/^功能[1-4]$/.test(label) && label !== '待验证') result[action] = label
   }
   return result
 }
 
-function readControlStates(states, mapped) {
+function readControlStates(states, mapped, confirming = false) {
   const result = {}
   if (!states) return result
   for (const action of mapped) {
-    if (states[action] === 'loading') result[action] = '加载中'
-    else if (states[action] === 'unknown') result[action] = '状态未知'
+    const state = states[action]
+    if (state === 'unknown' || (state === 'loading' && !confirming)
+        || (state === 'state_unknown' && action.indexOf('lynk_') === 0)) result[action] = state
   }
   return result
+}
+
+function controlHint(action, state) {
+  if (state === 'loading') return '加载中'
+  if (state === 'state_unknown' || (state === 'unknown' && action.indexOf('lynk_') !== 0)) return '状态未知'
+  return ''
+}
+
+function blocksControl(action, labels, states) {
+  return states[action] === 'loading' || states[action] === 'unknown' || (action.indexOf('lynk_') === 0 && !labels[action])
 }
 
 function actionRows(ids, available, linked, controlPending, directions, profile = DEFAULT_LAYOUT,
@@ -196,18 +207,21 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
   const watchTileClass = base => base + ' ' + base + '-' + watchSize
   const rect = profile === 'rect'
   function tile(id, solo) {
-    const label = labels[id] || controlLabel(id, directions[id])
+    const unverified = id.indexOf('lynk_') === 0 && !labels[id]
+    const label = unverified ? '待验证' : labels[id] || controlLabel(id, directions[id])
     const path = actionIcon(id, directions[id], labels[id])
-    const synced = syncedIcons && typeof syncedIcons[id] === 'string' ? syncedIcons[id] : ''
+    const synced = !unverified && syncedIcons && typeof syncedIcons[id] === 'string' ? syncedIcons[id] : ''
     const icon = synced || (day ? path.replace('/common/images/', '/common/day-icons/') : path)
-    const isAvailable = !states[id] && available.indexOf(id) >= 0
+    const isAvailable = !blocksControl(id, labels, states) && available.indexOf(id) >= 0
     const isActive = isAvailable && (directions[id] === 'close' || (id === 'lock' && directions[id] === 'lock'))
     const size = solo ? ' full-tile' : ''
     const state = isAvailable ? 'ready' : linked ? 'paused' : 'unassigned'
-    const isLoading = states[id] === '加载中'
+    const slotHint = controlHint(id, states[id])
+    const isLoading = states[id] === 'loading'
     let hint = ''
     if (!linked) hint = '待连接'
-    else if (states[id]) hint = states[id]
+    else if (slotHint) hint = slotHint
+    else if (unverified) hint = controlLabel(id, null)
     else if (!isAvailable && !controlPending) hint = '暂不可用'
     const displayLabel = isLoading ? '加载中' : label
     const displayHint = isLoading ? '' : hint
@@ -383,12 +397,16 @@ export function createGaragePage(options = {}) {
       return this.themeDay ? '/common/day-icons/' : '/common/images/'
     },
     themeConfirmIcon() {
-      if (this.confirmIcon.indexOf('internal://') === 0 || this.confirmIcon.indexOf('data:') === 0) return this.confirmIcon
-      const windowGlyph = this.confirmIcon.match(/\/(window_vent|window_open)\.png$/)
+      let icon = this.confirmIcon
+      if (icon.indexOf('internal://') === 0 || icon.indexOf('data:') === 0) {
+        if (this.controlIconThemeDay === this.themeDay) return icon
+        icon = actionIcon(this.confirmAction, this.controlDirections[this.confirmAction], this.lynkControlLabels[this.confirmAction])
+      }
+      const windowGlyph = icon.match(/\/(window_vent|window_open)\.png$/)
       if (windowGlyph) {
         return '/common/confirm-icons/' + (this.themeDay ? 'day/' : 'night/') + windowGlyph[1] + '.png'
       }
-      return this.themeDay ? this.confirmIcon.replace('/common/images/', '/common/day-icons/') : this.confirmIcon
+      return this.themeDay ? icon.replace('/common/images/', '/common/day-icons/') : icon
     },
     themePanelClass() {
       return this.hasThemeSurface ? (this.themeNight ? ' theme-panel-night' : ' theme-panel-day') : ''
@@ -406,7 +424,7 @@ export function createGaragePage(options = {}) {
       if (this.phoneConfirmation) return '请在手机确认'
       if (this.controlPending) return '同步中…'
       if (this.refreshing) return '正在刷新…'
-      if (this.busy) return '请稍候…'
+      if (this.busy && this.pending && this.pending.type !== 'hello') return '请稍候…'
       return this.updated
     }
   },
@@ -432,6 +450,7 @@ export function createGaragePage(options = {}) {
     this.protocol = null
     this.features = null
     this.pending = null
+    this.pendingCommand = ''
     this.startTimer = null
     this.openTimer = null
     this.requestTimer = null
@@ -464,7 +483,7 @@ export function createGaragePage(options = {}) {
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
     this.circleTwoPageLoaded = false
-    this.circleDisplayTimer = null
+    this.circleDisplayLoading = false
     this.displayRevision = 0
     this.displayPending = false
     this.deferredDisplay = null
@@ -480,9 +499,12 @@ export function createGaragePage(options = {}) {
     this.imageSync = null
     this.controlIconHashes = {}
     this.controlIconUris = {}
+    this.controlIconThemeDay = null
+    this.requestedIconThemeDay = null
     this.controlIconFiles = {}
     this.controlIconOrder = []
     this.failedControlIconHashes = {}
+    this.iconSyncTargets = {}
     this.iconSyncQueue = []
     this.iconSync = null
     this.controlIconsLoading = false
@@ -521,7 +543,9 @@ export function createGaragePage(options = {}) {
           if (this.controlIconOrder.indexOf(hash) < 0) this.controlIconOrder.push(hash)
         }
       }
-      if (cached.brand === this.brand) {
+      if (cached.brand === this.brand && typeof cached.themeDay === 'boolean'
+          && (this.controlIconThemeDay === null || this.controlIconThemeDay === cached.themeDay)) {
+        this.controlIconThemeDay = cached.themeDay
         const actions = Object.keys(cached.actions)
         for (let i = 0; i < actions.length; i++) {
           const action = actions[i]
@@ -540,7 +564,7 @@ export function createGaragePage(options = {}) {
   },
 
   onControlIconError(action) {
-    if (!action) return
+    if (!action || this.controlIconThemeDay !== this.themeDay) return
     const uri = this.controlIconUris[action]
     const hash = this.controlIconHashes[action]
     if (!uri) return
@@ -558,8 +582,12 @@ export function createGaragePage(options = {}) {
         delete this.controlIconUris[id]
       }
     }
-    persistControlIconCache(this.brand, this.controlIconHashes, this.controlIconFiles, this.controlIconOrder)
+    this.saveControlIconCache()
     this.updateRows()
+  },
+
+  saveControlIconCache() {
+    persistControlIconCache(this.brand, this.controlIconHashes, this.controlIconFiles, this.controlIconOrder, this.controlIconThemeDay)
   },
 
   loadCarImageCache() {
@@ -782,11 +810,14 @@ export function createGaragePage(options = {}) {
       if (typeof snapshot.vehicleName === 'string' && snapshot.vehicleName.trim()) {
         this.vehicleName = normalizeVehicleName(snapshot.vehicleName)
       }
-      this.showVehicle(snapshot, true)
+      this.showVehicle(snapshot)
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
       this.mapped = knownActions(snapshot.mapped).slice(0, HOME_ACTIONS)
-      this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped)
+      if (this.brand === 'LYNKCO' && snapshot.controlStates) {
+        this.controlStates = readControlStates(snapshot.controlStates, this.mapped)
+        this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
+      }
       this.updateRows()
       this.snapshotChecked = true
       this.resolveCarImageCache()
@@ -1112,26 +1143,13 @@ export function createGaragePage(options = {}) {
   },
 
   loadCircleTwoPageSetting() {
-    if (this.circleTwoPageLoaded || this.circleDisplayTimer !== null) return
+    if (this.circleTwoPageLoaded || this.circleDisplayLoading) return
+    this.circleDisplayLoading = true
+    // The home layout timeout only affects rendering. A late read can still restore the choice.
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
-      clearTimeout(this.circleDisplayTimer)
-      this.circleDisplayTimer = null
-      const enabled = value !== 'off'
-      this.circleTwoPageLoaded = true
-      if (this.circleTwoPage !== enabled) {
-        this.circleTwoPage = enabled
-        if (!enabled) {
-          this.clearControlsPull()
-          this.watchPage = 0
-        }
-        this.updateRows()
-      }
-      this.updateHomeLayoutReady()
-      if (this.isTwoPageShell()) this.focusWatchSwiper()
-      else this.scheduleFocusActive()
+      this.applyCircleTwoPage(value !== 'off')
     }
-    this.circleDisplayTimer = setTimeout(() => loaded(''), 300)
     try {
       const storage = this.eventStorage || require('@system.storage')
       storage.get({ key: CIRCLE_TWO_PAGE_KEY, success: loaded, fail: () => loaded('') })
@@ -1140,23 +1158,28 @@ export function createGaragePage(options = {}) {
     }
   },
 
-  changeTwoPage(event) {
-    if (LITE || !this.canChangeDisplay) return
-    if (this.isCircularProfile()) {
-      const enabled = event.checked === true
-      if (this.circleTwoPageLoaded && this.circleTwoPage === enabled) return
-      clearTimeout(this.circleDisplayTimer)
-      this.circleDisplayTimer = null
-      this.circleTwoPageLoaded = true
+  applyCircleTwoPage(enabled) {
+    this.circleDisplayLoading = false
+    this.circleTwoPageLoaded = true
+    if (this.circleTwoPage !== enabled) {
       this.circleTwoPage = enabled
       if (!enabled) {
         this.clearControlsPull()
         this.watchPage = 0
       }
       this.updateRows()
-      this.updateHomeLayoutReady()
-      if (this.isTwoPageShell()) this.focusWatchSwiper()
-      else this.scheduleFocusActive()
+    }
+    this.updateHomeLayoutReady()
+    if (this.isTwoPageShell()) this.focusWatchSwiper()
+    else this.scheduleFocusActive()
+  },
+
+  changeTwoPage(event) {
+    if (LITE || !this.canChangeDisplay) return
+    if (this.isCircularProfile()) {
+      const enabled = event.checked === true
+      if (this.circleTwoPageLoaded && this.circleTwoPage === enabled) return
+      this.applyCircleTwoPage(enabled)
       try {
         const storage = this.eventStorage || this.themeStorage || require('@system.storage')
         storage.set({ key: CIRCLE_TWO_PAGE_KEY, value: enabled ? 'on' : 'off' })
@@ -1280,7 +1303,6 @@ export function createGaragePage(options = {}) {
     this.focusTimer = null
     clearTimeout(this.layoutReadyTimer)
     clearTimeout(this.rectDisplayTimer)
-    clearTimeout(this.circleDisplayTimer)
     this.stopSession()
     if (this.connection) {
       this.connection.onopen = null
@@ -1414,6 +1436,8 @@ export function createGaragePage(options = {}) {
         this.showToast(this.compatibilityNotice)
         return
       }
+      this.receiveTheme(reply.theme)
+      this.receiveHaptics(reply.haptics)
     }
     this.handshakeComplete = true
     this.syncStatus()
@@ -1439,10 +1463,13 @@ export function createGaragePage(options = {}) {
     this.receiptShowing = false
   },
 
-  showExecutionReceipt(status, message) {
-    const text = status === 'dispatched' ? '指令已发送'
-      : status === 'unknown' ? (message ? message + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
-        : typeof message === 'string' ? message : ''
+  showExecutionReceipt(status, message, command = '') {
+    let text = typeof message === 'string' ? message : ''
+    if (status === 'dispatched' && ['', '指令已发送', '已发送命令', '命令已发送'].includes(text)) {
+      text = command ? '已发送「' + command + '」' : '指令已发送'
+    } else if (status === 'unknown') {
+      text = (text ? text + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
+    }
     this.showToast(text)
     this.receiptShowing = !!text
     if (status === 'dispatched') this.vibrateShort()
@@ -1555,12 +1582,12 @@ export function createGaragePage(options = {}) {
       this.vibrateFailure()
       return
     }
-    if (this.controlStates[action]) {
-      this.showToast(this.controlStates[action])
+    if (blocksControl(action, this.lynkControlLabels, this.controlStates)) {
+      this.showToast(controlHint(action, this.controlStates[action]) || '待验证')
       return
     }
     if (this.mode === 'live' && !this.available.includes(action)
-        && (needsDirection(action, this.controlDirectionsSupported) || action === 'lock' && this.cachedVehicle)) {
+        && (action.indexOf('lynk_') === 0 || needsDirection(action, this.controlDirectionsSupported) || action === 'lock' && this.cachedVehicle)) {
       const reason = this.blockedControls[action]
       const notice = this.controlDirectionsSupported || action === 'lock'
         ? this.controlNotice || (typeof reason === 'string' && reason) || '请刷新车况，核对按钮状态'
@@ -1575,13 +1602,17 @@ export function createGaragePage(options = {}) {
   },
 
   execute() {
+    this.executeConfirmed(this.confirmTitle)
+  },
+
+  executeConfirmed(command) {
     if (!this.confirmToken) return
     const action = this.confirmAction
     const token = this.confirmToken
     this.clearConfirmation()
     this.vibrateShort()
-    this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送命令…')
-    this.request('execute', action, token)
+    this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送「' + command + '」…')
+    this.request('execute', action, token, command)
   },
 
   cancel() {
@@ -1604,7 +1635,7 @@ export function createGaragePage(options = {}) {
     this.scheduleFocusActive()
   },
 
-  request(type, action, token) {
+  request(type, action, token, command = '') {
     if (!this.connection || !this.visible || this.confirmTitle) return
     if (type !== 'hello' && !this.handshakeComplete) return
     if (!this.supportsRequest(type)) {
@@ -1629,6 +1660,7 @@ export function createGaragePage(options = {}) {
     }
     if (type === 'status' && this.supportsRequest('control_icon')) {
       request.themeDay = this.themeDay
+      this.requestedIconThemeDay = request.themeDay
     }
     if (type === 'car_image' && this.imageSync) {
       request.hash = this.imageSync.hash
@@ -1645,9 +1677,10 @@ export function createGaragePage(options = {}) {
       request.brand = this.brand
       if (this.controlDirections[action]) request.controlDirection = this.controlDirections[action]
     }
+    this.pending = request
+    this.pendingCommand = command
     this.busy = type !== 'status' && type !== 'car_image' && type !== 'control_icon'
     this.refreshing = type === 'refresh'
-    this.pending = request
     this.requestTimer = setTimeout(() => {
       if (this.pending !== request) return
       this.recordEvent('timeout', request)
@@ -1722,19 +1755,22 @@ export function createGaragePage(options = {}) {
     this.carImageSrc = this.defaultCarImage()
     this.controlIconHashes = {}
     this.controlIconUris = {}
+    this.controlIconThemeDay = null
     this.failedControlIconHashes = {}
+    this.iconSyncTargets = {}
     this.iconSyncQueue = []
     this.iconSync = null
     this.storedSnapshot = null
     writeSnapshot("", () => {})
     this.vehicleName = DEFAULT_VEHICLE_NAME
-    this.showVehicle({}, true)
+    this.showVehicle({})
     this.updateRows()
   },
 
   receive(raw) {
     if (!this.visible) return
     const request = this.pending
+    const command = this.pendingCommand
     let reply
     try {
       const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
@@ -1764,10 +1800,6 @@ export function createGaragePage(options = {}) {
         this.applyBrand(reply.brand)
         this.receiveBandDisplay(reply.bandDisplay)
         this.finishHello(reply)
-        if (!this.compatibilityNotice) {
-          this.receiveTheme(reply.theme)
-          this.receiveHaptics(reply.haptics)
-        }
       }
       return
     }
@@ -1781,7 +1813,7 @@ export function createGaragePage(options = {}) {
       this.available = []
       this.statusOnly = true
       this.updateRows()
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message)
+      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
       this.syncStatus()
       return
     }
@@ -1834,7 +1866,6 @@ export function createGaragePage(options = {}) {
       this.iconSync = null
       const iconBrand = this.brand
       saveControlIcon(completedHash, base64Text, {
-        brand: iconBrand,
         actions: this.controlIconHashes,
         files: this.controlIconFiles,
         order: this.controlIconOrder
@@ -1844,14 +1875,14 @@ export function createGaragePage(options = {}) {
         let updated = false
         for (let i = 0; i < this.mapped.length; i++) {
           const id = this.mapped[i]
-          if (this.controlIconHashes[id] === savedHash || (this.iconSyncTargets && this.iconSyncTargets[id] === savedHash)) {
+          if (this.controlIconHashes[id] === savedHash || this.iconSyncTargets[id] === savedHash) {
             this.controlIconHashes[id] = savedHash
             this.controlIconUris[id] = uri
-            if (this.confirmTitle && this.confirmAction === id) this.confirmIcon = uri
+            if (this.confirmTitle && this.confirmAction === id && this.controlIconThemeDay === this.themeDay) this.confirmIcon = uri
             updated = true
           }
         }
-        persistControlIconCache(this.brand, this.controlIconHashes, this.controlIconFiles, this.controlIconOrder)
+        this.saveControlIconCache()
         if (updated) this.updateRows()
       })
       if (this.startNextControlIconSync()) return
@@ -1886,8 +1917,8 @@ export function createGaragePage(options = {}) {
     const partialUpdate = this.controlPending && !firstReply && mapped.length < this.mapped.length
       && mapped.every(action => this.mapped.indexOf(action) >= 0)
     if (!partialUpdate) this.mapped = mapped
-    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped)
-    this.controlStates = readControlStates(reply.controlStates, this.mapped)
+    this.controlStates = readControlStates(reply.controlStates, this.mapped, this.brand === 'LYNKCO' && this.phoneConfirmation)
+    this.lynkControlLabels = readLynkControlLabels(this.brand, reply.controlLabels, this.mapped, this.controlStates)
     const reportedDirections = reply.controlDirections
     this.controlDirectionsSupported = !!reportedDirections && typeof reportedDirections === 'object'
       && !Array.isArray(reportedDirections)
@@ -1895,7 +1926,8 @@ export function createGaragePage(options = {}) {
     this.cachedVehicle = cachedVehicle
     const directions = cachedVehicle ? {} : readControlDirections(
       this.controlDirectionsSupported ? reportedDirections : null, reply.lockState)
-    this.available = this.controlPending ? [] : available.filter(action => this.mapped.includes(action) && !this.controlStates[action]
+    this.available = this.controlPending ? [] : available.filter(action => this.mapped.includes(action)
+      && !blocksControl(action, this.lynkControlLabels, this.controlStates)
       && (this.mode === 'demo' || directions[action]
         || !needsDirection(action, this.controlDirectionsSupported) && !(action === 'lock' && cachedVehicle)))
     this.controlDirections = this.controlPending && !firstReply && !cachedVehicle
@@ -1907,11 +1939,12 @@ export function createGaragePage(options = {}) {
       this.vehicleName = normalizeVehicleName(reply.vehicleName)
     }
     const vehicle = reply.vehicle || {}
-    this.showVehicle(vehicle, cachedVehicle)
+    this.showVehicle(vehicle)
     if (this.mode === 'live') {
       const snapshot = vehicle.updatedAt > 0
         ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, mapped: this.mapped,
-          vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels }))
+          vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
+        this.brand === 'LYNKCO' ? { controlStates: this.controlStates } : {}))
         : ''
       if (snapshot !== this.storedSnapshot) {
         this.storedSnapshot = snapshot
@@ -1930,17 +1963,19 @@ export function createGaragePage(options = {}) {
       this.select(reply.voiceAction)
       return
     }
-    if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged
+    const lynkTargetUnavailable = request.type === 'prepare' && this.brand === 'LYNKCO' && !this.available.includes(request.action)
+    if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged && !lynkTargetUnavailable
         && typeof reply.token === 'string' && reply.token.length === 36
         && typeof reply.message === 'string' && reply.message) {
       this.clearToast()
       this.confirmAction = request.action
       this.confirmToken = reply.token
       if (reply.confirmationRequired === false) {
-        this.execute()
+        this.executeConfirmed(reply.message)
         return
       }
-      this.confirmIcon = this.controlIconUris[request.action] || actionIcon(request.action, directions[request.action], this.lynkControlLabels[request.action])
+      const syncedIcon = this.controlIconThemeDay === this.themeDay && this.controlIconUris[request.action]
+      this.confirmIcon = syncedIcon || actionIcon(request.action, directions[request.action], this.lynkControlLabels[request.action])
       this.confirmTitle = reply.message
       this.confirmTimer = setTimeout(() => {
         this.cancel()
@@ -1948,15 +1983,13 @@ export function createGaragePage(options = {}) {
         this.vibrateFailure()
       }, 13000)
     } else if (request.type === 'execute' && this.mode === 'live') {
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message)
+      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
     } else if (request.type !== 'status') {
       const dispatched = request.type === 'execute' && reply.status === 'dispatched'
       let message = reply.message
       if (this.controlPending && (this.phoneConfirmation || reply.status !== 'dispatched')) {
         message = this.controlNotice || '正在同步车况'
-      } else if (dispatched && this.mode === 'live') {
-        message = '指令已发送'
-      } else if (reply.status === 'confirm' && directionChanged) {
+      } else if (reply.status === 'confirm' && (directionChanged || lynkTargetUnavailable)) {
         message = '按钮状态已变化，请重新选择'
       }
       this.showToast(typeof message === 'string' ? message : '')
@@ -1985,8 +2018,14 @@ export function createGaragePage(options = {}) {
   },
 
   syncActionIconMetadata(rawIcons) {
-    if (!rawIcons || typeof rawIcons !== 'object' || Array.isArray(rawIcons)) return
-    if (!this.iconSyncTargets) this.iconSyncTargets = {}
+    if (this.requestedIconThemeDay !== this.themeDay || !rawIcons
+        || typeof rawIcons !== 'object' || Array.isArray(rawIcons)) return
+    if (this.controlIconThemeDay !== this.requestedIconThemeDay) {
+      this.controlIconThemeDay = this.requestedIconThemeDay
+      this.controlIconHashes = {}
+      this.controlIconUris = {}
+      this.iconSyncTargets = {}
+    }
     const queue = []
     const seenHashes = {}
     let cacheUpdated = false
@@ -2011,7 +2050,7 @@ export function createGaragePage(options = {}) {
       }
     }
     if (cacheUpdated) {
-      persistControlIconCache(this.brand, this.controlIconHashes, this.controlIconFiles, this.controlIconOrder)
+      this.saveControlIconCache()
     }
     if (queue.length > 0 || !this.iconSync) {
       this.iconSyncQueue = queue
@@ -2019,7 +2058,8 @@ export function createGaragePage(options = {}) {
   },
 
   startNextControlIconSync() {
-    if (!this.visible || !this.linked || !this.supportsRequest('control_icon') || this.iconSync) return false
+    if (!this.visible || !this.linked || !this.supportsRequest('control_icon') || this.iconSync
+        || this.controlIconThemeDay !== this.themeDay) return false
     while (this.iconSyncQueue && this.iconSyncQueue.length > 0) {
       const next = this.iconSyncQueue.shift()
       if (!next || !next.hash || this.controlIconFiles[next.hash] || this.failedControlIconHashes[next.hash]) continue
@@ -2030,7 +2070,7 @@ export function createGaragePage(options = {}) {
     return false
   },
 
-  showVehicle(data, cached) {
+  showVehicle(data) {
     this.electricPercent = validPercent(data.electricPercent)
     this.fuelPercent = validPercent(data.fuelPercent)
     const total = totalReading(data, this.electricPercent, this.fuelPercent)
@@ -2045,7 +2085,7 @@ export function createGaragePage(options = {}) {
     const motion = typeof data.motion === 'string' ? data.motion.trim() : ''
     this.motion = this.brand === 'LYNKCO' && ['', '状态未知', '未知', '--', '—'].includes(motion)
       ? '' : motion || '状态未知'
-    this.updated = data.updatedLabel ? (cached ? '上次 ' : '') + data.updatedLabel : '等待车况'
+    this.updated = data.updatedLabel || '等待车况'
     this.updateRangeBreakdown()
   },
 
@@ -2062,17 +2102,18 @@ export function createGaragePage(options = {}) {
   },
 
   updateRows() {
-    const key = [this.layoutProfile, this.shortRect, this.linked, this.mapped.join(), this.available.join(), this.controlPending, this.themeDay,
+    const day = this.themeDay
+    const syncedIcons = this.controlIconThemeDay === day ? this.controlIconUris : null
+    const key = [this.layoutProfile, this.shortRect, this.linked, this.mapped.join(), this.available.join(), this.controlPending, day,
       this.mapped.map(action => this.controlDirections[action] || '').join(),
       this.mapped.map(action => this.lynkControlLabels[action] || '').join(),
       this.mapped.map(action => this.controlStates[action] || '').join(),
-      this.mapped.map(action => this.controlIconUris[action] || '').join()].join('|')
+      this.mapped.map(action => syncedIcons && syncedIcons[action] || '').join()].join('|')
     if (key === this.rowsKey) return
     this.rowsKey = key
     this.displayRows = actionRows(
       this.mapped, this.available, this.linked, this.controlPending, this.controlDirections,
-      this.layoutProfile, this.lynkControlLabels, this.themeDay, this.controlStates, this.shortRect,
-      this.controlIconUris)
+      this.layoutProfile, this.lynkControlLabels, day, this.controlStates, this.shortRect, syncedIcons)
   },
 
   clearRequest() {
@@ -2081,6 +2122,7 @@ export function createGaragePage(options = {}) {
     clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.pending = null
+    this.pendingCommand = ''
     this.busy = false
     this.refreshing = false
   },
@@ -2097,6 +2139,7 @@ export function createGaragePage(options = {}) {
     this.imageSync = null
     this.iconSync = null
     this.iconSyncQueue = []
+    this.requestedIconThemeDay = null
     this.linkGeneration += 1
     clearTimeout(this.openTimer)
     this.openTimer = null

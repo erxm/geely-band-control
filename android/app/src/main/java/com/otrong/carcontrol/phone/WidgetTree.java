@@ -34,6 +34,40 @@ final class WidgetTree {
     }
     record OfficialConfirmation(View accept, View cancel, String title) {}
 
+    enum LynkScanResult {
+        CONTAINER_MISSING, CONTAINER_HIDDEN, MULTIPLE_CONTAINERS, CONFIRMING, LOADING,
+        ICON_MISSING, ICON_HIDDEN, MULTIPLE_ICONS, ZERO_SIZE, NO_DRAWABLE, NO_CURRENT_DRAWABLE,
+        NO_CLICK_TARGET, MULTIPLE_CLICK_TARGETS, PROVIDER_UNAVAILABLE, RENDER_FAILED, SCANNED
+    }
+
+    record LynkNodes(int containers, int visibleContainers, int icons, int visibleIcons,
+                     int width, int height, int listeners, int clicks) {
+        LynkScanResult result(boolean confirming, boolean loading, LynkWidgetIcons.IconStatus icon,
+                              boolean providerAvailable) {
+            if (containers == 0) return LynkScanResult.CONTAINER_MISSING;
+            if (visibleContainers == 0) return LynkScanResult.CONTAINER_HIDDEN;
+            if (visibleContainers > 1) return LynkScanResult.MULTIPLE_CONTAINERS;
+            if (confirming) return LynkScanResult.CONFIRMING;
+            if (loading) return LynkScanResult.LOADING;
+            if (icons == 0) return LynkScanResult.ICON_MISSING;
+            if (visibleIcons == 0) return LynkScanResult.ICON_HIDDEN;
+            if (visibleIcons > 1) return LynkScanResult.MULTIPLE_ICONS;
+            if (width <= 0 || height <= 0) return LynkScanResult.ZERO_SIZE;
+            if (icon == LynkWidgetIcons.IconStatus.NO_DRAWABLE) return LynkScanResult.NO_DRAWABLE;
+            if (icon == LynkWidgetIcons.IconStatus.NO_CURRENT) return LynkScanResult.NO_CURRENT_DRAWABLE;
+            if (clicks == 0) return LynkScanResult.NO_CLICK_TARGET;
+            if (clicks > 1) return LynkScanResult.MULTIPLE_CLICK_TARGETS;
+            return providerAvailable ? LynkScanResult.SCANNED : LynkScanResult.PROVIDER_UNAVAILABLE;
+        }
+    }
+
+    record LynkSlotScan(String slot, LynkNodes nodes, String clickNode,
+                        String descriptionSource, String clickDescription, String iconDescription,
+                        LynkWidgetIcons.Evidence evidence, String renderFingerprint, LynkScanResult result,
+                        Button button) {
+        boolean visible() { return nodes.visibleContainers() > 0; }
+    }
+
     final BrandConfig config;
     private final LynkWidgetIcons lynkIcons;
     WidgetTree(BrandConfig config) {
@@ -142,6 +176,12 @@ final class WidgetTree {
                     null, null));
         }
 
+        if (lynkIcons != null) {
+            for (LynkSlotScan scan : lynkSlots(root, providerVersion)) {
+                if (scan.button() != null) buttons.add(scan.button());
+            }
+            return buttons;
+        }
         if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) return buttons;
         int lockIcons = 0;
         for (BrandConfig.Slot model : config.slotModels) {
@@ -159,10 +199,8 @@ final class WidgetTree {
                 String label = description(click);
                 if (label.isEmpty()) label = description(icon);
                 String identity = providerVersion + "|" + slotName + "|" + resource(click) + "|" + label;
-                LynkWidgetIcons.Kind lynkIcon = lynkIcons == null || loading(root)
-                        ? null : lynkIcons.identify(image, label, providerVersion);
                 buttons.add(new Button(click, slotName, fingerprint(icon, identity), bounds(root, click), label, "",
-                        match, lynkIcon, icon));
+                        match, null, icon));
             } catch (RuntimeException unsupportedDrawable) {
                 // A failed icon render leaves this slot unavailable until its identity can be checked.
             }
@@ -172,6 +210,116 @@ final class WidgetTree {
             buttons.removeIf(this::recognizedLock);
         }
         return buttons;
+    }
+
+    List<LynkSlotScan> lynkSlots(ViewGroup root, String version) {
+        List<LynkSlotScan> scans = new ArrayList<>();
+        boolean confirming = confirmationVisible(root);
+        boolean loading = loading(root);
+        for (BrandConfig.Slot model : config.slotModels) {
+            scans.add(scanLynkSlot(root, model, version, confirming, loading));
+        }
+        return scans;
+    }
+
+    private LynkSlotScan scanLynkSlot(ViewGroup root, BrandConfig.Slot model, String version,
+                                     boolean confirming, boolean loading) {
+        String name = model.container();
+        List<View> containers = all(root, view -> name.equals(resource(view)));
+        List<View> visibleContainers = visible(containers, root);
+        boolean isVisible = !visibleContainers.isEmpty();
+        View slot = only(isVisible ? visibleContainers : containers);
+        List<View> images = all(slot, view -> model.icon().equals(resource(view)) && view instanceof ImageView);
+        List<View> visibleImages = visible(images, root);
+        ImageView image = (ImageView) only(visibleImages.isEmpty() ? images : visibleImages);
+        int width = image == null ? 0 : image.getWidth();
+        int height = image == null ? 0 : image.getHeight();
+        List<View> listeners = all(slot, view -> view.isClickable() && view.hasOnClickListeners());
+        List<View> clicks = new ArrayList<>();
+        for (View listener : listeners) if (clickable(listener, root)) clicks.add(listener);
+        View click = only(clicks);
+        String clickText = rawDescription(click);
+        String imageText = rawDescription(image);
+        String label = clickText.trim();
+        String source = "click";
+        if (label.isEmpty()) {
+            label = imageText.trim();
+            source = label.isEmpty() ? "none" : "image";
+        }
+        LynkWidgetIcons.Evidence evidence = lynkIcons.inspect(image, label, version == null ? "" : version);
+        LynkNodes nodes = new LynkNodes(containers.size(), visibleContainers.size(), images.size(), visibleImages.size(),
+                width, height, listeners.size(), clicks.size());
+        LynkScanResult result = nodes.result(confirming, loading || slotLoading(slot), evidence.icon().status(), version != null);
+
+        Button button = null;
+        String render = "";
+        String clickNode = click == null ? "" : resource(click);
+        if (visibleImages.size() == 1 && width > 0 && height > 0 && image.getDrawable() != null) {
+            try {
+                byte[] pixels = renderPixels(image);
+                render = fingerprint(pixels, "");
+                if (result == LynkScanResult.SCANNED) {
+                    String identity = version + "|" + name + "|" + clickNode + "|" + label;
+                    button = new Button(click, name, fingerprint(pixels, identity), bounds(root, click), label, "",
+                            null, evidence.kind(), image);
+                }
+            } catch (RuntimeException unsupportedDrawable) {
+                if (result == LynkScanResult.SCANNED) result = LynkScanResult.RENDER_FAILED;
+            }
+        }
+        return new LynkSlotScan(name, nodes, clickNode, source, clickText, imageText, evidence, render, result, button);
+    }
+
+    private static View only(List<View> views) {
+        return views.size() == 1 ? views.get(0) : null;
+    }
+
+    private List<View> all(View root, Predicate<View> matches) {
+        List<View> views = new ArrayList<>();
+        collectAll(root, matches, views);
+        return views;
+    }
+
+    private void collectAll(View view, Predicate<View> matches, List<View> views) {
+        if (view == null) return;
+        if (matches.test(view)) views.add(view);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) collectAll(group.getChildAt(i), matches, views);
+        }
+    }
+
+    private static List<View> visible(List<View> views, View root) {
+        List<View> visible = new ArrayList<>();
+        for (View view : views) {
+            for (View node = view; node != null && node.getVisibility() == View.VISIBLE; ) {
+                if (node == root) {
+                    visible.add(view);
+                    break;
+                }
+                node = node.getParent() instanceof View parent ? parent : null;
+            }
+        }
+        return visible;
+    }
+
+    Map<String, String> lynkReadingTexts(View root) {
+        Map<String, String> result = new LinkedHashMap<>();
+        List<View> fields = new ArrayList<>();
+        for (String name : List.of(config.time, config.motion, config.mileage)) {
+            fields.addAll(all(named(root, name), view -> view instanceof TextView));
+        }
+        for (String name : List.of(config.electric, config.oil)) {
+            fields.addAll(all(named(root, name), view -> view instanceof TextView || view instanceof ProgressBar));
+        }
+        for (View view : visible(fields, root)) {
+            if (view instanceof TextView text && text.getText() != null) {
+                result.put(resource(view), text.getText().toString());
+            } else if (view instanceof ProgressBar bar) {
+                result.put(resource(view), bar.isIndeterminate() ? "indeterminate"
+                        : bar.getProgress() + " [" + bar.getMin() + ", " + bar.getMax() + "]");
+            }
+        }
+        return result;
     }
 
     private boolean recognizedLock(Button button) {
@@ -253,8 +401,13 @@ final class WidgetTree {
     }
 
     private String description(View view) {
+        return rawDescription(view).trim();
+    }
+
+    private String rawDescription(View view) {
+        if (view == null) return "";
         CharSequence label = view.getContentDescription();
-        return label == null ? "" : label.toString().trim();
+        return label == null ? "" : label.toString();
     }
 
     private String text(View view) {
@@ -295,6 +448,10 @@ final class WidgetTree {
     }
 
     private String fingerprint(View view, String descriptor) {
+        return fingerprint(renderPixels(view), descriptor);
+    }
+
+    private byte[] renderPixels(View view) {
         Bitmap image = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
         try {
             Canvas canvas = new Canvas(image);
@@ -302,13 +459,19 @@ final class WidgetTree {
             view.draw(canvas);
             ByteBuffer pixels = ByteBuffer.allocate(image.getByteCount());
             image.copyPixelsToBuffer(pixels);
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digest.update(descriptor.getBytes(StandardCharsets.UTF_8));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest(pixels.array()));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            return pixels.array();
         } finally {
             image.recycle();
+        }
+    }
+
+    private String fingerprint(byte[] pixels, String descriptor) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(descriptor.getBytes(StandardCharsets.UTF_8));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest(pixels));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 }

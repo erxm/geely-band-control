@@ -13,19 +13,19 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 项目原创代码和自绘素材采用 [Apache-2.0](LICENSE)。通信 SDK 和主题素材的来源见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
-## v0.3.8 下载
+## v0.3.10 下载
 
-以下链接指向已发布的 **v0.3.8**（`versionCode` 58）。这批安装包使用旧包名，同包名、同签名覆盖安装时可沿用应用数据。此分支编译出的新包名安装包请按[旧包名迁移与重新授权](#旧包名迁移与重新授权)安装。
+以下链接指向已发布的手机及穿戴端 **v0.3.10**（`versionCode` 60）和独立安装助手 **v0.4.0**。这些发布资产使用旧包名，同包名、同签名覆盖安装可沿用应用数据。此分支编译出的新包名安装包请按[旧包名迁移与重新授权](#旧包名迁移与重新授权)安装。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/pocket-car-control.apk) |
-| 小米手环 10 Pro、支持 Vela RPK 的圆形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control.rpk) |
-| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-lite.rpk) |
-| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-watch.apk) |
-| Android 安装助手（内置手机与穿戴安装包） | [安装助手 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/wrist-car-control-installer.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/pocket-car-control.apk) |
+| 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/wrist-car-control.rpk) |
+| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/wrist-car-control-lite.rpk) |
+| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/wrist-car-control-watch.apk) |
+| Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.0 APK](https://github.com/zjs215/geely-band-control/releases/download/installer-v0.4.0/wrist-car-control-installer.apk) |
 
-[发布说明](https://github.com/zjs215/geely-band-control/releases/tag/v0.3.8) · [下载镜像](https://car.otrong.com/) · [SHA-256 校验文件](https://github.com/zjs215/geely-band-control/releases/download/v0.3.8/SHA256SUMS.txt)
+[发布说明](https://github.com/zjs215/geely-band-control/releases/tag/v0.3.10) · [下载镜像](https://car.otrong.com/) · [SHA-256 校验文件](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)（朱砂红图标）可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端从首页调色盘打开「手机主题 → 桌面图标」，Watch 5 从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -61,7 +61,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 - **主题与日夜切换**：三端提供「经典」「蓝天与星空」「山脊营地」「城市天际线」「海岸灯塔」「雪山映湖」6 套场景，支持按自定义时间切换、固定日景/夜景，或跟随系统深浅色。
 - **独立外观设置**：手机首页调色盘打开「手机主题」，控制手机 App 外观。「穿戴设备 → 穿戴主题」可上下滑动场景滚轮预览日景和夜景，保存后同步给手环和手表；选「跟随手机系统」时，穿戴端在同步车况时收到手机系统对应的日景或夜景。
 - **Watch 5 与手环差异**：支持本机主题的穿戴端可在「设置 → 外观主题」选择跟随手机或独立场景，Watch 5 可跟随手表系统；跑道小屏与 Lite 版精简内置壁纸以降低资源占用，使用精简样式或跟随车控状态展示。
-- **四套桌面图标**：手机端和 Watch 5 可在应用内切换「紫色软胶（默认）」「黑白几何」「红色复古」「钴蓝折角」四套图标；Vela 可从 `vela-icon-variants.zip` 安装对应风格包。
+- **四套桌面图标**。手机端和 Watch 5 可在应用内切换「紫色软胶（默认）」「黑白几何」「红色复古」「钴蓝折角」。Vela 可按构建说明生成同包名、同签名的对应图标 RPK。[构建说明](docs/development.md) · [已发布的旧包名图标包](https://github.com/zjs215/geely-band-control/releases/download/v0.3.10/vela-icon-variants.zip)
 - **布局与震动**：手机「手环布局」与支持单双屏切换的穿戴端同步。双屏首页显示总续航、油电进度和车辆状态，第二屏显示车控（圆屏/方盘支持 3 按钮横向排版与设置页侧滑返回）；单屏纵向滚动，点车况区域可切换总续航与油电分项。长方形和跑道屏手环的车控按钮单列排列。手机端「车控震动」开关和穿戴端设置页均可控制操作震动提示。
 
 ## 绑定真实车况
@@ -69,9 +69,9 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 1. 登录对应品牌的官方 App。在「口袋车控」点击当前品牌的「添加中号小组件」（极氪为「添加极氪大号小组件」），完成 Android 绑定授权。覆盖安装时会沿用已有的第一张有效卡片。
 2. 在官方小组件的配置页选中目标车辆和所需按钮（使用吉利银河时，可点卡片右上角齿轮进入配置；领克请在官方 App 中调整桌面组件）。保存后回到「口袋车控」，点卡片更新时间刷新车况。
 3. 小组件提供总续航、纯电续航（或电量百分比）、燃油续航、驻车/充电状态和更新时间。当官方卡片仅显示电量百分比而不显示公里数时，穿戴端会自动按百分比同步展示；同一分钟的回传会保留原时间。银河与领克卡片上的未知按钮可在手机预览区直接点按标记。
-4. 核对车况和按钮后，在「车控授权」里点「允许车控」。收到「指令已发送」回执后，以官方车况核对执行结果。若穿戴端提示「请在手机确认官方操作」，从「口袋车控」或同名通知打开「处理官方确认」。
+4. 核对车况和按钮后，在「车控授权」里点「允许车控」。穿戴端会显示已发送的动作，例如解锁车门。执行结果可以通过官方车况核对。若穿戴端提示「请在手机确认官方操作」，从「口袋车控」或同名通知打开「处理官方确认」。
 
-从 0.3.6 起，在「车控授权 → 二次确认设置」中选择已识别的动作，可分别设置「手环和手表二次确认」与「米家语音二次确认」。默认穿戴端需要确认，米家语音直接执行。手机和穿戴端都使用 0.3.6 或更新版本时，关闭穿戴确认即可单击执行。启用语音确认后，在手机通知或「车控授权」中点「确认执行」，请求 30 秒后失效。设置按品牌和动作保存。官方卡片要求的确认仍按原流程处理。
+在「车控授权 → 二次确认设置」里，同一列表可设置每个动作的「穿戴确认」与「米家确认」。默认穿戴端需要确认，米家语音直接执行。手机和穿戴端都使用 0.3.6 或更新版本时，关闭穿戴确认即可单击执行。启用语音确认后，在手机通知或「车控授权」中点「确认执行」，请求 30 秒后失效。设置按品牌和动作保存。官方卡片要求的确认仍按原流程处理。
 
 点手机首页车辆名称或旁边的铅笔图标即可修改名称（最多 10 个字符，默认「我的座驾」）并同步到穿戴端。
 
@@ -140,7 +140,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-需要同时生成三套可选桌面图标的 Vela RPK 变体时，追加 `-IncludeVelaIconVariants`。脚本会取得并校验小米官方 Wearable SDK 的 SHA-256，生成或复用本地签名，运行 Android 单元测试、Lint 与 Vela 回归测试，并在 `artifacts/v<版本>` 下输出配套 APK、RPK 与 `SHA256SUMS.txt`。随后可运行安装助手构建脚本生成内置四端安装包的 `wrist-car-control-installer.apk`：
+需要同时生成三套可选桌面图标的 Vela RPK 变体时，追加 `-IncludeVelaIconVariants`。脚本会取得并校验小米官方 Wearable SDK 的 SHA-256，生成或复用本地签名，运行 Android 单元测试、Lint 与 Vela 回归测试，并在 `artifacts/v<版本>` 下输出配套 APK、RPK 与 `SHA256SUMS.txt`。安装助手发布时运行独立构建脚本，输出保存在 `artifacts/installer-v<安装助手版本>`。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1

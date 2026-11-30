@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -16,9 +18,14 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubRelease {
     private static final String REPO = "/zjs215/geely-band-control";
+    private static final String API = "https://api.github.com/repos" + REPO;
     private static final String MIRROR_BASE = "https://car.otrong.com";
     private static final String MIRROR_LATEST = MIRROR_BASE + "/latest.json";
-    private static final String LATEST = "https://api.github.com/repos" + REPO + "/releases/latest";
+    private static final String MIRROR_INSTALLER_LATEST = MIRROR_BASE + "/installer/latest.json";
+    private static final String LATEST = API + "/releases/latest";
+    private static final String INSTALLER_TAG_PREFIX = "installer-v";
+    private static final String INSTALLER_REF_PREFIX = "refs/tags/" + INSTALLER_TAG_PREFIX;
+    private static final String INSTALLER_REFS = API + "/git/matching-refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String DOWNLOAD = "https://github.com" + REPO + "/releases/download/";
     private static final int MAX_ASSET_BYTES = 24 * 1024 * 1024;
     private static final int METADATA_TIMEOUT_SECONDS = 15;
@@ -27,18 +34,95 @@ final class GitHubRelease {
     private static final int MAX_NOTES_CHARS = 4000;
     static final String INSTALLER_ASSET = "wrist-car-control-installer.apk";
 
-    record Asset(String tag, String name, String url, int size, String digest) {}
+    record Asset(String tag, String name, int size, String digest) {
+        String version() { return versionOf(tag); }
+    }
 
-    static Asset latest(InstallTarget target) throws IOException {
-        return latestRelease().asset(target);
+    record Download(byte[] bytes, String source) {}
+
+    interface Fetch {
+        byte[] get(String url, int maxSize, int timeoutSeconds) throws IOException;
     }
 
     static Release latestRelease() throws IOException {
+        return latestRelease(GitHubRelease::get);
+    }
+
+    static Release latestRelease(Fetch fetch) throws IOException {
         try {
-            return parse(new String(get(LATEST, 512 * 1024, METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
-        } catch (IOException githubUnavailable) {
-            return parse(new String(get(MIRROR_LATEST, 512 * 1024, METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
+            return readCompanionRelease(MIRROR_LATEST, fetch);
+        } catch (IOException mirrorUnavailable) {
+            if (Thread.currentThread().isInterrupted()) throw mirrorUnavailable;
+            try {
+                return readCompanionRelease(LATEST, fetch);
+            } catch (IOException githubUnavailable) {
+                githubUnavailable.addSuppressed(mirrorUnavailable);
+                throw githubUnavailable;
+            }
         }
+    }
+
+    private static Release readCompanionRelease(String url, Fetch fetch) throws IOException {
+        Release release = readRelease(url, fetch);
+        if (!release.tag().startsWith("v")) throw new IOException("暂无可用的手机和穿戴稳定版");
+        return release;
+    }
+
+    static Asset latestInstaller(Release companion) {
+        return latestInstaller(companion, GitHubRelease::get);
+    }
+
+    static Asset latestInstaller(Release companion, Fetch fetch) {
+        try {
+            return readRelease(MIRROR_INSTALLER_LATEST, fetch).installerAsset();
+        } catch (IOException mirrorUnavailable) {
+            if (Thread.currentThread().isInterrupted()) return null;
+        }
+        Asset independent = githubInstaller(fetch);
+        if (independent != null || companion == null) return independent;
+        try {
+            return companion.installerAsset();
+        } catch (IOException noLegacyInstaller) {
+            return null;
+        }
+    }
+
+    private static Asset githubInstaller(Fetch fetch) {
+        List<String> tags = new ArrayList<>();
+        try {
+            JSONArray refs = new JSONArray(new String(fetch.get(INSTALLER_REFS, 512 * 1024,
+                    METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
+            for (int index = 0; index < refs.length(); index++) {
+                JSONObject ref = refs.optJSONObject(index);
+                if (ref == null) continue;
+                String name = ref.optString("ref");
+                if (name.startsWith(INSTALLER_REF_PREFIX) && isVersion(name.substring(INSTALLER_REF_PREFIX.length()))) {
+                    tags.add(name.substring("refs/tags/".length()));
+                }
+            }
+        } catch (IOException | JSONException unavailable) {
+            return null;
+        }
+        tags.sort((left, right) -> compareVersions(versionOf(right), versionOf(left)));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(METADATA_TIMEOUT_SECONDS);
+        for (String tag : tags) {
+            try {
+                checkTime(deadline);
+            } catch (IOException timedOut) {
+                break;
+            }
+            try {
+                Release release = readRelease(API + "/releases/tags/" + tag, fetch);
+                if (tag.equals(release.tag())) return release.installerAsset();
+            } catch (IOException unpublished) {
+                // Tags can exist before an installer release is published.
+            }
+        }
+        return null;
+    }
+
+    private static Release readRelease(String url, Fetch fetch) throws IOException {
+        return parse(new String(fetch.get(url, 512 * 1024, METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
     }
 
     static Asset select(String json, InstallTarget target) throws IOException {
@@ -50,14 +134,14 @@ final class GitHubRelease {
             JSONObject release = new JSONObject(json);
             String tag = release.getString("tag_name");
             if (release.optBoolean("draft") || release.optBoolean("prerelease")
-                    || !tag.matches("v[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")) {
-                throw new IOException("GitHub 暂无可用的稳定版");
+                    || !isVersion(versionOf(tag))) {
+                throw new IOException("暂无可用的线上稳定版");
             }
             String name = release.optString("name", "").trim();
             String body = formatNotes(release.optString("body", ""));
             return new Release(tag, name, body, release.getJSONArray("assets"));
         } catch (JSONException invalid) {
-            throw new IOException("无法读取 GitHub 发布信息", invalid);
+            throw new IOException("无法读取线上发布信息", invalid);
         }
     }
 
@@ -103,6 +187,7 @@ final class GitHubRelease {
         }
 
         Asset asset(InstallTarget target) throws IOException {
+            if (!tag.startsWith("v")) throw new IOException("该发布仅提供安装助手");
             return assetByNames(target.asset, target.previousAsset);
         }
 
@@ -123,21 +208,49 @@ final class GitHubRelease {
                     if (size <= 0 || size > MAX_ASSET_BYTES || !"uploaded".equals(item.optString("state"))
                             || !(githubUrl.equals(actualUrl) || mirrorUrl.equals(actualUrl))
                             || !digest.matches("sha256:[0-9a-f]{64}")) {
-                        throw new IOException("GitHub 发布包缺少有效的校验信息");
+                        throw new IOException("线上安装包缺少有效的校验信息");
                     }
-                    return new Asset(tag, name, actualUrl, (int) size, digest.substring(7));
+                    return new Asset(tag, name, (int) size, digest.substring(7));
                 }
             }
-            throw new IOException("GitHub 稳定版未提供此设备的安装包");
+            throw new IOException("线上稳定版未提供此设备的安装包");
         }
     }
 
-    static byte[] download(Asset asset) throws IOException {
-        byte[] data = get(asset.url, asset.size, DOWNLOAD_TIMEOUT_SECONDS);
+    static Download download(Asset asset) throws IOException {
+        return download(asset, GitHubRelease::get);
+    }
+
+    static Download download(Asset asset, Fetch fetch) throws IOException {
+        String path = asset.tag + "/" + asset.name;
+        try {
+            return new Download(downloadChecked(asset, MIRROR_BASE + "/" + path, fetch), "下载镜像");
+        } catch (IOException mirrorUnavailable) {
+            if (Thread.currentThread().isInterrupted()) throw mirrorUnavailable;
+            try {
+                return new Download(downloadChecked(asset, DOWNLOAD + path, fetch), "GitHub");
+            } catch (IOException githubUnavailable) {
+                githubUnavailable.addSuppressed(mirrorUnavailable);
+                throw githubUnavailable;
+            }
+        }
+    }
+
+    private static byte[] downloadChecked(Asset asset, String url, Fetch fetch) throws IOException {
+        byte[] data = fetch.get(url, asset.size, DOWNLOAD_TIMEOUT_SECONDS);
         if (data.length != asset.size || !BundledPackages.sha256(data).equals(asset.digest)) {
-            throw new IOException("GitHub 安装包 SHA-256 或大小校验失败");
+            throw new IOException("安装包 SHA-256 或大小校验失败");
         }
         return data;
+    }
+
+    static boolean isVersion(String value) {
+        return value != null && value.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
+    }
+
+    private static String versionOf(String tag) {
+        if (tag.startsWith(INSTALLER_TAG_PREFIX)) return tag.substring(INSTALLER_TAG_PREFIX.length());
+        return tag.startsWith("v") ? tag.substring(1) : "";
     }
 
     static int compareVersions(String first, String second) {
@@ -166,7 +279,7 @@ final class GitHubRelease {
                         || host.equals("api.github.com") || host.equals("github.com")
                         || host.equals("release-assets.githubusercontent.com")
                         || host.equals("objects.githubusercontent.com"))) {
-                throw new IOException("GitHub 下载地址无效");
+                throw new IOException("下载地址无效");
             }
             HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
             connection.setInstanceFollowRedirects(false);
@@ -181,11 +294,11 @@ final class GitHubRelease {
                 int status = connection.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
-                    if (location == null) throw new IOException("GitHub 下载地址缺失");
+                    if (location == null) throw new IOException("下载地址缺失");
                     url = new URL(url, location);
                     continue;
                 }
-                if (status != 200) throw new IOException("GitHub 返回 HTTP " + status);
+                if (status != 200) throw new IOException(host + " 返回 HTTP " + status);
                 try (InputStream input = connection.getInputStream()) {
                     return readBounded(input, maxSize, deadline);
                 }
@@ -193,7 +306,7 @@ final class GitHubRelease {
                 connection.disconnect();
             }
         }
-        throw new IOException("GitHub 下载跳转次数过多");
+        throw new IOException("下载跳转次数过多");
     }
 
     static byte[] readBounded(InputStream input, int maxSize, long deadline) throws IOException {

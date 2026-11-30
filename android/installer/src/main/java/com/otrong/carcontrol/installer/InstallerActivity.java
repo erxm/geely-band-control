@@ -82,9 +82,9 @@ public final class InstallerActivity extends Activity {
     private static final int REQUEST_INSTALL_PERMISSION = 4;
     private static final int REQUEST_EXPORT_RPK = 5;
     private static final int REQUEST_EXPORT_DIAGNOSTICS = 6;
+    private static final int REQUEST_SELF_INSTALL_PERMISSION = 7;
     private static final String LOG_SETTINGS = "mi-fitness-log";
     private static final String LOG_FOLDER_URI = "folder";
-    private static final String LOG_BAND_ADDRESS = "lastBandAddress";
     private static final String DEVICE_SETTINGS = "installer-devices";
     private static final long BAND_IDLE_MS = 90_000;
     private static final long BAND_KEEP_ALIVE_MS = 800;
@@ -157,6 +157,7 @@ public final class InstallerActivity extends Activity {
     private LinearLayout selfUpdatePanel;
     private TextView selfUpdateText;
     private GitHubRelease.Release latestRelease;
+    private GitHubRelease.Asset latestInstaller;
     private boolean checkingRelease;
     private long lastReleaseCheck = -UPDATE_INTERVAL_MS;
     private String watchProbeEndpoint = "";
@@ -378,7 +379,7 @@ public final class InstallerActivity extends Activity {
         selectedWearable = WearableProfile.known(wearChoice);
         if (selectedWearable == null) {
             if (wearChoice.equals(InstallTarget.WATCH.name())) selectedWearable = WearableProfile.WATCH_5;
-            else if (wearChoice.equals(InstallTarget.BAND.name()) || !value(address).isEmpty()) {
+            else if (wearChoice.equals(InstallTarget.BAND.name())) {
                 selectedWearable = WearableProfile.BAND_10_PRO;
             } else if (!value(watchConnectPort).isEmpty()) selectedWearable = WearableProfile.WATCH_5;
         }
@@ -467,8 +468,7 @@ public final class InstallerActivity extends Activity {
     }
 
     private String profileAddress(WearableProfile profile) {
-        return deviceSettings().getString("bandAddress:" + profile.name(), profile == WearableProfile.BAND_10_PRO
-                ? getSharedPreferences(LOG_SETTINGS, MODE_PRIVATE).getString(LOG_BAND_ADDRESS, "") : "");
+        return deviceSettings().getString("bandAddress:" + profile.name(), "");
     }
 
     private static int packageLabel(InstallTarget target) {
@@ -540,16 +540,21 @@ public final class InstallerActivity extends Activity {
         add(bandSettings, button(R.string.band_device, false, () -> withBluetooth(this::pickBand)), 2);
         add(bandSettings, button(R.string.band_pair_settings, false, this::showBandPairSettings), 2);
         address = input(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        address.setText(getSharedPreferences(LOG_SETTINGS, MODE_PRIVATE).getString(LOG_BAND_ADDRESS, ""));
         add(bandSettings, address, 4);
         logStatus = text("", 14, COLOR_ACCENT);
         logStatus.setVisibility(View.GONE);
         logStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(bandSettings, logStatus, 4);
         address.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            private String previousAddress;
+
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+                previousAddress = WearableLog.address(text.toString());
+            }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
-                if (bandSession != null && !bandSession.address.equals(WearableLog.address(text.toString()))) {
+                String nextAddress = WearableLog.address(text.toString());
+                if (!previousAddress.isEmpty() && !previousAddress.equals(nextAddress)) authKey.setText("");
+                if (bandSession != null && !bandSession.address.equals(nextAddress)) {
                     closeBandSession();
                     setStatus("手环已切换，请连接当前选定的设备。");
                 }
@@ -654,9 +659,10 @@ public final class InstallerActivity extends Activity {
             }
             return;
         }
-        if (request == REQUEST_INSTALL_PERMISSION) {
-            if (getPackageManager().canRequestPackageInstalls()) installPhone();
-            else setStatus("允许助手安装应用后，再点「安装或更新」。");
+        if (request == REQUEST_INSTALL_PERMISSION || request == REQUEST_SELF_INSTALL_PERMISSION) {
+            if (!getPackageManager().canRequestPackageInstalls()) setStatus("允许助手安装应用后，再点「安装或更新」。");
+            else if (request == REQUEST_SELF_INSTALL_PERMISSION) updateInstaller();
+            else installPhone();
             return;
         }
         if (request != REQUEST_LOG_ZIP && request != REQUEST_LOG_FOLDER) return;
@@ -710,8 +716,9 @@ public final class InstallerActivity extends Activity {
 
     private void saveRpk(InstallTarget target, Uri destination) {
         if (packages == null) return;
+        GitHubRelease.Release release = latestRelease;
         start("正在准备 RPK", "保存失败，请检查所选目录后重试。", 75, operation -> {
-            InstallPackages.Selected selected = installPackages.resolve(target, operation::report);
+            InstallPackages.Selected selected = installPackages.resolve(target, release, operation::report);
             try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
                 if (output == null) throw new InstallFailure("无法写入所选文件。");
                 operation.attach(output);
@@ -839,10 +846,6 @@ public final class InstallerActivity extends Activity {
                     importedKeys = keys;
                     usingPickedZip = !folder;
                     authKey.setText("");
-                    if (value(address).trim().isEmpty()) {
-                        String unique = keys.uniqueAddress();
-                        if (!unique.isEmpty()) address.setText(unique);
-                    }
                     refreshLogStatus();
                     if (next != null) next.run();
                     else setStatus(logStatus.getText().toString());
@@ -855,9 +858,18 @@ public final class InstallerActivity extends Activity {
             return;
         }
         String selected = WearableLog.address(value(address));
-        logStatus.setText(selected.isEmpty() ? R.string.band_log_select_device
-                : importedKeys.matches(selected) ? R.string.band_match_log : R.string.band_log_no_match);
+        if (selected.isEmpty() && importedKeys.deviceCount() > 1) {
+            logStatus.setText(getString(R.string.band_log_select_multiple, importedKeys.deviceCount()));
+        } else {
+            logStatus.setText(selected.isEmpty() ? R.string.band_log_select_device
+                    : importedKeys.hasAddress(selected) ? R.string.band_match_log
+                    : importedKeys.matches(selected) ? R.string.band_log_unbound : R.string.band_log_no_match);
+        }
         logStatus.setVisibility(View.VISIBLE);
+    }
+
+    private boolean hasMatchingLogAddress(String mac) {
+        return importedKeys != null && importedKeys.hasAddress(mac);
     }
 
     private void withBluetooth(Runnable action) {
@@ -913,7 +925,7 @@ public final class InstallerActivity extends Activity {
         closeBandSession();
         if (nearbyBandPicker != null) nearbyBandPicker.close();
         String selected = WearableLog.address(value(address));
-        nearbyBandPicker = new NearbyBandPicker(this, adapter, selected, !selected.isEmpty(),
+        nearbyBandPicker = new NearbyBandPicker(this, adapter, selected, this::hasMatchingLogAddress,
                 entry -> selectWearable(entry.name(), entry.address(), installAfter));
         nearbyBandPicker.show();
     }
@@ -966,6 +978,7 @@ public final class InstallerActivity extends Activity {
         BluetoothAdapter adapter = bluetooth();
         if (adapter == null) return;
         List<BluetoothDevice> allPaired = new ArrayList<>(adapter.getBondedDevices());
+        allPaired.removeIf(device -> WearableProfile.isVehicleBluetooth(device, null));
         if (allPaired.isEmpty()) {
             setStatus("已配对列表中没有手环。请在手环上打开「连接新手机」，再搜索附近设备。");
             return;
@@ -975,19 +988,18 @@ public final class InstallerActivity extends Activity {
         for (BluetoothDevice device : allPaired) {
             String mac = WearableLog.address(device.getAddress());
             boolean remembered = !mac.isEmpty() && WearableProfile.known(deviceSettings().getString("bandProfile:" + mac, "")) != null;
-            if (remembered || WearableProfile.isLikelyXiaomiWearable(device.getName())) {
+            if (remembered || hasMatchingLogAddress(mac) || WearableProfile.isLikelyXiaomiWearable(device.getName())) {
                 filtered.add(device);
             }
         }
-        showPairedPicker(filtered.isEmpty() ? allPaired : filtered,
-                !filtered.isEmpty() && filtered.size() < allPaired.size() ? allPaired : null);
+        showPairedPicker(filtered, filtered.size() < allPaired.size() ? allPaired : null);
     }
 
     @SuppressLint("MissingPermission")
     private void showPairedPicker(List<BluetoothDevice> devices, List<BluetoothDevice> allDevices) {
         List<String> names = new ArrayList<>();
         for (BluetoothDevice device : devices) names.add(deviceLabel(device));
-        if (allDevices != null) names.add("显示全部已配对设备…");
+        if (allDevices != null) names.add("显示其他已配对设备…");
         new AlertDialog.Builder(this).setTitle(R.string.band_device)
                 .setItems(names.toArray(new String[0]), (dialog, index) -> {
                     if (allDevices != null && index == devices.size()) {
@@ -1011,16 +1023,17 @@ public final class InstallerActivity extends Activity {
         if (bandSession != null && bandSession.isOpen()) {
             BandSession session = bandSession;
             InstallTarget target = selectedWearable.target;
+            GitHubRelease.Release release = latestRelease;
             bandIdleDeadline = SystemClock.elapsedRealtime() + BAND_IDLE_MS;
             runOperationOn(versionWorker, "正在准备穿戴安装包", 75, false,
-                    operation -> installPackages.resolve(target, operation::report), selected -> {
+                    operation -> installPackages.resolve(target, release, operation::report), selected -> {
                         if (bandSession == session && session.isOpen()) {
                             installBand(selected, false);
                         } else if (visible) {
                             closeBandSession();
                             showBandRecoveryActions("准备安装包时设备已断开，请重新配对后继续。", true, false);
                         }
-                    }, ignored -> {}, failure -> setStatus("未能准备穿戴安装包，请重试。"));
+                    }, ignored -> {}, failure -> setStatus(failureMessage(failure, "未能准备穿戴安装包，请重试。")));
             return;
         }
         closeBandSession();
@@ -1042,11 +1055,7 @@ public final class InstallerActivity extends Activity {
         if (fromAddress != null && fromAddress.target.isRpk() && fromAddress != selectedWearable) {
             changeWearable(fromAddress, mac);
         }
-        if (readLatest && value(authKey).trim().isEmpty() && logFolder != null && !usingPickedZip) {
-            readLog(logFolder, true, () -> prepareBand(false, installAfter));
-            return;
-        }
-        withBluetooth(() -> connectBand(installAfter));
+        withBluetooth(() -> connectBand(readLatest, installAfter));
     }
 
     private void requestBandLog(boolean installAfter) {
@@ -1105,11 +1114,12 @@ public final class InstallerActivity extends Activity {
                 session.trace.event("install.request", "target", target, "one_tap", oneTap);
                 operation.attach(session.socket);
                 session.trace.event("install.package", "version_code", selected.versionCode(), "bytes", selected.bytes().length,
-                        "github", "GitHub".equals(selected.source()));
+                        "source", selected.source());
                 String installedKey = "bandVersion:" + session.address;
                 int lastConfirmed = deviceSettings().getInt(installedKey, 0);
                 if (selected.versionCode() < lastConfirmed) {
-                    throw new InstallFailure("这只手环已确认安装过更高版本，请联网获取新版后重试。");
+                    throw new InstallFailure("该设备上次确认安装的构建号为 #" + lastConfirmed + "。本次安装包 v"
+                            + selected.version() + " 的构建号为 #" + selected.versionCode() + "，低于上次记录。");
                 }
                 BandProtocol.Result result = session.protocol.install(selected.bytes(), operation::report);
                 session.trace.event("install.finished", "result", result);
@@ -1135,7 +1145,7 @@ public final class InstallerActivity extends Activity {
     }
 
     @SuppressLint("MissingPermission")
-    private void connectBand(boolean installAfter) {
+    private void connectBand(boolean readLatest, boolean installAfter) {
         if (packages == null || current != null || bandSession != null) return;
         BandDiagnostics.Trace trace = bandDiagnostics.begin();
         trace.event("connect.request", "one_tap", installAfter, "force_repair", true);
@@ -1152,6 +1162,17 @@ public final class InstallerActivity extends Activity {
             return;
         }
         BluetoothDevice device = adapter.getRemoteDevice(mac);
+        if (WearableProfile.isVehicleBluetooth(device, null)) {
+            trace.event("connect.vehicle_excluded");
+            SharedPreferences.Editor settings = deviceSettings().edit().remove("bandProfile:" + mac);
+            if (selectedWearable != null && mac.equals(WearableLog.address(profileAddress(selectedWearable)))) {
+                settings.remove("bandAddress:" + selectedWearable.name());
+            }
+            settings.apply();
+            address.setText("");
+            setStatus(getString(R.string.band_vehicle_excluded));
+            return;
+        }
         WearableProfile detected = WearableProfile.fromBluetoothName(device.getName());
         if (detected == WearableProfile.WATCH_5) {
             selectWearable(device.getName(), mac, installAfter);
@@ -1160,6 +1181,10 @@ public final class InstallerActivity extends Activity {
         if (detected != null && detected != selectedWearable) {
             deviceSettings().edit().putString("bandProfile:" + mac, detected.name()).apply();
             changeWearable(detected, mac);
+        }
+        if (readLatest && manual.isEmpty() && logFolder != null && !usingPickedZip) {
+            readLog(logFolder, true, () -> prepareBand(false, installAfter));
+            return;
         }
         byte[] key;
         try {
@@ -1181,6 +1206,7 @@ public final class InstallerActivity extends Activity {
         }
         WearableProfile profile = selectedWearable;
         InstallTarget target = profile.target;
+        GitHubRelease.Release release = latestRelease;
         int bondState = device.getBondState();
         observedBand = device;
         observedBandTrace = trace;
@@ -1191,7 +1217,7 @@ public final class InstallerActivity extends Activity {
                     operation.bandTrace = trace;
                     try {
                         InstallPackages.Selected selected = installAfter
-                                ? installPackages.resolve(target, operation::report) : null;
+                                ? installPackages.resolve(target, release, operation::report) : null;
                         if ((Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
                                 == PackageManager.PERMISSION_GRANTED) && adapter.isDiscovering()) {
                             adapter.cancelDiscovery();
@@ -1505,11 +1531,12 @@ public final class InstallerActivity extends Activity {
             String ip = WatchAdb.localIp(value(watchIp));
             int port = WatchAdb.port(value(watchConnectPort));
             String endpoint = watchEndpoint();
+            GitHubRelease.Release release = latestRelease;
             watchProbeSequence++;
             watchReading = false;
             runOperation("正在准备手表 APK", 140, false,
                     operation -> {
-                        InstallPackages.Selected selected = installPackages.resolve(InstallTarget.WATCH, operation::report);
+                        InstallPackages.Selected selected = installPackages.resolve(InstallTarget.WATCH, release, operation::report);
                         try (WatchAdb adb = new WatchAdb(getApplicationContext())) {
                             operation.attach(adb);
                             WatchAdb.Result result = adb.install(ip, port, selected.bytes(), selected.versionCode(),
@@ -1543,14 +1570,17 @@ public final class InstallerActivity extends Activity {
     private void installPhone() {
         if (current != null || packages == null || phoneSession >= 0) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
-            openInstallPermission();
+            openInstallPermission(REQUEST_INSTALL_PERMISSION);
             return;
         }
+        GitHubRelease.Release release = latestRelease;
         runOperation("正在准备口袋车控", "未能准备口袋车控安装。请重试。", 65, false, operation -> {
-            InstallPackages.Selected selected = installPackages.resolve(InstallTarget.PHONE, operation::report);
+            InstallPackages.Selected selected = installPackages.resolve(InstallTarget.PHONE, release, operation::report);
             AppUpdate.Installed installed = PhoneInstall.installedVersion(this);
             if (installed != null && installed.code() > selected.versionCode()) {
-                throw new InstallFailure("手机上的口袋车控 " + installed.label() + " 已高于当前可用安装包。");
+                throw new InstallFailure("手机已装口袋车控 " + installed.label() + "（构建号 #" + installed.code()
+                        + "）。本次安装包 v" + selected.version() + " 的构建号为 #" + selected.versionCode()
+                        + "，Android 会阻止低构建号覆盖。");
             }
             operation.report("正在提交给安卓安装程序", -1);
             return new PreparedPhone(PhoneInstall.prepare(this, selected.bytes()), selected.label());
@@ -1559,29 +1589,30 @@ public final class InstallerActivity extends Activity {
 
     private void updateInstaller() {
         if (current != null || phoneSession >= 0) return;
+        GitHubRelease.Asset asset = latestInstaller;
+        AppUpdate.Installed installed = PhoneInstall.selfVersion(this);
+        if (installed == null || AppUpdate.availableInstallerVersion(asset, installed.version()) == null) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
-            openInstallPermission();
+            openInstallPermission(REQUEST_SELF_INSTALL_PERMISSION);
             return;
         }
         runOperation("正在下载安装助手新版", "安装助手更新失败。请检查网络或重试。", 90, false, operation -> {
-            GitHubRelease.Release release = latestRelease != null ? latestRelease : GitHubRelease.latestRelease();
-            GitHubRelease.Asset asset = release.installerAsset();
-            operation.report("正在下载安装助手 " + asset.tag(), -1);
-            byte[] bytes = GitHubRelease.download(asset);
+            operation.report("正在下载安装助手 v" + asset.version(), -1);
+            GitHubRelease.Download download = GitHubRelease.download(asset);
             operation.report("正在提交给安卓安装程序", -1);
-            return new PreparedPhone(PhoneInstall.prepareSelf(this, bytes), "GitHub 稳定版 " + asset.tag());
+            return new PreparedPhone(PhoneInstall.prepareSelf(this, download.bytes()), download.source() + " · v" + asset.version());
         }, this::submitPhone, prepared -> PhoneInstall.abandon(this, prepared.id()));
     }
 
     private record PreparedPhone(int id, String source) {}
 
     @SuppressWarnings("deprecation")
-    private void openInstallPermission() {
+    private void openInstallPermission(int request) {
         setStatus("首次请在安卓设置中允许此助手安装应用。");
         Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.fromParts("package", getPackageName(), null));
         try {
-            startActivityForResult(settings, REQUEST_INSTALL_PERMISSION);
+            startActivityForResult(settings, request);
         } catch (ActivityNotFoundException unavailable) {
             setStatus("请在系统设置中允许此助手安装未知应用，再回来安装。");
         }
@@ -1676,6 +1707,12 @@ public final class InstallerActivity extends Activity {
                 latestRelease = result;
                 checkingRelease = false;
                 refreshUpdates();
+            });
+            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(result);
+            main.post(() -> {
+                if (isDestroyed() || lastReleaseCheck != now) return;
+                latestInstaller = installer;
+                refreshSelfUpdate();
             });
         });
     }
@@ -1796,7 +1833,7 @@ public final class InstallerActivity extends Activity {
     private void refreshSelfUpdate() {
         if (selfUpdatePanel == null || selfUpdateText == null) return;
         AppUpdate.Installed self = PhoneInstall.selfVersion(this);
-        String next = AppUpdate.availableInstallerVersion(latestRelease, self == null ? "" : self.version());
+        String next = AppUpdate.availableInstallerVersion(latestInstaller, self == null ? "" : self.version());
         if (next == null || self == null) {
             selfUpdatePanel.setVisibility(View.GONE);
             return;
@@ -1857,14 +1894,16 @@ public final class InstallerActivity extends Activity {
     }
 
     private AppUpdate showUpdate(InstallTarget target, AppUpdate.Installed installed, TextView label, String installedLabel) {
-        AppUpdate update = AppUpdate.compare(target.bundled(packages), latestRelease, target, installed);
-        String available = getString(update.online() ? R.string.update_github_version : R.string.update_local_version,
+        BundledPackages.Package bundled = target.bundled(packages);
+        AppUpdate update = AppUpdate.compare(bundled, latestRelease, target, installed);
+        String available = getString(update.online() ? R.string.update_online_version : R.string.update_local_version,
                 update.available());
         boolean newer = update.comparison() == AppUpdate.Comparison.UPDATE;
         String detail = switch (update.comparison()) {
             case UPDATE -> getString(R.string.update_available, available);
             case CURRENT -> getString(R.string.update_current, available);
             case UNKNOWN -> getString(R.string.update_package, available);
+            case CODE_CONFLICT -> getString(R.string.update_code_conflict, available, installed.code(), bundled.versionCode());
         };
         label.setTextColor(newer ? COLOR_ACCENT : COLOR_SECONDARY);
         label.setText(installedLabel.isEmpty() ? detail : installedLabel + "\n" + detail);

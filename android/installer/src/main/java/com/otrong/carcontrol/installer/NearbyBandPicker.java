@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Discovers devices in the foreground and returns a device only after a user selection. */
 @SuppressLint("MissingPermission")
@@ -44,6 +45,7 @@ final class NearbyBandPicker {
     private final Activity activity;
     private final BluetoothAdapter bluetooth;
     private final String expectedAddress;
+    private final Predicate<String> hasLogAddress;
     private final boolean reconnect;
     private final Consumer<Entry> select;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -78,12 +80,13 @@ final class NearbyBandPicker {
         }
     };
 
-    NearbyBandPicker(Activity activity, BluetoothAdapter bluetooth, String expectedAddress, boolean reconnect,
-                     Consumer<Entry> select) {
+    NearbyBandPicker(Activity activity, BluetoothAdapter bluetooth, String expectedAddress,
+                     Predicate<String> hasLogAddress, Consumer<Entry> select) {
         this.activity = activity;
         this.bluetooth = bluetooth;
         this.expectedAddress = expectedAddress;
-        this.reconnect = reconnect;
+        this.reconnect = !expectedAddress.isEmpty();
+        this.hasLogAddress = hasLogAddress;
         this.select = select;
 
         LinearLayout panel = new LinearLayout(activity);
@@ -92,7 +95,7 @@ final class NearbyBandPicker {
         help = new TextView(activity);
         panel.addView(help);
         filterXiaomi = new CheckBox(activity);
-        filterXiaomi.setText("仅显示小米穿戴设备（防误选）");
+        filterXiaomi.setText(R.string.band_scan_filter);
         filterXiaomi.setChecked(true);
         filterXiaomi.setOnCheckedChangeListener((button, checked) -> render());
         panel.addView(filterXiaomi);
@@ -220,6 +223,10 @@ final class NearbyBandPicker {
         try {
             String address = WearableLog.address(device.getAddress());
             if (address.isEmpty()) return;
+            if (WearableProfile.isVehicleBluetooth(device, advertisedName)) {
+                if (devices.remove(address) != null) render();
+                return;
+            }
             Entry previous = devices.get(address);
             String name = advertisedName;
             if (name == null || name.trim().isEmpty()) name = device.getName();
@@ -248,12 +255,12 @@ final class NearbyBandPicker {
     }
 
     private boolean matchesFilter(Entry entry) {
-        return entry.address().equals(expectedAddress) || WearableProfile.isLikelyXiaomiWearable(entry.name());
+        return rank(entry) < 3;
     }
 
     private int rank(Entry entry) {
         if (entry.address().equals(expectedAddress)) return 0;
-        if (WearableProfile.fromBluetoothName(entry.name()) != null) return 1;
+        if (hasLogAddress.test(entry.address()) || WearableProfile.fromBluetoothName(entry.name()) != null) return 1;
         return WearableProfile.isLikelyXiaomiWearable(entry.name()) ? 2 : 3;
     }
 

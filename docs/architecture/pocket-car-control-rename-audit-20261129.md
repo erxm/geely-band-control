@@ -77,3 +77,10 @@
 | 改动范围 | `git diff --check` 通过。现有 README 外链、发布脚本、更新地址、版本字段和签名配置沿用原值。 |
 
 验收范围是本机离线构建、单测和产物静态检查。通知重新授权、穿戴连接及线上更新的端到端行为留待对应设备和发布环境验证。
+
+## 2026-11-30 合入 main 与试装包
+
+- 从改名分支 `240431501321695de989a6b7dd65ab1368d51568` 合入 `origin/main` 的 `eaf1e6a31ac94688227582706f3d6ccb55d76cee`。采用 main 的手机、Watch 和 Vela `0.3.10`（60）及独立安装助手 `0.4.0`（60）。各端 `com.otrong.carcontrol.*` 的安装身份与上次对齐结果一致。
+- 领克卡片扫描、槽位签名变化、穿戴回执和批量二次确认设置接入现有 `BrandAdapter`、`ActionRouter` 与 `ConfirmationCoordinator`。安装助手沿用 main 的镜像优先和同版复用规则，仍按设备校验新包名。
+- JDK 21.0.8、Gradle 8.13 和 Android SDK API 36 离线构建通过，三个 Android 模块 Lint 通过。手机 80 项、Watch 13 项、安装助手 45 项及 Vela 92 项自动测试通过。手机单测含领克 4.2.9 与 4.3.1 的本机图标样本。领克 instrumentation APK 编译通过。
+- 交付 ZIP 包含三个 APK、完整版与 Lite RPK，以及 `SHA256SUMS.txt`。已核对 APK 签名、手机与 RPK 的试装证书、Manifest、安装助手内嵌文件和 ZIP 内文件哈希。真机授权与连接待设备验证。

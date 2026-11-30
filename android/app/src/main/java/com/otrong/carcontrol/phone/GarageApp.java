@@ -542,26 +542,21 @@ public final class GarageApp extends Application {
 
     private JSONObject withState(JSONObject response, Boolean themeDay) throws JSONException {
         JSONArray available = new JSONArray();
-        JSONArray mapped = new JSONArray();
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
                 .put("haptics", wearableHaptics)
                 .put("theme", wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json())
-                .put("brand", brand.brand.name()).put("available", available).put("mapped", mapped).put("vehicle", widgets.read().json());
+                .put("brand", brand.brand.name()).put("available", available).put("vehicle", widgets.read().json());
 
         ActionRouter.ControlPause pause = actions.controlPause();
         String notice = actions.liveControlNotice(pause, true);
         JSONObject blocked = new JSONObject();
         JSONObject directions = new JSONObject();
-        JSONObject labels = new JSONObject();
-        JSONObject states = new JSONObject();
         Map<CarAction, BrandAdapter.Control> controls = widgets.resolve();
+        putControlDisplay(response, controls, brand == BrandConfig.LYNKCO);
         for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
             String id = entry.getKey().id;
             BrandAdapter.Control control = entry.getValue();
-            mapped.put(id);
-            if (!control.slotLabel().isEmpty()) labels.put(id, control.slotLabel());
-            if (!control.slotState().isEmpty()) states.put(id, control.slotState());
             if (control.ready()) {
                 BrandAdapter.Target target = control.target();
                 if (entry.getKey() == CarAction.LOCK) response.put("lockState", target.lockState());
@@ -573,8 +568,6 @@ public final class GarageApp extends Application {
         }
         if (!notice.isEmpty()) response.put("controlNotice", notice);
         if (blocked.length() > 0) response.put("blocked", blocked);
-        if (brand == BrandConfig.LYNKCO) response.put("controlLabels", labels);
-        if (states.length() > 0) response.put("controlStates", states);
         Map<String, CarImage.Packaged> icons = widgets.controlIcons(controls, themeDay);
         if (!icons.isEmpty()) {
             JSONObject actionIcons = new JSONObject();
@@ -596,5 +589,33 @@ public final class GarageApp extends Application {
                 .put("vehicleCached", widgets.showsLastReading())
                 .put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
                 .put("controlPending", pause != ActionRouter.ControlPause.NONE);
+    }
+
+    JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {
+        if (widgets == null) return null;
+        GalaxyWidgets.LynkSample sample = widgets.lynkSample(card);
+        if (sample == null) return null;
+        JSONObject report = sample.details();
+        putControlDisplay(report, sample.controls(), true);
+        ActionRouter.ControlPause pause = actions.controlPause();
+        return report.put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
+                .put("controlPending", pause != ActionRouter.ControlPause.NONE);
+    }
+
+    private static void putControlDisplay(JSONObject response, Map<CarAction, BrandAdapter.Control> controls,
+                                          boolean lynk) throws JSONException {
+        JSONArray mapped = new JSONArray();
+        JSONObject labels = new JSONObject();
+        JSONObject states = new JSONObject();
+        for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
+            String id = entry.getKey().id;
+            BrandAdapter.Control control = entry.getValue();
+            mapped.put(id);
+            if (!control.slotLabel().isEmpty()) labels.put(id, control.slotLabel());
+            if (!control.slotState().isEmpty()) states.put(id, control.slotState());
+        }
+        response.put("mapped", mapped);
+        if (lynk) response.put("controlLabels", labels);
+        if (states.length() > 0) response.put("controlStates", states);
     }
 }

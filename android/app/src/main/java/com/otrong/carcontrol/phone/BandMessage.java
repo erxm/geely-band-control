@@ -127,7 +127,23 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
-            if (reply.remove("controlStates") != null) {
+            if ("LYNKCO".equals(reply.optString("brand"))) {
+                // Preserve the ordered slots and their evidence even when optional metadata is large.
+                for (String field : new String[]{"blocked", "vehicleName"}) {
+                    if (reply.remove(field) == null) continue;
+                    text = reply.toString();
+                    if (fits(text)) return text;
+                }
+                reply.remove("carImageHash");
+                reply.remove("carImageChunks");
+                text = reply.toString();
+                if (fits(text)) return text;
+                JSONObject vehicle = reply.optJSONObject("vehicle");
+                if (vehicle != null && vehicle.remove("motion") != null) {
+                    text = reply.toString();
+                    if (fits(text)) return text;
+                }
+            } else if (reply.remove("controlStates") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
             }

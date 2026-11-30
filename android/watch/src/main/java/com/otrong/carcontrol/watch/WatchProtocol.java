@@ -274,19 +274,32 @@ final class WatchProtocol {
         return label == null ? action : label;
     }
 
-    static String lynkControlLabel(JSONObject labels, String action) {
-        if (labels != null && labels.opt(action) instanceof String value) {
+    static final String LYNK_UNVERIFIED = "待验证";
+
+    static String lynkControlLabel(JSONObject labels, JSONObject states, String action) {
+        if (!"unknown".equals(controlState(states, action)) && labels != null && labels.opt(action) instanceof String value) {
             String label = value.trim();
-            if (!label.isEmpty() && label.codePointCount(0, label.length()) <= 3) return label;
+            if (!label.isEmpty() && label.codePointCount(0, label.length()) <= 3 && !label.matches("功能[1-4]")) return label;
         }
-        return controlLabel(action, null);
+        return LYNK_UNVERIFIED;
+    }
+
+    static boolean blocksControl(JSONObject labels, JSONObject states, String action) {
+        String state = controlState(states, action);
+        return "loading".equals(state) || "unknown".equals(state)
+                || (action.startsWith("lynk_") && LYNK_UNVERIFIED.equals(lynkControlLabel(labels, states, action)));
+    }
+
+    private static String controlState(JSONObject states, String action) {
+        return states == null ? "" : states.optString(action);
     }
 
     static String controlHint(JSONObject states, String action) {
-        if (states == null) return "";
-        return switch (states.optString(action)) {
+        boolean lynk = action.startsWith("lynk_");
+        return switch (controlState(states, action)) {
             case "loading" -> "加载中";
-            case "unknown" -> "状态未知";
+            case "unknown" -> lynk ? "" : "状态未知";
+            case "state_unknown" -> lynk ? "状态未知" : "";
             default -> "";
         };
     }
@@ -301,6 +314,14 @@ final class WatchProtocol {
                     case "dispatched", "unknown", "blocked", "phone_confirm" -> true;
                     default -> false;
                 };
+    }
+
+    static String dispatchedMessage(String message, String command) {
+        return switch (message) {
+            case "", "指令已发送", "已发送命令", "命令已发送" ->
+                    command.isEmpty() ? "指令已发送" : "已发送「" + command + "」";
+            default -> message;
+        };
     }
 
     static String iconAsset(String action, String direction) {

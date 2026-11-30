@@ -88,6 +88,7 @@ public final class MainActivity extends Activity {
     private int pendingBind = NO_WIDGET;
     private WidgetPreview preview;
     private FrameLayout widgetContainer;
+    private Button lynkSample;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
     private Button brandButton;
@@ -174,6 +175,8 @@ public final class MainActivity extends Activity {
     }
 
     private Drawable brandIcon(BrandConfig brand) {
+        if (brand == BrandConfig.LYNKCO) return getDrawable(R.drawable.ic_brand_lynkco);
+        if (brand == BrandConfig.ZEEKR) return getDrawable(R.drawable.ic_brand_zeekr);
         PackageManager packages = getPackageManager();
         try {
             Intent launcher = packages.getLaunchIntentForPackage(brand.packageName);
@@ -310,6 +313,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams widgetBounds = new LinearLayout.LayoutParams(-1, dp(app.brand.heightDp));
         widgetBounds.topMargin = dp(10);
         screen.addView(widgetContainer, widgetBounds);
+
+        lynkSample = button("查看领克卡片采样", this::showLynkSample);
+        lynkSample.setVisibility(View.GONE);
+        add(screen, lynkSample, 6);
 
         setupPanel = panel();
         add(setupPanel, text("银河官方小组件".replace("银河", app.brand.name), 19, INK, true), 0);
@@ -875,51 +882,87 @@ public final class MainActivity extends Activity {
     private void showControlConfirmationSettings() {
         List<Map.Entry<CarAction, BrandAdapter.Control>> controls = new ArrayList<>(app.widgets.resolve().entrySet());
         controls.removeIf(entry -> entry.getValue().target() == null);
-        String[] labels = controls.stream().map(entry -> {
+        if (controls.isEmpty()) return;
+        boolean hasVoice = controls.stream().anyMatch(entry -> app.actions.hasVoiceCommand(entry.getKey(), entry.getValue().target()));
+        int switchWidth = dp(70);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout fields = column();
+        fields.setPadding(dp(20), 0, dp(20), dp(10));
+        scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout heading = row();
+        heading.addView(text("动作", 13, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
+        addConfirmationColumn(heading, "穿戴确认", switchWidth);
+        if (hasVoice) addConfirmationColumn(heading, "米家确认", switchWidth);
+        add(fields, heading, 0);
+
+        List<ConfirmationDraft> drafts = new ArrayList<>();
+        for (var entry : controls) {
+            CarAction action = entry.getKey();
             BrandAdapter.Target target = entry.getValue().target();
-            String action = app.brand == BrandConfig.LYNKCO ? target.lynkShortLabel() : entry.getKey().label;
-            ConfirmationCoordinator.Settings settings = app.actions.confirmations.confirmationSettings(entry.getKey(), target);
-            String voice = app.actions.hasVoiceCommand(entry.getKey(), target)
-                    ? " · 米家语音" + (settings.voice() ? "确认" : "直控") : "";
-            return action + "\n穿戴端" + (settings.wearable() ? "确认" : "直控") + voice;
-        }).toArray(String[]::new);
-        dialogs.builder().setTitle("二次确认设置").setItems(labels, (dialog, index) -> {
-            var entry = controls.get(index);
-            editControlConfirmation(entry.getKey(), entry.getValue().target());
-        }).setNegativeButton("关闭", null).show();
+            String label = confirmationLabel(action, target);
+            ConfirmationCoordinator.Settings initial = app.actions.confirmations.confirmationSettings(action, target);
+            LinearLayout line = row();
+            line.addView(text(label, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            Switch wearable = addConfirmationSwitch(line, label + "穿戴确认", initial.wearable(), switchWidth);
+            Switch voice = null;
+            if (app.actions.hasVoiceCommand(action, target)) {
+                voice = addConfirmationSwitch(line, label + "米家确认", initial.voice(), switchWidth);
+            } else if (hasVoice) {
+                TextView unavailable = text("—", 13, MUTED, false);
+                unavailable.setGravity(Gravity.CENTER);
+                unavailable.setContentDescription(label + "不支持米家语音");
+                line.addView(unavailable, new LinearLayout.LayoutParams(switchWidth, dp(48)));
+            }
+            drafts.add(new ConfirmationDraft(action, target, initial, wearable, voice));
+            add(fields, line, 0);
+        }
+        if (hasVoice) add(fields, text("米家确认可在手机通知或车控授权中处理，30 秒内有效。", 13, MUTED, false), 4);
+        dialogs.builder().setTitle("二次确认设置").setView(scroll).setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(drafts)).show();
     }
 
-    private void editControlConfirmation(CarAction action, BrandAdapter.Target target) {
-        boolean voiceAvailable = app.actions.hasVoiceCommand(action, target);
-        ConfirmationCoordinator.Settings initial = app.actions.confirmations.confirmationSettings(action, target);
-        LinearLayout fields = column();
-        fields.setPadding(dp(24), dp(4), dp(24), dp(8));
-        Switch wearable = styledSwitch("手环和手表二次确认");
-        wearable.setText("手环和手表二次确认");
-        wearable.setChecked(initial.wearable());
-        themeStyles.bind(wearable, (view, palette) -> wearable.setTextColor(foreground(INK, palette)));
-        wearable.setMinHeight(dp(48));
-        add(fields, wearable, 0);
-        Switch voice = styledSwitch("米家语音二次确认");
-        if (voiceAvailable) {
-            voice.setText("米家语音二次确认");
-            voice.setChecked(initial.voice());
-            themeStyles.bind(voice, (view, palette) -> voice.setTextColor(foreground(INK, palette)));
-            voice.setMinHeight(dp(48));
-            add(fields, voice, 6);
-            add(fields, text("开启后，在手机通知或「车控授权」中确认，30 秒内有效。", 13, MUTED, false), 4);
+    private String confirmationLabel(CarAction action, BrandAdapter.Target target) {
+        if (app.brand != BrandConfig.LYNKCO) return action.label;
+        if (target.isLynkLock()) return "车锁";
+        if (target.isLynkWindow()) return "车窗";
+        String label = target.lynkShortLabel();
+        return label.isEmpty() ? action.label : label;
+    }
+
+    private void addConfirmationColumn(LinearLayout row, String label, int width) {
+        TextView heading = text(label, 13, MUTED, true);
+        heading.setGravity(Gravity.CENTER);
+        heading.setAccessibilityHeading(true);
+        row.addView(heading, new LinearLayout.LayoutParams(width, -2));
+    }
+
+    private Switch addConfirmationSwitch(LinearLayout row, String label, boolean checked, int width) {
+        Switch toggle = styledSwitch(label);
+        toggle.setChecked(checked);
+        toggle.setMinWidth(dp(48));
+        FrameLayout cell = new FrameLayout(this);
+        cell.addView(toggle, new FrameLayout.LayoutParams(-2, -1, Gravity.CENTER));
+        row.addView(cell, new LinearLayout.LayoutParams(width, dp(48)));
+        return toggle;
+    }
+
+    private record ConfirmationDraft(CarAction action, BrandAdapter.Target target,
+                                     ConfirmationCoordinator.Settings initial, Switch wearable, Switch voice) {}
+
+    private void saveConfirmationSettings(List<ConfirmationDraft> drafts) {
+        List<ConfirmationCoordinator.Change> changes = new ArrayList<>();
+        boolean enabledVoice = false;
+        for (ConfirmationDraft draft : drafts) {
+            boolean voice = draft.voice() == null ? draft.initial().voice() : draft.voice().isChecked();
+            var settings = new ConfirmationCoordinator.Settings(draft.wearable().isChecked(), voice);
+            if (settings.equals(draft.initial())) continue;
+            changes.add(new ConfirmationCoordinator.Change(draft.action(), draft.target(), settings));
+            enabledVoice |= voice && !draft.initial().voice();
         }
-        String title = app.brand == BrandConfig.LYNKCO ? target.lynkShortLabel() : action.label;
-        dialogs.builder().setTitle(title + "二次确认").setView(fields)
-                .setNegativeButton("取消", null).setPositiveButton("保存", (dialog, which) -> {
-                    boolean confirmVoice = voiceAvailable ? voice.isChecked() : initial.voice();
-                    app.actions.confirmations.setConfirmationSettings(action, target,
-                            new ConfirmationCoordinator.Settings(wearable.isChecked(), confirmVoice));
-                    if (voiceAvailable && confirmVoice && !initial.voice() && Build.VERSION.SDK_INT >= 33
-                            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, VOICE_NOTIFICATIONS_REQUEST);
-                    }
-                }).show();
+        if (app.actions.confirmations.saveConfirmationSettings(changes) && enabledVoice && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, VOICE_NOTIFICATIONS_REQUEST);
+        }
     }
 
     private void handleConfirmationIntent(Intent intent) {
@@ -1089,6 +1132,7 @@ public final class MainActivity extends Activity {
 
     private void showWidget(GalaxyWidgets.Card card) {
         widgetContainer.setVisibility(card == null ? View.GONE : View.VISIBLE);
+        lynkSample.setVisibility(card != null && app.brand == BrandConfig.LYNKCO ? View.VISIBLE : View.GONE);
         setupPanel.setVisibility(card == null ? View.VISIBLE : View.GONE);
         if (card == (preview == null ? null : preview.card)) return;
         widgetContainer.removeAllViews();
@@ -1097,6 +1141,23 @@ public final class MainActivity extends Activity {
         if (card.view.getParent() instanceof ViewGroup parent) parent.removeView(card.view);
         preview = new WidgetPreview(card);
         widgetContainer.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void showLynkSample() {
+        if (preview == null || app.brand != BrandConfig.LYNKCO) return;
+        try {
+            var report = app.lynkSample(preview.card);
+            if (report == null) return;
+            String text = report.toString(2);
+            dialogs.builder().setTitle("领克卡片采样").setMessage(text)
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("复制记录", (dialog, which) -> {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("领克卡片采样", text));
+                    }).show();
+        } catch (org.json.JSONException invalid) {
+            toast("暂时无法生成领克卡片采样");
+        }
     }
 
     private void configure(GalaxyWidgets.Card card) {

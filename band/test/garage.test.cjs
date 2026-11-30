@@ -162,6 +162,9 @@ test('a valid wearable ticket skips the prompt only when the phone explicitly di
       assert.equal(link.sent.at(-1).data.token, CLIMATE_CONFIRMATION.token)
       assert.equal(link.sent.at(-1).data.action, 'climate')
       assert.equal(link.types().filter(type => type === 'execute').length, 1)
+      assert.equal(link.page.toastText, '正在发送「开启空调」…')
+      link.reply({ status: 'dispatched', message: '已发送命令' })
+      assert.equal(link.page.toastText, '已发送「开启空调」')
     } else {
       assert.equal(link.page.confirmTitle, CLIMATE_CONFIRMATION.message)
       assert.equal(link.sent.at(-1).data.type, 'prepare')
@@ -358,15 +361,17 @@ test('Galaxy and Lynk keep loading and unknown slots in place and cannot prepare
     link.reply({ brand, mapped: ids, available: ids, controlStates: { [ids[0]]: 'loading', [ids[1]]: 'unknown' } })
     const tiles = link.page.displayRows.flatMap(row => [row.first, row.second]).filter(tile => tile.id)
     assert.deepEqual(Array.from(tiles, tile => tile.id), ids)
-    assert.deepEqual(Array.from(tiles.slice(0, 2), tile => tile.hint), ['加载中', '状态未知'])
+    const unknownHint = brand === 'LYNKCO' ? '功能2' : '状态未知'
+    assert.deepEqual(Array.from(tiles.slice(0, 2), tile => tile.hint), ['加载中', unknownHint])
     assert.equal(tiles[0].displayLabel, '加载中')
     assert.equal(tiles[0].displayHint, '')
-    assert.equal(tiles[1].displayHint, '状态未知')
+    assert.equal(tiles[1].displayHint, unknownHint)
+    if (brand === 'LYNKCO') assert.equal(tiles[1].displayLabel, '待验证')
     const count = link.sent.length
     link.page.select(ids[0])
     link.page.select(ids[1])
     assert.equal(link.sent.length, count)
-    assert.equal(link.page.toastText, '状态未知')
+    assert.equal(link.page.toastText, brand === 'LYNKCO' ? '待验证' : '状态未知')
   }
 })
 
@@ -385,7 +390,8 @@ test('a compact execution acknowledgment shows the result while a separate reque
     assert.deepEqual(link.types().slice(-2), ['execute', 'status'])
     assert.equal(link.page.controlPending, true)
     const receipt = link.page.toastText
-    assert.match(receipt, status === 'dispatched' ? /指令已发送/ : /结果待核对/)
+    if (status === 'dispatched') assert.equal(receipt, '已发送「开启空调」')
+    else assert.match(receipt, /结果待核对/)
     link.reply()
     assert.equal(link.page.toastText, receipt)
   }
@@ -586,7 +592,7 @@ test('the confirmation prompt is silent and control tap, confirmation tap and di
   link.page.execute()
   assert.deepEqual(fixture.pulses, ['short', 'short'])
   link.reply({ status: 'dispatched', controlPending: true, message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.deepEqual(fixture.pulses, ['short', 'short', 'short'])
   link.advance(1500)
   link.reply({ phoneConfirmation: true })
@@ -658,7 +664,7 @@ test('a missing vibrator leaves confirmations and dispatch usable', () => {
   confirmClimate(link)
   link.page.execute()
   link.reply({ status: 'dispatched', message: '已发送命令' })
-  assert.equal(link.page.toastText, '指令已发送')
+  assert.equal(link.page.toastText, '已发送「开启空调」')
   assert.equal(link.page.vibrator, null)
 })
 
@@ -734,6 +740,58 @@ test('layout keeps two columns for round and square displays and one for tall di
     assert.deepEqual(Array.from(link.page.displayRows).flatMap(row => [row.first.id, row.second.id].filter(Boolean)), mapped)
   }
   assert.equal(start().page.layoutProfile, 'square')
+})
+
+test('round RPK restores single-page mode on reopen even when storage responds after startup', () => {
+  const fixture = hapticsFixture()
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' }) }
+  }
+  const first = start(fixture)
+  assert.equal(first.page.layoutProfile, 'circle')
+  assert.equal(first.page.useTwoPageShell, true)
+  first.page.openSettings()
+  first.page.changeTwoPage({ checked: false })
+  assert.equal(first.page.useTwoPageShell, false)
+  assert.equal(fixture.values.get('circle-two-page'), 'off')
+  first.page.onDestroy()
+
+  const storage = fixture.native['@app-module/system.storage']
+  const get = storage.get
+  let restoreDisplay
+  storage.get = request => {
+    if (request.key === 'circle-two-page') restoreDisplay = () => get(request)
+    else get(request)
+  }
+  const reopened = start(fixture)
+  reopened.advance(400)
+  assert.equal(reopened.page.homeLayoutReady, true)
+  restoreDisplay()
+  assert.equal(reopened.page.useTwoPageShell, false)
+  assert.equal(reopened.page.twoPageChecked, false)
+  reopened.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 5 } })
+  reopened.reply({ bandDisplay: { twoPage: true, revision: 5 } })
+  assert.equal(reopened.page.useTwoPageShell, false)
+})
+
+test('a round display change made during startup wins over a delayed storage read', () => {
+  const fixture = hapticsFixture()
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }) }
+  }
+  const storage = fixture.native['@app-module/system.storage']
+  const get = storage.get
+  let restoreDisplay
+  storage.get = request => {
+    if (request.key === 'circle-two-page') restoreDisplay = request.success
+    else get(request)
+  }
+  const link = start(fixture)
+  link.advance(400)
+  link.page.changeTwoPage({ checked: false })
+  restoreDisplay('on')
+  assert.equal(link.page.useTwoPageShell, false)
+  assert.equal(fixture.values.get('circle-two-page'), 'off')
 })
 
 test('rect profile can toggle 2-page watch mode in Settings and persists across reopen', () => {
@@ -1016,6 +1074,27 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   assert.equal(link.page.carImageSrc, '/common/images/starshine-8.png')
 })
 
+test('square startup keeps the displayed time through hello and cache-to-live status', () => {
+  const vehicle = { updatedAt: 1700000000000, updatedLabel: '11-29 19:20', totalKm: 520 }
+  const fixture = hapticsFixture(new Map([['vehicle-snapshot', JSON.stringify(vehicle)]]))
+  const link = start(fixture)
+  assert.equal(link.page.layoutProfile, 'square')
+  assert.equal(link.page.modeLabel, '离线缓存')
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.hello()
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.reply({ vehicle, vehicleCached: true })
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.advance(12000)
+  link.reply({ vehicle })
+  assert.equal(link.page.refreshText, vehicle.updatedLabel)
+  link.page.refresh()
+  assert.equal(link.page.refreshText, '正在刷新…')
+  const updatedVehicle = { ...vehicle, updatedAt: vehicle.updatedAt + 60000, updatedLabel: '11-29 19:21' }
+  link.reply({ vehicle: updatedVehicle })
+  assert.equal(link.page.refreshText, updatedVehicle.updatedLabel)
+})
+
 test('startup loads cached car image directly without flashing the bundled default car image', () => {
   const storage = new Map([
     ['vehicle-snapshot', JSON.stringify({ brand: 'GALAXY', updatedAt: 1700000000000, totalKm: 520 })],
@@ -1216,27 +1295,53 @@ test('energy readings fall back to battery percentage when kilometers are unavai
 })
 
 
-test('Lynk fixed slots use neutral fallbacks and retain prepare/token/execute', () => {
+test('Lynk distinguishes category from vehicle state and keeps stable IDs for verified controls', () => {
   const link = start()
   link.hello({ brand: 'LYNKCO' })
   const state = { brand: 'LYNKCO', mapped: ['lynk_unlock', 'lynk_window', 'lynk_kjck', 'lynk_ccqk'],
     available: ['lynk_unlock', 'lynk_window', 'lynk_kjck', 'lynk_ccqk'], controlDirections: {},
-    controlLabels: { lynk_unlock: '车锁' } }
+    controlLabels: { lynk_unlock: '车锁', lynk_kjck: '后备箱', lynk_window: '车窗' },
+    controlStates: { lynk_unlock: 'state_unknown', lynk_window: 'unknown', lynk_kjck: 'state_unknown' } }
   link.reply(state)
   assert.equal(link.page.brand, 'LYNKCO')
   assert.equal(link.page.displayRows[0].first.label, '车锁')
-  assert.equal(link.page.displayRows[1].first.label, '功能3')
-  assert.equal(link.page.displayRows[1].first.hint, '')
+  assert.equal(link.page.displayRows[0].first.hint, '状态未知')
+  assert.equal(link.page.displayRows[0].second.displayLabel, '待验证')
+  assert.equal(link.page.displayRows[0].second.displayHint, '功能2')
+  assert.equal(link.page.displayRows[1].second.displayLabel, '待验证')
+  assert.equal(link.page.displayRows[1].first.label, '后备箱')
+  const before = link.sent.length
+  link.page.select('lynk_window')
+  link.page.select('lynk_ccqk')
+  link.page.execute()
+  assert.equal(link.sent.length, before)
   link.page.select('lynk_kjck')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
   assert.equal(link.sent.at(-1).data.action, 'lynk_kjck')
   assert.equal(link.sent.at(-1).data.controlDirection, undefined)
-  link.reply({ ...state, status: 'confirm', action: 'lynk_kjck', token: 'a'.repeat(36), message: 'kjck（待验证）' })
-  assert.match(link.page.confirmTitle, /待验证/)
+  link.reply({ ...state, status: 'confirm', action: 'lynk_kjck', token: 'a'.repeat(36), message: '后备箱' })
+  assert.equal(link.page.confirmTitle, '后备箱')
   link.page.execute()
   assert.equal(link.sent.at(-1).data.type, "execute")
   assert.equal(link.sent.at(-1).data.token, "a".repeat(36))
   assert.equal(link.sent.at(-1).data.action, "lynk_kjck")
+})
+
+test('Lynk drops a hidden slot and ignores a confirmation after the requested slot becomes unverified', () => {
+  const link = start()
+  link.hello({ brand: 'LYNKCO' })
+  const state = { brand: 'LYNKCO', mapped: ['lynk_unlock', 'lynk_window'], available: ['lynk_unlock', 'lynk_window'],
+    controlLabels: { lynk_unlock: '车锁', lynk_window: '车窗', lynk_ccqk: '后备箱' } }
+  link.reply(state)
+  assert.deepEqual(Array.from(link.page.mapped), ['lynk_unlock', 'lynk_window'])
+  link.page.select('lynk_window')
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+  const before = link.sent.length
+  link.reply({ ...state, status: 'confirm', action: 'lynk_window', token: 'b'.repeat(36), message: '车窗',
+    confirmationRequired: false, controlStates: { lynk_window: 'unknown' } })
+  link.page.execute()
+  assert.equal(link.sent.length, before)
+  assert.equal(link.page.confirmTitle, '')
 })
 
 test('brand changes drop Galaxy actions, old vehicle state and image identity', () => {
@@ -1313,10 +1418,12 @@ test('Lynk voice routes only lock and window through prepare and wearable confir
   for (const action of ['lynk_unlock', 'lynk_window']) {
     const link = start()
     link.hello({ brand: 'LYNKCO' })
-    link.reply({ brand: 'LYNKCO', mapped: [action], available: [action], voiceAction: action })
+    const state = { brand: 'LYNKCO', mapped: [action], available: [action],
+      controlLabels: { [action]: action === 'lynk_unlock' ? '车锁' : '车窗' }, controlStates: { [action]: 'state_unknown' } }
+    link.reply({ ...state, voiceAction: action })
     assert.equal(link.sent.at(-1).data.type, 'prepare')
     assert.equal(link.sent.at(-1).data.action, action)
-    link.reply({ brand: 'LYNKCO', mapped: [action], available: [action], status: 'confirm', action,
+    link.reply({ ...state, status: 'confirm', action,
       token: 'v'.repeat(36), message: '领克语音 · 核对当前卡片' })
     assert.match(link.page.confirmTitle, /核对/)
     assert.notEqual(link.sent.at(-1).data.type, 'execute')
@@ -1327,7 +1434,8 @@ test('Lynk voice routes only lock and window through prepare and wearable confir
   for (const action of ['TEST', 'lynk_kjck', 'lynk_ccqk', 'engine', 'heat', 'cool', 'sunroof', 'trunk', 'find']) {
     const link = start()
     link.hello({ brand: 'LYNKCO' })
-    link.reply({ brand: 'LYNKCO', mapped: ['lynk_kjck', 'lynk_ccqk'], available: ['lynk_kjck', 'lynk_ccqk'], voiceAction: action })
+    link.reply({ brand: 'LYNKCO', mapped: ['lynk_kjck', 'lynk_ccqk'], available: ['lynk_kjck', 'lynk_ccqk'],
+      controlLabels: { lynk_kjck: '后备箱', lynk_ccqk: '天窗' }, voiceAction: action })
     assert.equal(link.sent.at(-1).data.type, 'status')
     assert.equal(link.page.confirmTitle, '')
   }
@@ -1350,7 +1458,7 @@ test('configurable Lynk slot and owner mark contracts remain separate from Galax
   assert.ok(mark.includes("this.fingerprint.equals(fingerprint)"))
   assert.ok(mark.includes("this.description.equals(description)"))
   assert.doesNotMatch(mark, /car_wg_funicon_/)
-  assert.ok(source("GalaxyWidgets.java").includes("button.slot().equals(binding.slot()) && !binding.matches(button)"))
+  assert.match(source('GalaxyWidgets.java'), /binding\.mark\(\)\.observe\(slot, button\.fingerprint\(\), button\.label\(\)\) == LynkMark\.Observation\.SIGNATURE_CHANGED/)
 })
 
 test('crown focus follows homeLayoutReady, settings, confirmation, and two-page transitions', () => {
@@ -1450,6 +1558,39 @@ test('watch controls keep distinct background and orb states across night and da
   })
   assert.equal(circle.page.displayRows[0].first.watchCellStateStyle, ' watch-cell-ready-day')
   assert.equal(circle.page.displayRows[0].second.watchCellStateStyle, ' watch-cell-active-day')
+})
+
+test('first status requests icons in the theme received during hello', () => {
+  const day = { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  const link = start()
+  link.hello({ features: ['control_icons'], theme: day })
+  assert.equal(link.sent.at(-1).data.themeDay, true)
+  link.reply()
+  assert.equal(link.page.displayRows[0].first.icon, '/common/day-icons/climate.png')
+  assert.equal(link.page.displayRows[0].first.labelToneStyle, ' theme-ink-day')
+})
+
+test('cold startup only shows cached or returned control icons for the active palette', () => {
+  const day = { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  const nightIcon = 'internal://files/cicon_nighthash.png'
+  const dayIcon = 'internal://files/cicon_dayhash.png'
+  const fixture = hapticsFixture(new Map([
+    ['vehicle-snapshot', JSON.stringify({ updatedAt: 1700000000000, mapped: ['climate'] })],
+    ['control-icon-cache', JSON.stringify({ brand: 'GALAXY', themeDay: false, actions: { climate: 'nighthash' },
+      files: { nighthash: nightIcon, dayhash: dayIcon } })]
+  ]))
+  const link = start(fixture)
+  assert.equal(link.page.displayRows[0].first.icon, nightIcon)
+  link.hello({ features: ['control_icons'] })
+  assert.equal(link.sent.at(-1).data.themeDay, false)
+  link.reply({ theme: day, actionIcons: { climate: ['nighthash', 1] } })
+  assert.equal(link.page.displayRows[0].first.icon, '/common/day-icons/climate.png')
+  assert.equal(link.page.displayRows[0].first.labelToneStyle, ' theme-ink-day')
+  link.advance(12000)
+  assert.equal(link.sent.at(-1).data.themeDay, true)
+  link.reply({ actionIcons: { climate: ['dayhash', 1] } })
+  assert.equal(link.page.displayRows[0].first.icon, dayIcon)
+  assert.equal(JSON.parse(fixture.values.get('control-icon-cache')).themeDay, true)
 })
 
 test('control icon sync pulls widget icons by hash, caches them, and falls back cleanly on error', () => {

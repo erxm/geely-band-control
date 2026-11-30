@@ -43,43 +43,33 @@ final class InstallPackages {
         this.bundled = bundled;
     }
 
-    Selected resolve(InstallTarget target, BandProtocol.Progress progress) throws IOException, InterruptedException {
+    Selected resolve(InstallTarget target, GitHubRelease.Release release, BandProtocol.Progress progress)
+            throws IOException, InterruptedException {
         BundledPackages.Package fallback = target.bundled(bundled);
-        String reason;
-        progress.report("正在检查在线稳定版", -1);
-        GitHubRelease.Asset asset;
-        try {
-            asset = GitHubRelease.latest(target);
-        } catch (IOException unavailable) {
-            asset = null;
-        }
+        GitHubRelease.Asset asset = AppUpdate.newerAsset(fallback, release, target);
+        String bundledProgress = "正在验证内置 v" + fallback.version();
         if (asset != null) {
-            reason = "线上版本较早";
-            int comparison = GitHubRelease.compareVersions(asset.tag().substring(1), fallback.version());
-            if (comparison >= 0) {
-                try {
-                    progress.report("正在下载并校验 " + asset.tag(), -1);
-                    byte[] bytes = GitHubRelease.download(asset);
-                    Version version = target.isRpk() ? validateRpk(target, bytes)
-                            : validateApk(target, bytes, bundled.verifiedBytes(fallback));
-                    if (!asset.tag().equals("v" + version.name)) throw new IOException("发布标签与包内版本不一致");
-                    if (version.code >= fallback.versionCode()) {
-                        return new Selected(bytes, version.name, version.code, "线上");
-                    }
-                } catch (LegacyPackage legacy) {
-                    reason = "线上包仍使用旧包名";
-                } catch (IOException downloadFailed) {
-                    if (comparison > 0) {
-                        throw new InstallFailure("检测到新版 " + asset.tag() + "，但下载或校验失败："
-                                + downloadFailed.getMessage(), downloadFailed);
-                    }
+            try {
+                progress.report("正在下载并校验 " + asset.tag(), -1);
+                GitHubRelease.Download download = GitHubRelease.download(asset);
+                byte[] bytes = download.bytes();
+                Version version = target.isRpk() ? validateRpk(target, bytes)
+                        : validateApk(target, bytes, bundled.verifiedBytes(fallback));
+                if (!asset.tag().equals("v" + version.name)) throw new IOException("发布标签与包内版本不一致");
+                if (version.code < fallback.versionCode()) {
+                    throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }
+                return new Selected(bytes, version.name, version.code, download.source());
+            } catch (LegacyPackage legacy) {
+                bundledProgress = "线上包仍使用旧包名，" + bundledProgress;
+            } catch (IOException downloadFailed) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                throw new InstallFailure("新版 " + asset.tag() + " 下载或校验失败。"
+                        + downloadFailed.getMessage(), downloadFailed);
             }
-        } else {
-            reason = "在线包暂不可用";
         }
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        progress.report(reason + "，使用内置 v" + fallback.version(), -1);
+        progress.report(bundledProgress, -1);
         return new Selected(bundled.verifiedBytes(fallback), fallback.version(), fallback.versionCode(), "内置");
     }
 

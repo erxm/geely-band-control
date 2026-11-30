@@ -305,9 +305,19 @@ final class ActionRouter {
             dispatchReply(session, request, "blocked", "确认已失效或按钮已变化，请重新选择");
             return;
         }
+        LynkConfirmation expected = lynkConfirmation(target);
         DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.WEAR, session, request.action(),
-                target, lynkConfirmation(target)));
-        receipt(session, request, result.state(), result.note());
+                target, expected));
+        String note = result.note();
+        if ("dispatched".equals(result.state())) {
+            String command = target.title();
+            if (target.brand() == BrandConfig.Brand.LYNKCO) {
+                String label = expected == null ? target.lynkShortLabel() : expected.label;
+                if (!label.isEmpty()) command = label;
+            }
+            note = "已发送「" + command + "」";
+        }
+        receipt(session, request, result.state(), note);
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {

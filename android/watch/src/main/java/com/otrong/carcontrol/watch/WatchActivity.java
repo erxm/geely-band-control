@@ -103,7 +103,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String PHONE_THEME_KEY = "theme-phone";
     private static final String FOLLOW_THEME_KEY = "theme-follow-phone";
 
-    private record PendingRequest(String id, String type, String action, String controlDirection) {}
+    private record PendingRequest(String id, String type, String action, String controlDirection, String command) {}
     private record EventEntry(long ts, String event, String id, String type, String detail) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -285,7 +285,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         statusOnly = hasReply || interruptedExecution;
         if (interruptedExecution) {
             interruptedExecution = false;
-            showExecutionReceipt("unknown", "");
+            showExecutionReceipt("unknown", "", "");
         }
         updateBackInvokedCallback();
         ensureBluetoothAndConnect();
@@ -556,6 +556,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void sendRequest(String type, String action, String token, String direction) {
+        sendRequest(type, action, token, direction, "");
+    }
+
+    private void sendRequest(String type, String action, String token, String direction, String command) {
         if (!visible || !confirmTitle.isEmpty()) return;
         if (!"hello".equals(type) && !handshakeComplete) return;
         if (!supportsRequest(type)) {
@@ -570,7 +574,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         main.removeCallbacks(pollTask);
 
         String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
-        PendingRequest req = new PendingRequest(id, type, action, direction);
+        PendingRequest req = new PendingRequest(id, type, action, direction, command);
         pending = req;
         renderMeta();
 
@@ -693,7 +697,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             controlNotice = "";
             statusOnly = true;
             String status = reply.optString("status");
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"));
+            showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"), request.command());
             renderAll();
             syncStatus();
             return;
@@ -794,7 +798,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         available = new ArrayList<>();
         if (!controlPending) {
             for (String action : replyAvailable) {
-                if (mapped.contains(action) && WatchProtocol.controlHint(controlStates, action).isEmpty()
+                if (mapped.contains(action) && !WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)
                         && ("demo".equals(mode) || directions.containsKey(action)
                         || (!WatchProtocol.needsDirection(action, controlDirectionsSupported)
                         && !("lock".equals(action) && cachedVehicle)))) {
@@ -819,7 +823,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 JSONObject snapshot = new JSONObject(vehicle.toString());
                 snapshot.put("brand", brand);
                 snapshot.put("mapped", new JSONArray(mapped));
-                if (lynkControlLabels != null) snapshot.put("controlLabels", lynkControlLabels);
+                if ("LYNKCO".equals(brand)) {
+                    snapshot.put("controlLabels", lynkControlLabels);
+                    snapshot.put("controlStates", controlStates == null ? new JSONObject() : controlStates);
+                }
                 snapshot.put("vehicleName", vehicleName);
                 String text = snapshot.toString();
                 if (!text.equals(storedSnapshot)) {
@@ -844,31 +851,31 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         String message = reply.optString("message");
         boolean directionChanged = request.controlDirection() != null
                 && !request.controlDirection().equals(directions.get(request.action()));
+        boolean lynkTargetUnavailable = "prepare".equals(request.type()) && "LYNKCO".equals(brand)
+                && !available.contains(request.action());
 
         if ("prepare".equals(request.type()) && "confirm".equals(status) && request.action().equals(replyAction)
-                && !directionChanged && token.length() == 36 && !message.isEmpty()) {
+                && !directionChanged && !lynkTargetUnavailable && token.length() == 36 && !message.isEmpty()) {
             clearToast();
             confirmAction = request.action();
             confirmToken = token;
             if (Boolean.FALSE.equals(reply.opt("confirmationRequired"))) {
-                executeConfirmation();
+                executeConfirmation(message);
                 return;
             }
             confirmIconAsset = WatchProtocol.iconAsset(request.action(), directions.get(request.action()),
-                    WatchProtocol.lynkControlLabel(lynkControlLabels, request.action()));
+                    WatchProtocol.lynkControlLabel(lynkControlLabels, controlStates, request.action()));
             confirmTitle = message;
             main.removeCallbacks(confirmTimeoutTask);
             main.postDelayed(confirmTimeoutTask, CONFIRM_TIMEOUT_MS);
         } else if ("execute".equals(request.type()) && "live".equals(mode)) {
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : message);
+            showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
         } else if (!"status".equals(request.type())) {
             boolean dispatched = "execute".equals(request.type()) && "dispatched".equals(status);
             String toastMessage = message;
             if (controlPending && (phoneConfirmation || !"dispatched".equals(status))) {
                 toastMessage = controlNotice.isEmpty() ? "正在同步车况" : controlNotice;
-            } else if (dispatched && "live".equals(mode)) {
-                toastMessage = "指令已发送";
-            } else if ("confirm".equals(status) && directionChanged) {
+            } else if ("confirm".equals(status) && (directionChanged || lynkTargetUnavailable)) {
                 toastMessage = "按钮状态已变化，请重新选择";
             }
             showToast(toastMessage);
@@ -927,13 +934,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             return;
         }
         String slotHint = WatchProtocol.controlHint(controlStates, action);
-        if (!slotHint.isEmpty()) {
-            showToast(slotHint);
+        if (WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)) {
+            showToast(slotHint.isEmpty() ? WatchProtocol.LYNK_UNVERIFIED : slotHint);
             return;
         }
         if ("live".equals(mode) && !available.contains(action)
                 && (WatchProtocol.needsDirection(action, controlDirectionsSupported)
-                || ("lock".equals(action) && cachedVehicle))) {
+                || action.startsWith("lynk_") || ("lock".equals(action) && cachedVehicle))) {
             String reason = blockedControls.optString(action);
             String notice = (controlDirectionsSupported || "lock".equals(action))
                     ? (!controlNotice.isEmpty() ? controlNotice : (!reason.isEmpty() ? reason : "请刷新车况，核对按钮状态"))
@@ -948,14 +955,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void executeConfirmation() {
+        executeConfirmation(confirmTitle);
+    }
+
+    private void executeConfirmation(String command) {
         if (confirmToken.isEmpty()) return;
         String action = confirmAction;
         String token = confirmToken;
         clearConfirmationState();
         vibrateShort();
-        showToast("demo".equals(mode) ? "正在执行演示…" : "正在发送命令…");
+        showToast("demo".equals(mode) ? "正在执行演示…" : "正在发送「" + command + "」…");
         renderScreens();
-        sendRequest("execute", action, token, null);
+        sendRequest("execute", action, token, null, command);
     }
 
     private void cancelConfirmation() {
@@ -1011,7 +1022,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         modeLabel = "demo".equals(mode) ? "演示离线" : "离线";
         available.clear();
         if (controlInterrupted && !waitingForControl) vibrateFailure();
-        if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "");
+        if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "", "");
         else if (!receiptShowing && !reconnectScheduled && reconnectAttempt == 0) showToast(message);
         renderAll();
         if (replyError) schedulePoll();
@@ -1365,7 +1376,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             JSONObject snapshot = new JSONObject(raw);
             if (snapshot.optLong("updatedAt") <= 0) return;
             brand = normalizeBrand(snapshot.optString("brand"));
-            lynkControlLabels = "LYNKCO".equals(brand) ? snapshot.optJSONObject("controlLabels") : null;
+            if ("LYNKCO".equals(brand)) {
+                controlStates = snapshot.optJSONObject("controlStates");
+                lynkControlLabels = controlStates == null ? null : snapshot.optJSONObject("controlLabels");
+            }
             storedSnapshot = raw;
             String savedName = snapshot.optString("vehicleName").trim();
             if (!savedName.isEmpty()) vehicleName = savedName;
@@ -1423,9 +1437,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         toastBox.setVisibility(View.GONE);
     }
 
-    private void showExecutionReceipt(String status, String message) {
+    private void showExecutionReceipt(String status, String message, String command) {
         String text = switch (status) {
-            case "dispatched" -> "指令已发送";
+            case "dispatched" -> WatchProtocol.dispatchedMessage(message, command);
             case "unknown" -> (message.isEmpty() ? "" : message + "，") + "结果待核对，请在" + brandName() + " App 查看";
             default -> message;
         };
@@ -1605,10 +1619,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean isAvailable = available.contains(action);
         String direction = controlDirections.get(action);
         boolean isActive = WatchProtocol.isActionActive(action, direction, isAvailable);
-        String label = action.startsWith("lynk_") ? WatchProtocol.lynkControlLabel(lynkControlLabels, action)
+        boolean lynk = action.startsWith("lynk_");
+        String label = lynk ? WatchProtocol.lynkControlLabel(lynkControlLabels, controlStates, action)
                 : WatchProtocol.controlLabel(action, direction);
-        String slotHint = WatchProtocol.controlHint(controlStates, action);
+        boolean unverified = lynk && WatchProtocol.LYNK_UNVERIFIED.equals(label);
+        String slotHint = lynk && phoneConfirmation ? "" : WatchProtocol.controlHint(controlStates, action);
         String hint = !linked ? "待连接" : !slotHint.isEmpty() ? slotHint
+                : unverified ? WatchProtocol.controlLabel(action, null)
                 : (!isAvailable && !controlPending ? "暂不可用" : "");
 
         LinearLayout cell = new LinearLayout(this);
@@ -1624,13 +1641,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         GradientDrawable tileBackground = rounded(panel, 14);
         cell.setBackground(tileBackground);
         cell.setPadding(r(6), compactSingleScreen ? r(2) : r(4), r(6), compactSingleScreen ? r(2) : r(4));
-        if (slotHint.isEmpty()) cell.setOnClickListener(view -> selectAction(action));
+        if (!WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)) cell.setOnClickListener(view -> selectAction(action));
         else cell.setEnabled(false);
 
         FrameLayout orb = new FrameLayout(this);
         ImageView icon = new ImageView(this);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        Bitmap syncedIcon = controlIconBitmap(action);
+        Bitmap syncedIcon = unverified ? null : controlIconBitmap(action);
         if (syncedIcon != null) {
             icon.setTag(Boolean.TRUE);
             icon.clearColorFilter();
@@ -2102,10 +2119,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         topPill.setOrientation(LinearLayout.HORIZONTAL);
         topPill.setGravity(Gravity.CENTER_VERTICAL);
         topPill.setPadding(u(12, 10), r(4), u(12, 10), r(4));
+        bindSurface(topPill, META, 14);
         ImageView refreshIcon = new ImageView(this);
         refreshIcon.setImageBitmap(assetBitmap("refresh.png"));
+        tintIcon(refreshIcon);
         topPill.addView(refreshIcon, new LinearLayout.LayoutParams(r(13), r(13)));
-        controlsRefreshView = photoText("等待车况", 13, 12, SUB_INK, false);
+        controlsRefreshView = text("等待车况", 13, 12, INK, false);
         controlsRefreshView.setSingleLine(true);
         LinearLayout.LayoutParams crParams = new LinearLayout.LayoutParams(-2, -2);
         crParams.setMarginStart(u(5, 4));

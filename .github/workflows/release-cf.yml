@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: cloudflare-pages-production
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: windows-latest
@@ -15,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -23,26 +27,44 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          $version = (Get-Content band/src/manifest.json -Raw | ConvertFrom-Json).versionName
-          $tag = "v$version"
-          if ($env:RELEASE_TAG -and $env:RELEASE_TAG -ne $tag) { throw 'Release tag does not match manifest version.' }
-          $dir = "artifacts/$tag"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $dir
-          if ($LASTEXITCODE -ne 0) { throw 'Release asset download failed.' }
-          Push-Location $dir
-          try {
-            foreach ($line in Get-Content SHA256SUMS.txt) {
-              if ($line -notmatch '^([a-fA-F0-9]{64})\s+(\S+)$') { throw 'Invalid checksum line.' }
-              if ((Get-FileHash -LiteralPath $Matches[2] -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'Release asset checksum mismatch.' }
+          $repo = $env:GITHUB_REPOSITORY
+          $companionTag = gh api "repos/$repo/releases/latest" --jq '.tag_name'
+          if ($LASTEXITCODE -ne 0 -or $companionTag -notmatch '^v\d{1,6}\.\d{1,6}\.\d{1,6}$') {
+            throw 'The latest GitHub release must be a companion release.'
+          }
+          $refs = gh api "repos/$repo/git/matching-refs/tags/installer-v" --jq '.[].ref'
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read installer release tags.' }
+          $installerTag = 'v0.3.9'
+          $tags = $refs | Where-Object { $_ -match '^refs/tags/installer-v\d{1,6}\.\d{1,6}\.\d{1,6}$' } |
+            ForEach-Object { $_.Substring('refs/tags/'.Length) } |
+            Sort-Object { [version]$_.Substring('installer-v'.Length) } -Descending
+          foreach ($tag in $tags) {
+            $data = gh release view $tag --repo $repo --json isDraft,isPrerelease,assets 2>$null
+            if ($LASTEXITCODE -ne 0) { continue }
+            $release = $data | ConvertFrom-Json
+            if (!$release.isDraft -and !$release.isPrerelease -and
+                'wrist-car-control-installer.apk' -in $release.assets.name -and 'SHA256SUMS.txt' -in $release.assets.name) {
+              $installerTag = $tag
+              break
             }
-          } finally { Pop-Location }
-          ./scripts/publish-cf-pages.ps1
+          }
+          $stableTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name'
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read archived releases.' }
+          $archiveTags = @($stableTags | Where-Object {
+            $_ -match '^installer-v\d{1,6}\.\d{1,6}\.\d{1,6}$' -or
+              ($_ -match '^v\d{1,6}\.\d{1,6}\.\d{1,6}$' -and [version]$_.Substring(1) -ge [version]'0.3.6')
+          })
+          foreach ($tag in (@($companionTag, $installerTag) + $archiveTags | Select-Object -Unique)) {
+            $dir = "artifacts/$tag"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            gh release download $tag --repo $repo --dir $dir --pattern '*.apk' --pattern '*.rpk' --pattern 'vela-icon-variants.zip' --pattern SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "Asset download failed for $tag." }
+          }
+          ./scripts/publish-cf-pages.ps1 -CompanionTag $companionTag -InstallerTag $installerTag -ArchiveTags $archiveTags
       - name: Deploy to Cloudflare Pages
         shell: pwsh
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 pages deploy artifacts/cf-pages --project-name=geely-band-control --branch=main --force
+        run: npx --yes wrangler@4 pages deploy artifacts/cf-pages --project-name=geely-band-control --branch=main

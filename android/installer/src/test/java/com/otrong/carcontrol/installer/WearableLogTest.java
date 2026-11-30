@@ -27,7 +27,7 @@ public class WearableLogTest {
         String record = "11-27 09:05 XiaomiFit: {\"deviceInfo\":{\"device\":"
                 + binding(FIRST.toLowerCase(Locale.ROOT), KEY_A) + "}}";
         try (WearableLog.Keys keys = WearableLog.read(zip("logs/XiaomiFit.main.log", record))) {
-            assertEquals(FIRST, keys.uniqueAddress());
+            assertTrue(keys.hasAddress(FIRST));
             assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
             assertNull(keys.copyFor(SECOND));
         }
@@ -37,7 +37,7 @@ public class WearableLogTest {
     public void keepsKeysScopedToDevicesInOneLogRecord() throws Exception {
         String record = "{\"devices\":[" + binding(FIRST, KEY_A) + "," + binding(SECOND, KEY_B) + "]}";
         try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.main.log", record))) {
-            assertEquals("", keys.uniqueAddress());
+            assertEquals(2, keys.deviceCount());
             assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
             assertArrayEquals(BandProtocol.parseKey(KEY_B), keys.copyFor(SECOND));
             assertNull(keys.copyFor("A2:10:20:30:40:" + "03"));
@@ -57,7 +57,7 @@ public class WearableLogTest {
     public void readsDetailWhenLogSerializesItAsString() throws Exception {
         String record = "{\"mac\":\"" + FIRST + "\",\"detail\":\"{\\\"encryptKey\\\":\\\"" + KEY_A + "\\\"}\"}";
         try (WearableLog.Keys keys = WearableLog.read(zip("subdir/Transfer.device.log", record))) {
-            assertEquals(FIRST, keys.uniqueAddress());
+            assertTrue(keys.hasAddress(FIRST));
             assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
         }
     }
@@ -66,7 +66,7 @@ public class WearableLogTest {
     public void unboundKeyRequiresAnExplicitDeviceSelection() throws Exception {
         try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log",
                 "DeviceDetail(encryptKey=" + KEY_A + ", authKey=null)"))) {
-            assertEquals("", keys.uniqueAddress());
+            assertEquals(0, keys.deviceCount());
             assertNull(keys.copyFor(""));
             assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
         }
@@ -77,6 +77,20 @@ public class WearableLogTest {
         InstallFailure error = assertThrows(InstallFailure.class, () -> WearableLog.read(zip("XiaomiFit.device.log",
                 "encryptKey=" + KEY_A + "\nencryptKey=" + KEY_B)));
         assertTrue(error.getMessage().contains("多把"));
+    }
+
+    @Test
+    public void matchesTwoKeysOnlyToTheirOwnDeviceRecordsInTextLogs() throws Exception {
+        String first = "DeviceInfo(bluetoothMac=" + FIRST.replace(":", "")
+                + ", detail=DeviceDetail(encryptKey=" + KEY_A + "))";
+        String second = "DeviceInfo(deviceMac=" + SECOND.replace(':', '-')
+                + ", detail=DeviceDetail(authKey=" + KEY_B + "))";
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", first + "\n" + second))) {
+            assertEquals(2, keys.deviceCount());
+            assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
+            assertArrayEquals(BandProtocol.parseKey(KEY_B), keys.copyFor(SECOND));
+            assertNull(keys.copyFor(FIRST.substring(0, FIRST.length() - 2) + "03"));
+        }
     }
 
     @Test

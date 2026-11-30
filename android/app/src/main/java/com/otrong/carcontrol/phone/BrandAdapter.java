@@ -10,10 +10,12 @@ interface BrandAdapter {
     Map<CarAction, Control> resolve();
 
     record Target(BrandConfig.Brand brand, int cardId, long revision, String slot, String fingerprint,
-                  String title, String lockState, ControlDirection direction, LynkWidgetIcons.Kind lynkIcon) {
+                  String title, String lockState, ControlDirection direction, LynkWidgetIcons.Kind lynkIcon,
+                  long slotGeneration) {
         // The v1 clients may confirm across an equivalent widget redraw.
         String key() {
-            return brand + ":" + cardId + ":" + slot + ":" + fingerprint + ":" + direction + ":" + title;
+            String key = brand + ":" + cardId + ":" + slot + ":" + fingerprint + ":" + direction + ":" + title;
+            return slotGeneration == 0 ? key : slotGeneration + ":" + key;
         }
 
         boolean isLynkWindow() {
@@ -32,14 +34,19 @@ interface BrandAdapter {
         }
 
         String lynkShortLabel() {
-            String category = lockState;
-            if (category.isEmpty() && lynkIcon != null) {
-                category = switch (lynkIcon) {
-                    case WINDOW_VENT -> "车窗微开";
-                    case WINDOW_OPEN -> "车窗全开";
-                    default -> lynkIcon.category;
-                };
-            }
+            return lynkShortLabel(lockState.isEmpty() ? lynkCategory(lynkIcon) : lockState, direction);
+        }
+
+        static String lynkCategory(LynkWidgetIcons.Kind icon) {
+            if (icon == null) return "";
+            return switch (icon) {
+                case WINDOW_VENT -> "车窗微开";
+                case WINDOW_OPEN -> "车窗全开";
+                default -> icon.category;
+            };
+        }
+
+        static String lynkShortLabel(String category, ControlDirection direction) {
             return switch (category) {
                 case "锁", "车锁" -> direction == ControlDirection.LOCK ? "上锁"
                         : direction == ControlDirection.UNLOCK ? "解锁" : "车锁";
