@@ -14,7 +14,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 final class CarImage {
     static final int CHUNK_CHARS = 1400;
@@ -29,6 +31,25 @@ final class CarImage {
     };
 
     record Packaged(String hash, List<String> chunks) {}
+
+    static final class Cache {
+        private final int capacity;
+        private final Map<String, Packaged> entries = new LinkedHashMap<>();
+
+        Cache(int capacity) {
+            this.capacity = capacity;
+        }
+
+        void remember(Packaged image) {
+            entries.remove(image.hash());
+            entries.put(image.hash(), image);
+            if (entries.size() > capacity) entries.remove(entries.keySet().iterator().next());
+        }
+
+        Packaged get(String hash) { return entries.get(hash); }
+
+        void clear() { entries.clear(); }
+    }
 
     private CarImage() {}
 

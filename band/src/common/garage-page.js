@@ -1645,7 +1645,10 @@ export function createGaragePage(options = {}) {
     }
     if (this.pending && ((this.pending.type !== 'status' && this.pending.type !== 'car_image' && this.pending.type !== 'control_icon')
         || type === 'status' || type === 'car_image' || type === 'control_icon')) return
-    if (this.pending) this.clearRequest()
+    if (this.pending) {
+      if (this.pending.type === 'control_icon') this.iconSync = null
+      this.clearRequest()
+    }
     clearTimeout(this.pollTimer)
     this.pollTimer = null
     const id = this.nextId()
@@ -1685,6 +1688,7 @@ export function createGaragePage(options = {}) {
       if (this.pending !== request) return
       this.recordEvent('timeout', request)
       if (type === 'hello') this.finishHello()
+      else if (type === 'car_image' || type === 'control_icon') this.failAssetSync(type)
       else this.disconnect('手机回复超时，请检查连接', 'timeout')
     }, type === 'hello' ? HELLO_TIMEOUT_MS : type === 'refresh' ? 13000 : 8000)
     this.sendRequest(request)
@@ -1702,6 +1706,8 @@ export function createGaragePage(options = {}) {
       if (request.type === 'hello') {
         if (this.linkOpenState === 1) this.finishHello()
         else this.disconnect('', 'connect_wait', request)
+      } else if (request.type === 'car_image' || request.type === 'control_icon') {
+        this.failAssetSync(request.type)
       } else if (!retried && (request.type === 'status' || request.type === 'refresh')) {
         this.retryTimer = setTimeout(() => {
           this.retryTimer = null
@@ -1819,13 +1825,12 @@ export function createGaragePage(options = {}) {
     }
     if (request.type === 'car_image') {
       if (reply.v !== PROTOCOL || reply.type !== 'car_image_reply') return
-      this.clearRequest()
       if (!this.imageSync || reply.hash !== this.imageSync.hash || reply.index !== this.imageSync.chunks.length
-          || typeof reply.total !== 'number' || reply.total <= 0 || typeof reply.data !== 'string' || !reply.data) {
-        this.imageSync = null
-        this.scheduleStatus()
+          || reply.total !== this.imageSync.total || typeof reply.data !== 'string' || !reply.data) {
+        this.failAssetSync(request.type)
         return
       }
+      this.clearRequest()
       this.imageSync.chunks.push(reply.data)
       if (this.imageSync.chunks.length < reply.total) {
         this.request('car_image')
@@ -1842,20 +1847,17 @@ export function createGaragePage(options = {}) {
         this.carImageSrc = uri
         this.carImageFromCache = false
       }, imageBrand)
-      if (this.startNextControlIconSync()) return
-      this.scheduleStatus()
+      this.continueAssetSync()
       return
     }
     if (request.type === 'control_icon') {
       if (reply.v !== PROTOCOL || reply.type !== 'control_icon_reply') return
-      this.clearRequest()
       if (!this.iconSync || reply.hash !== this.iconSync.hash || reply.index !== this.iconSync.chunks.length
-          || typeof reply.total !== 'number' || reply.total <= 0 || typeof reply.data !== 'string' || !reply.data) {
-        this.iconSync = null
-        if (this.startNextControlIconSync()) return
-        this.scheduleStatus()
+          || reply.total !== this.iconSync.total || typeof reply.data !== 'string' || !reply.data) {
+        this.failAssetSync(request.type)
         return
       }
+      this.clearRequest()
       this.iconSync.chunks.push(reply.data)
       if (this.iconSync.chunks.length < reply.total) {
         this.request('control_icon')
@@ -1885,8 +1887,7 @@ export function createGaragePage(options = {}) {
         this.saveControlIconCache()
         if (updated) this.updateRows()
       })
-      if (this.startNextControlIconSync()) return
-      this.scheduleStatus()
+      this.continueAssetSync()
       return
     }
     if (reply.v !== PROTOCOL || reply.type !== 'reply') return
@@ -2000,21 +2001,34 @@ export function createGaragePage(options = {}) {
       this.clearToast()
       if (!this.controlPending || this.phoneConfirmation) this.showToast(this.controlNotice)
     }
-    const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
-    const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
-    if (request.type === 'status' && this.supportsRequest('car_image') && !this.controlPending && !this.confirmTitle
-        && imageHash && imageChunks > 0 && imageHash !== this.carImageHash && imageHash !== this.failedCarImageHash) {
-      if (!this.imageSync || this.imageSync.hash !== imageHash) {
-        this.imageSync = { hash: imageHash, total: imageChunks, chunks: [] }
+    if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending && !this.confirmTitle) {
+      const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
+      const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
+      if (this.supportsRequest('car_image') && imageHash && imageChunks > 0
+          && imageHash !== this.carImageHash && imageHash !== this.failedCarImageHash) {
+        if (!this.imageSync || this.imageSync.hash !== imageHash || this.imageSync.total !== imageChunks) {
+          this.imageSync = { hash: imageHash, total: imageChunks, chunks: [] }
+        }
+      } else {
+        this.imageSync = null
       }
-      this.request('car_image')
-      return
-    }
-    if (request.type === 'status' && this.supportsRequest('control_icon') && !this.controlPending && !this.confirmTitle
-        && this.startNextControlIconSync()) {
+      this.continueAssetSync()
       return
     }
     this.scheduleStatus()
+  },
+
+  continueAssetSync() {
+    if (this.startNextControlIconSync()) return
+    if (this.imageSync) this.request('car_image')
+    else this.scheduleStatus()
+  },
+
+  failAssetSync(type) {
+    this.clearRequest()
+    if (type === 'car_image') this.imageSync = null
+    else this.iconSync = null
+    this.continueAssetSync()
   },
 
   syncActionIconMetadata(rawIcons) {

@@ -9,6 +9,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public final class CarImageTest {
@@ -45,5 +46,21 @@ public final class CarImageTest {
 
         byte[] oversized = new byte[CarImage.MAX_CHUNKS * CarImage.CHUNK_CHARS];
         assertNull(CarImage.packagePng(oversized));
+    }
+
+    @Test public void previouslyAdvertisedChunksSurviveAFreshCaptureUntilTheCacheIsClearedOrFull() {
+        var cache = new CarImage.Cache(2);
+        var advertised = CarImage.packagePng(new byte[3_500]);
+        var updated = CarImage.packagePng(new byte[]{1});
+        var latest = CarImage.packagePng(new byte[]{2});
+        cache.remember(advertised);
+        cache.remember(updated);
+        assertSame(advertised, cache.get(advertised.hash()));
+        cache.remember(latest);
+        assertNull(cache.get(advertised.hash()));
+        assertSame(updated, cache.get(updated.hash()));
+        cache.clear();
+        assertNull(cache.get(updated.hash()));
+        assertNull(cache.get(latest.hash()));
     }
 }

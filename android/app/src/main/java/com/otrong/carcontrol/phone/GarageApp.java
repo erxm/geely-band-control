@@ -492,10 +492,8 @@ public final class GarageApp extends Application {
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
-        CarImage.Packaged image = widgets.carImage();
-        String hash = request.imageHash();
-        int index = request.imageIndex();
-        if (index == 0 && image != null && image.hash().equals(hash)) {
+        CarImage.Packaged image = widgets.carImage(request.imageHash());
+        if (request.imageIndex() == 0 && image != null) {
             appendEvent("同步车辆图片", "向穿戴端发送官方卡片车图（" + image.chunks().size() + " 片）", false);
         }
         sendPackagedChunk(session, request, image, false);

@@ -59,15 +59,26 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean validReading;
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
+        private final CarImage.Cache carImageCache = new CarImage.Cache(4);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
-        private final Map<String, CarImage.Packaged> controlIconCache = new LinkedHashMap<>();
+        private final CarImage.Cache controlIconCache = new CarImage.Cache(32);
 
         Card(int id, HostedView view, List<Binding> bindings) {
             this.id = id;
             this.view = view;
             this.bindings = bindings;
+        }
+
+        void clearImages() {
+            carImage = null;
+            carImageRevision = -1;
+            carImageCache.clear();
+            controlIcons = Map.of();
+            controlIconsRevision = -1;
+            controlIconsDay = null;
+            controlIconCache.clear();
         }
 
         Binding binding(WidgetTree.Button button) {
@@ -261,6 +272,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.validReading = false;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
+            card.clearImages();
         }
         cancelRefresh("卡片配置正在重新核对");
         onChange.accept(AppWidgetManager.INVALID_APPWIDGET_ID);
@@ -340,9 +352,15 @@ class GalaxyWidgets implements BrandAdapter {
             if (extracted != null) {
                 card.carImage = extracted;
                 card.carImageRevision = card.view.revision;
+                card.carImageCache.remember(extracted);
             }
         }
         return card.carImage;
+    }
+
+    CarImage.Packaged carImage(String hash) {
+        Card card = primary();
+        return card == null ? null : card.carImageCache.get(hash);
     }
 
     Map<String, CarImage.Packaged> controlIcons(Map<CarAction, Control> controls, Boolean themeDay) {
@@ -365,12 +383,7 @@ class GalaxyWidgets implements BrandAdapter {
             CarImage.Packaged icon = ControlIcons.extract(iconView, themeDay);
             if (icon == null) continue;
             extracted.put(entry.getKey().id, icon);
-            card.controlIconCache.remove(icon.hash());
-            card.controlIconCache.put(icon.hash(), icon);
-            while (card.controlIconCache.size() > 32) {
-                String oldest = card.controlIconCache.keySet().iterator().next();
-                card.controlIconCache.remove(oldest);
-            }
+            card.controlIconCache.remember(icon);
         }
         card.controlIcons = extracted.isEmpty() ? Map.of() : Collections.unmodifiableMap(extracted);
         card.controlIconsRevision = card.view.revision;
@@ -408,11 +421,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.validReading = false;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
-            card.carImage = null;
-            card.carImageRevision = -1;
-            card.controlIcons = Map.of();
-            card.controlIconsRevision = -1;
-            card.controlIconsDay = null;
+            card.clearImages();
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
             return;
         }

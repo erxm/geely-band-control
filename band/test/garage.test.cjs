@@ -1074,6 +1074,61 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   assert.equal(link.page.carImageSrc, '/common/images/starshine-8.png')
 })
 
+test('cold sync makes widget icons visible before requesting a large vehicle image', () => {
+  const files = new Map()
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+  const link = start({ native: {
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer)); success() }
+    }
+  } })
+  link.hello({ features: ['car_image', 'control_icons'] })
+  link.reply({ carImageHash: 'vehicle-photo', carImageChunks: 96,
+    actionIcons: { climate: ['climate-icon', 1] } })
+  const icon = link.sent.at(-1).data
+  assert.equal(icon.type, 'control_icon')
+  link.receive({ v: 1, id: icon.id, type: 'control_icon_reply', hash: icon.hash, index: 0, total: 1,
+    data: png.toString('base64') })
+  assert.deepEqual(files.get('internal://files/cicon_climate-icon.png'), png)
+  const image = link.sent.at(-1).data
+  assert.equal(image.type, 'car_image')
+  assert.equal(image.hash, 'vehicle-photo')
+  assert.equal(image.index, 0)
+})
+
+test('an asset timeout keeps the connection and continues with the other asset', () => {
+  const link = start()
+  link.hello({ features: ['car_image', 'control_icons'] })
+  link.reply({ carImageHash: 'vehicle-photo', carImageChunks: 2,
+    actionIcons: { climate: ['climate-icon', 1] } })
+  assert.equal(link.sent.at(-1).data.type, 'control_icon')
+  link.advance(8000)
+  assert.equal(link.page.linked, true)
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+  link.advance(8000)
+  assert.equal(link.page.linked, true)
+  assert.equal(link.page.pending, null)
+  assert.equal(link.types().filter(type => type === 'hello').length, 1)
+})
+
+test('a user refresh can preempt and restart a background icon download', () => {
+  const link = start()
+  link.hello({ features: ['refresh', 'control_icons'] })
+  const assets = { actionIcons: { climate: ['climate-icon', 2] } }
+  link.reply(assets)
+  const old = link.sent.at(-1).data
+  assert.equal(old.type, 'control_icon')
+  link.page.refresh()
+  assert.equal(link.sent.at(-1).data.type, 'refresh')
+  link.receive({ v: 1, id: old.id, type: 'control_icon_reply', hash: old.hash, index: 0, total: 2, data: 'old' })
+  link.reply({ ...assets, status: 'refreshed' })
+  const current = link.sent.at(-1).data
+  assert.equal(current.type, 'control_icon')
+  assert.equal(current.hash, old.hash)
+  assert.notEqual(current.id, old.id)
+  assert.equal(current.index, 0)
+})
+
 test('square startup keeps the displayed time through hello and cache-to-live status', () => {
   const vehicle = { updatedAt: 1700000000000, updatedLabel: '11-29 19:20', totalKm: 520 }
   const fixture = hapticsFixture(new Map([['vehicle-snapshot', JSON.stringify(vehicle)]]))

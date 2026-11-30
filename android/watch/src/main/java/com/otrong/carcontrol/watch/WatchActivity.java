@@ -570,6 +570,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if (pending != null && ((!"status".equals(pending.type()) && !"car_image".equals(pending.type())
                 && !"control_icon".equals(pending.type()))
                 || "status".equals(type) || "car_image".equals(type) || "control_icon".equals(type))) return;
+        if (pending != null && "control_icon".equals(pending.type())) resetIconSync();
         clearPending();
         main.removeCallbacks(pollTask);
 
@@ -598,14 +599,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if (pending != req) return;
                 recordEvent("send_failed", req, "");
                 if ("hello".equals(type)) finishHello(null);
-                else if ("car_image".equals(type)) {
-                    clearPending();
-                    resetImageSync();
-                    if (!startNextControlIconSync()) schedulePoll();
-                } else if ("control_icon".equals(type)) {
-                    clearPending();
-                    resetIconSync();
-                    if (!startNextControlIconSync()) schedulePoll();
+                else if ("car_image".equals(type) || "control_icon".equals(type)) {
+                    failAssetSync(type);
                 } else disconnect("发送失败，请检查蓝牙连接", "send_failed", req);
             });
         } catch (JSONException invalid) {
@@ -619,14 +614,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         recordEvent("timeout", req, "");
         if ("hello".equals(req.type())) {
             finishHello(null);
-        } else if ("car_image".equals(req.type())) {
-            clearPending();
-            resetImageSync();
-            if (!startNextControlIconSync()) schedulePoll();
-        } else if ("control_icon".equals(req.type())) {
-            clearPending();
-            resetIconSync();
-            if (!startNextControlIconSync()) schedulePoll();
+        } else if ("car_image".equals(req.type()) || "control_icon".equals(req.type())) {
+            failAssetSync(req.type());
         } else {
             disconnect("手机回复超时，请检查连接", "timeout", req);
         }
@@ -704,17 +693,16 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         if ("car_image".equals(request.type())) {
             if (reply.optInt("v") != WatchProtocol.PROTOCOL || !"car_image_reply".equals(reply.optString("type"))) return;
-            clearPending();
             String hash = reply.optString("hash");
             int index = reply.optInt("index", -1);
             int total = reply.optInt("total", 0);
             String data = reply.optString("data");
-            if (!hash.equals(imageSyncHash) || index != imageSyncChunks.size() || total <= 0 || data.isEmpty()) {
+            if (!hash.equals(imageSyncHash) || index != imageSyncChunks.size() || total != imageSyncTotal || data.isEmpty()) {
                 recordEvent("car_img_fail", request, "bad_chunk");
-                resetImageSync();
-                schedulePoll();
+                failAssetSync(request.type());
                 return;
             }
+            clearPending();
             imageSyncChunks.add(data);
             if (imageSyncChunks.size() < total) {
                 sendRequest("car_image", null, null, null);
@@ -724,21 +712,20 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             String joined = String.join("", imageSyncChunks);
             resetImageSync();
             saveAndDisplayCarImage(completedHash, joined);
-            if (!startNextControlIconSync()) schedulePoll();
+            continueAssetSync();
             return;
         }
         if ("control_icon".equals(request.type())) {
             if (reply.optInt("v") != WatchProtocol.PROTOCOL || !"control_icon_reply".equals(reply.optString("type"))) return;
-            clearPending();
             String hash = reply.optString("hash");
             int index = reply.optInt("index", -1);
             int total = reply.optInt("total", 0);
             String data = reply.optString("data");
-            if (!hash.equals(iconSyncHash) || index != iconSyncChunks.size() || total <= 0 || data.isEmpty()) {
-                resetIconSync();
-                if (!startNextControlIconSync()) schedulePoll();
+            if (!hash.equals(iconSyncHash) || index != iconSyncChunks.size() || total != iconSyncTotal || data.isEmpty()) {
+                failAssetSync(request.type());
                 return;
             }
+            clearPending();
             iconSyncChunks.add(data);
             if (iconSyncChunks.size() < total) {
                 sendRequest("control_icon", null, null, null);
@@ -748,7 +735,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             String joined = String.join("", iconSyncChunks);
             resetIconSync();
             saveAndDisplayControlIcon(completedHash, joined);
-            if (!startNextControlIconSync()) schedulePoll();
+            continueAssetSync();
             return;
         }
         if (reply.optInt("v") != WatchProtocol.PROTOCOL || !"reply".equals(reply.optString("type"))) return;
@@ -888,22 +875,22 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         renderAll();
         syncActionIconMetadata(reply.optJSONObject("actionIcons"));
-        String imgHash = reply.optString("carImageHash");
-        int imgChunks = reply.optInt("carImageChunks", 0);
-        boolean checkImage = "status".equals(request.type()) || "refresh".equals(request.type());
-        if (checkImage && supportsRequest("car_image") && !controlPending && confirmTitle.isEmpty()
-                && !imgHash.isEmpty() && imgChunks > 0 && !imgHash.equals(carImageHash) && !imgHash.equals(failedCarImageHash)) {
-            if (!imgHash.equals(imageSyncHash)) {
-                imageSyncHash = imgHash;
-                imageSyncTotal = imgChunks;
-                imageSyncChunks.clear();
-                recordEvent("car_img_start", request, imgHash + "x" + imgChunks);
+        boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type());
+        if (statusReply && !controlPending && confirmTitle.isEmpty()) {
+            String imgHash = reply.optString("carImageHash");
+            int imgChunks = reply.optInt("carImageChunks", 0);
+            if (supportsRequest("car_image") && !imgHash.isEmpty() && imgChunks > 0
+                    && !imgHash.equals(carImageHash) && !imgHash.equals(failedCarImageHash)) {
+                if (!imgHash.equals(imageSyncHash) || imgChunks != imageSyncTotal) {
+                    imageSyncHash = imgHash;
+                    imageSyncTotal = imgChunks;
+                    imageSyncChunks.clear();
+                    recordEvent("car_img_start", request, imgHash + "x" + imgChunks);
+                }
+            } else {
+                resetImageSync();
             }
-            sendRequest("car_image", null, null, null);
-            return;
-        }
-        if (checkImage && supportsRequest("control_icon") && !controlPending && confirmTitle.isEmpty()
-                && startNextControlIconSync()) {
+            continueAssetSync();
             return;
         }
         schedulePoll();
@@ -1086,6 +1073,19 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         iconSyncHash = "";
         iconSyncTotal = 0;
         iconSyncChunks.clear();
+    }
+
+    private void continueAssetSync() {
+        if (startNextControlIconSync()) return;
+        if (!imageSyncHash.isEmpty()) sendRequest("car_image", null, null, null);
+        else schedulePoll();
+    }
+
+    private void failAssetSync(String type) {
+        clearPending();
+        if ("car_image".equals(type)) resetImageSync();
+        else resetIconSync();
+        continueAssetSync();
     }
 
     private void loadCachedControlIcons() {
