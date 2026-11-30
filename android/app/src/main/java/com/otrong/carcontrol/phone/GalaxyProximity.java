@@ -20,6 +20,7 @@ final class GalaxyProximity {
     private static final String DEVICE = "galaxyProximity.device";
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
+    private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
@@ -93,6 +94,21 @@ final class GalaxyProximity {
     }
 
     boolean hasEnabledAction() { return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK); }
+
+    boolean prefersNotification() { return prefs.getBoolean(PREFER_NOTIFICATION, false); }
+
+    void setPrefersNotification(boolean preferred) {
+        if (prefersNotification() == preferred) return;
+        prefs.edit().putBoolean(PREFER_NOTIFICATION, preferred).apply();
+        revision++;
+        app.changed();
+    }
+
+    boolean hasUniqueConnectedVehicle(Binding selected) {
+        if (!matchesAuthorizedCard(selected)) return false;
+        GalaxyKeyPeer peer = findKeyCandidate().peer();
+        return peer != null && selected.address().equals(peer.address());
+    }
 
     void setEnabled(ControlDirection direction, boolean value) {
         if (binding == null || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)

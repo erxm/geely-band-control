@@ -479,10 +479,19 @@ final class ActionRouter {
         };
         Dispatch dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt, voice,
                 phoneLock, authorized.entry());
+        GalaxyKeyNotifications.Button notice = null;
+        if (authorized.entry() == LegacyEntry.PROXIMITY && proximity.prefersNotification()
+                && proximity.hasUniqueConnectedVehicle(proximity.binding())) {
+            notice = app.galaxyKeyNotifications.button(target.direction());
+        }
         try {
-            if (!app.widgets.clickAuthorizedControl(action, target)) {
+            boolean sent = notice != null ? notice.send() : app.widgets.clickAuthorizedControl(action, target);
+            if (!sent) {
+                if (notice != null) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
+        } catch (PendingIntent.CanceledException canceled) {
+            return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
         } catch (RuntimeException unavailable) {
             if (!exclusive) observeControl(dispatch, function, false, false);
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
@@ -490,7 +499,9 @@ final class ActionRouter {
         observeControl(dispatch, function, exclusive, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
-        return new DispatchResult("dispatched", DISPATCHED);
+        String note = authorized.entry() != LegacyEntry.PROXIMITY ? DISPATCHED
+                : notice == null ? "已点按官方小组件，等待锁态回读" : "已通过官方通知派发，等待锁态回读";
+        return new DispatchResult("dispatched", note);
     }
 
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {

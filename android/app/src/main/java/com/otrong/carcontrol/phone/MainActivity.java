@@ -1407,6 +1407,8 @@ public final class MainActivity extends Activity {
         Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
         add(controls, switches, 0);
         add(controls, button("解锁灵敏度 · 地点与时段", () -> showUnlockProfiles(proximity)), 8);
+        Button route = button("", () -> showGalaxyControlRoute(proximity));
+        add(controls, route, 8);
         Button rebind = button("重新绑定蓝牙钥匙", () -> chooseGalaxyProximityKey(proximity));
         add(controls, rebind, 8);
         add(card, controls, 8);
@@ -1435,6 +1437,7 @@ public final class MainActivity extends Activity {
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             controls.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
+            route.setText("车控方式 · " + (proximity.prefersNotification() ? "优先官方通知" : "官方小组件"));
             rebind.setVisibility(step == GalaxyKeyStep.READY ? View.VISIBLE : View.GONE);
             unlock.setEnabled(bound);
             lock.setEnabled(bound);
@@ -1442,6 +1445,23 @@ public final class MainActivity extends Activity {
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
         };
         return card;
+    }
+
+    private void showGalaxyControlRoute(GalaxyProximity proximity) {
+        if (app.loadedCarKey() != proximity) return;
+        dialogs.builder().setTitle("银河自动车锁方式")
+                .setSingleChoiceItems(new String[]{"官方小组件", "优先官方通知"}, proximity.prefersNotification() ? 1 : 0,
+                        (dialog, index) -> {
+                            dialog.dismiss();
+                            if (app.loadedCarKey() != proximity) return;
+                            proximity.setPrefersNotification(index == 1);
+                            if (index == 1 && !MiHomeNotificationListener.hasAccess(this)) {
+                                dialogs.builder().setTitle("需要通知使用权")
+                                        .setMessage("授权后可识别银河官方钥匙通知和上锁、解锁按钮。通知按钮不可用时沿用官方小组件。")
+                                        .setNegativeButton("稍后", null)
+                                        .setPositiveButton("打开设置", (ignored, which) -> openNotificationAccess()).show();
+                            }
+                        }).setNegativeButton("取消", null).show();
     }
 
     private void showUnlockProfiles(GalaxyProximity proximity) {

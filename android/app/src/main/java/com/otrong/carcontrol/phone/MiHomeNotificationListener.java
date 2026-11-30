@@ -16,14 +16,26 @@ public class MiHomeNotificationListener extends NotificationListenerService {
     }
 
     @Override public void onListenerConnected() {
-        app().setVoiceListenerConnected(true);
+        GarageApp app = app();
+        app.galaxyKeyNotifications.clear();
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification notice : active) app.galaxyKeyNotifications.update(this, notice);
+            }
+        } catch (SecurityException | IllegalStateException unavailable) {
+            app.galaxyKeyNotifications.clear();
+        }
+        app.setVoiceListenerConnected(true);
     }
 
     @Override public void onListenerDisconnected() {
+        app().galaxyKeyNotifications.clear();
         app().setVoiceListenerConnected(false);
     }
 
     @Override public void onDestroy() {
+        app().galaxyKeyNotifications.clear();
         app().setVoiceListenerConnected(false);
         super.onDestroy();
     }
@@ -31,6 +43,10 @@ public class MiHomeNotificationListener extends NotificationListenerService {
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         GarageApp app = app();
         String source = posted.getPackageName();
+        if (BrandConfig.GALAXY.packageName.equals(source)) {
+            app.galaxyKeyNotifications.update(this, posted);
+            return;
+        }
         if (!app.listensForVoice(source)) return;
         if (OppoVoiceAdapter.PACKAGE.equals(source) && Build.VERSION.SDK_INT >= 29
                 && (!source.equals(posted.getOpPkg()) || !ModuleRegistry.Voice.OPPO.matchesUid(this, posted.getUid()))) return;
@@ -40,6 +56,12 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
                 extras.getCharSequence(Notification.EXTRA_TEXT), extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
                 extras.getCharSequence(Notification.EXTRA_TITLE)));
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification removed) {
+        if (BrandConfig.GALAXY.packageName.equals(removed.getPackageName())) {
+            app().galaxyKeyNotifications.remove(removed.getKey());
+        }
     }
 
     private GarageApp app() { return (GarageApp) getApplication(); }

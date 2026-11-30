@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class GarageApp extends Application {
+    final GalaxyKeyNotifications galaxyKeyNotifications = new GalaxyKeyNotifications();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
     private static final String ARMED_CARD_ID = "armedCardId";

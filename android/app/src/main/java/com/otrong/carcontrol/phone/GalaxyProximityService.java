@@ -25,7 +25,7 @@ import android.os.SystemClock;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** Keeps the user-started, filtered scanner active while the phone is locked. */
+/** Keeps user-started distance monitoring active while the phone is locked. */
 public final class GalaxyProximityService extends Service {
     static final String SESSION = "session";
     private static final String STOP = "com.otrong.carcontrol.phone.STOP_GALAXY_PROXIMITY";
@@ -45,6 +45,9 @@ public final class GalaxyProximityService extends Service {
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private ScanCallback callback;
+    private GalaxyConnectedRssi connectedRssi;
+    private enum SampleSource { BROADCAST, CONNECTION }
+    private SampleSource sampleSource;
     private GalaxyProximityPolicy lockPolicy = new GalaxyProximityPolicy();
     private GalaxyProximityPolicy unlockPolicy = new GalaxyProximityPolicy();
     private GalaxyUnlockLocation location;
@@ -82,6 +85,11 @@ public final class GalaxyProximityService extends Service {
         session = requested;
         selected = proximity.binding();
         location = new GalaxyUnlockLocation(this);
+        connectedRssi = new GalaxyConnectedRssi(this, main, selected.address(), (rssi, at) -> {
+            if (proximity.current(session) && app.galaxyKeyNotifications.ready()) {
+                recordSample(SampleSource.CONNECTION, rssi, at);
+            }
+        });
         locationForeground = false;
         triedLocationForeground = false;
         try {
@@ -150,39 +158,56 @@ public final class GalaxyProximityService extends Service {
     private void record(ScanResult result) {
         try {
             if (result.getDevice() == null || !selected.address().equals(result.getDevice().getAddress())) return;
-            syncSettings();
-            long at = result.getTimestampNanos() / 1_000_000;
-            if (at < acceptAfter) return;
-            long now = SystemClock.elapsedRealtime();
-            int rssi = result.getRssi();
-            lockPolicy.receive(rssi, at, now);
-            if (proximity.enabled(ControlDirection.UNLOCK)) {
-                if (upcoming == null || rssi <= GalaxyProximityPolicy.FAR_DBM) selectUnlockProfile();
-                unlockPolicy.receive(rssi, at, now, upcoming);
-            }
-            if (at > lastSampleAt && at <= now && now - at <= GalaxyProximityPolicy.SAMPLE_AGE_MS && rssi > -127 && rssi < 0) {
-                lastSampleAt = at;
-                lastRssi = rssi;
-            }
-            GalaxyProximityPolicy.Proposal proposal = nextProposal(now);
-            // A scan callback can arrive while periodic Handler work is delayed by sleep.
-            if (proposal != null && (proposal != observed || now - lastEvaluatedAt >= TICK_MS)) {
-                main.removeCallbacks(tick);
-                evaluate();
-            }
+            recordSample(SampleSource.BROADCAST, result.getRssi(), result.getTimestampNanos() / 1_000_000L);
         } catch (SecurityException revoked) {
             stopWithReason("附近设备权限已撤销");
         }
+    }
+
+    private void recordSample(SampleSource source, int rssi, long at) {
+        syncSettings();
+        long now = SystemClock.elapsedRealtime();
+        if (at < acceptAfter || at > now || at <= lastSampleAt || now - at > GalaxyProximityPolicy.SAMPLE_AGE_MS
+                || rssi <= -127 || rssi >= 0) return;
+        if (source == SampleSource.BROADCAST && sampleSource == SampleSource.CONNECTION && sampleFresh(now)
+                && connectedRssi.connected() && app.galaxyKeyNotifications.ready()) return;
+        if (sampleSource != source) {
+            if (sampleFresh(now)) {
+                lockPolicy.changeSampleSource();
+                unlockPolicy.changeSampleSource();
+            } else {
+                resetDistanceEvidence();
+            }
+            sampleSource = source;
+        }
+        lastSampleAt = at;
+        lastRssi = rssi;
+        lockPolicy.receive(rssi, at, now);
+        if (proximity.enabled(ControlDirection.UNLOCK)) {
+            if (upcoming == null || rssi <= GalaxyProximityPolicy.FAR_DBM) selectUnlockProfile();
+            unlockPolicy.receive(rssi, at, now, upcoming);
+        }
+        GalaxyProximityPolicy.Proposal proposal = nextProposal(now);
+        if (proposal != null && (proposal != observed || now - lastEvaluatedAt >= TICK_MS)) evaluate();
+    }
+
+    private boolean sampleFresh(long now) {
+        return lastSampleAt >= 0 && now - lastSampleAt <= GalaxyProximityPolicy.SAMPLE_AGE_MS;
     }
 
     private void syncSettings() {
         if (revision == proximity.revision()) return;
         revision = proximity.revision();
         acceptAfter = SystemClock.elapsedRealtime();
+        resetDistanceEvidence();
+        nextWaitingLinkCheckAt = 0;
+    }
+
+    private void resetDistanceEvidence() {
         lockPolicy = new GalaxyProximityPolicy();
         unlockPolicy = new GalaxyProximityPolicy();
+        sampleSource = null;
         lastSampleAt = -1;
-        nextWaitingLinkCheckAt = 0;
     }
 
     private GalaxyProximityPolicy activePolicy(ControlDirection direction) {
@@ -250,6 +275,12 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         syncSettings();
+        boolean officialReady = app.galaxyKeyNotifications.ready();
+        if (sampleSource == SampleSource.CONNECTION && (!officialReady || !connectedRssi.connected())) {
+            resetDistanceEvidence();
+        }
+        connectedRssi.update(adapter, lastEvaluatedAt, officialReady,
+                () -> proximity.matchesCardSignature(selected) && proximity.hasUniqueConnectedVehicle(selected));
         updateLocation();
         selectUnlockProfile();
         GalaxyProximityPolicy.Proposal proposal = nextProposal(lastEvaluatedAt);
@@ -315,7 +346,7 @@ public final class GalaxyProximityService extends Service {
         observed = null;
         waitingReason = "";
         String note = switch (result.state()) {
-            case "dispatched" -> "已点按官方小组件，等待锁态回读";
+            case "dispatched" -> result.note();
             case "blocked" -> "未点按 · " + result.note();
             default -> result.note();
         };
@@ -330,13 +361,15 @@ public final class GalaxyProximityService extends Service {
     }
 
     private String waitingForSamples(long now) {
-        if (lastSampleAt >= 0 && now - lastSampleAt <= GalaxyProximityPolicy.SAMPLE_AGE_MS) {
+        if (sampleFresh(now)) {
             return "正在收集车机的连续 BLE 样本";
         }
+        if (connectedRssi.openingOrReading()) return "正在读取车机连接态 RSSI";
         if (now >= nextWaitingLinkCheckAt) {
             nextWaitingLinkCheckAt = now + 5_000L;
             waitingSamples = proximity.hasConnectedKey(selected.address())
-                    ? "钥匙已连接，暂未收到车机 BLE 广播"
+                    ? (app.galaxyKeyNotifications.ready() ? "钥匙已就绪，等待连接态 RSSI"
+                        : "钥匙已连接，等待可识别的官方就绪通知")
                     : "暂未收到车机 BLE 广播，请核对银河 App 的钥匙连接";
         }
         return waitingSamples;
@@ -348,8 +381,9 @@ public final class GalaxyProximityService extends Service {
                     ? upcoming : unlockPolicy.sensitivity();
             status += "\n解锁档「" + effective.name() + "」 · " + effective.dbm() + " dBm";
             if (!effective.equals(upcoming)) status += " · 下次「" + upcoming.name() + "」 " + upcoming.dbm() + " dBm";
-            long age = SystemClock.elapsedRealtime() - lastSampleAt;
-            if (lastSampleAt >= 0 && age <= GalaxyProximityPolicy.SAMPLE_AGE_MS) status += " · 当前 " + lastRssi + " dBm";
+        }
+        if (sampleFresh(SystemClock.elapsedRealtime())) {
+            status += " · " + (sampleSource == SampleSource.CONNECTION ? "连接态 RSSI " : "广播 RSSI ") + lastRssi + " dBm";
         }
         proximity.showStatus(session, status);
     }
@@ -370,6 +404,7 @@ public final class GalaxyProximityService extends Service {
     @SuppressLint("MissingPermission")
     private void stopScan() {
         main.removeCallbacks(tick);
+        if (connectedRssi != null) connectedRssi.stop();
         if (location != null) location.stop();
         ScanCallback old = callback;
         callback = null;
