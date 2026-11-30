@@ -1,7 +1,7 @@
 <template>
   <stack class="page">
     <stack class="theme-layer">
-      <image class="theme-background" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
+      <image class="{{ 'theme-background' + (isCircularShell && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
     <div class="home-layout-pending" if="{{ !homeLayoutReady }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell }}">
@@ -1859,6 +1859,14 @@ export default createGaragePage({ lite: false })
 }
 .theme-background {
   object-fit: cover;
+}
+.theme-background-single-dial {
+  /* Round firmware can round the cover scale down and expose a rim at the screen edge. */
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 102%;
+  height: 102%;
 }
 .theme-panel-day {
   background-color: rgba(243, 248, 252, 0.93);
