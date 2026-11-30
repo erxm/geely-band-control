@@ -49,7 +49,7 @@ public class AppUpdateTest {
         JSONObject asset = new JSONObject().put("name", GitHubRelease.INSTALLER_ASSET)
                 .put("state", "uploaded").put("size", 2048)
                 .put("digest", "sha256:" + "ab".repeat(32))
-                .put("browser_download_url", "https://github.com/zjs215/geely-band-control/releases/download/"
+                .put("browser_download_url", "https://github.com/zjs215/pocket-car-control/releases/download/"
                         + tag + "/" + GitHubRelease.INSTALLER_ASSET);
         GitHubRelease.Release release = new GitHubRelease.Release(tag, new JSONArray().put(asset));
 
@@ -84,7 +84,7 @@ public class AppUpdateTest {
         String tag = "v" + version;
         JSONObject asset = new JSONObject().put("name", target.asset).put("state", "uploaded").put("size", 1024)
                 .put("digest", "sha256:" + "ab".repeat(32))
-                .put("browser_download_url", "https://github.com/zjs215/geely-band-control/releases/download/"
+                .put("browser_download_url", "https://github.com/zjs215/pocket-car-control/releases/download/"
                         + tag + "/" + target.asset);
         return new GitHubRelease.Release(tag, new JSONArray().put(asset));
     }
