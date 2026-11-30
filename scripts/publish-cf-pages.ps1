@@ -114,6 +114,11 @@ $installerRelease = [ordered]@{
 }
 [IO.File]::WriteAllText((Join-Path $installerManifestDir 'latest.json'), ($installerRelease | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 
+$migrationNote = ''
+if ([version]$version -ge [version]'0.4.3') {
+    $migrationNote = '<p>从旧包名版本升级时，新版会作为新应用安装。请手动下载新版安装助手，并在新版重新绑定小组件、授权车控和连接穿戴设备。<a href="https://github.com/zjs215/pocket-car-control#旧包名迁移与重新授权">查看迁移步骤</a></p>'
+}
+
 $indexHtml = @"
 <!doctype html>
 <html lang="zh-CN">
@@ -132,6 +137,7 @@ $indexHtml = @"
 <body>
   <h1>腕上车控 · $tag</h1>
   <p>Cloudflare Pages 国内加速分发节点。</p>
+  $migrationNote
   <div class="card">
     <ul>
       <li id="installer"><a href="./$InstallerTag/$installerName">车控安装助手 $installerVersion</a></li>
@@ -140,6 +146,7 @@ $indexHtml = @"
       <li><a href="./$tag/wrist-car-control.rpk">Vela 完整版 RPK (wrist-car-control.rpk)</a></li>
       <li><a href="./$tag/wrist-car-control-lite.rpk">Vela Lite RPK (wrist-car-control-lite.rpk)</a></li>
       $iconLink
+      <li><a href="./$tag/SHA256SUMS.txt">手机与穿戴端 SHA-256</a> · <a href="./$InstallerTag/SHA256SUMS.txt">安装助手 SHA-256</a></li>
       <li><a href="./latest.json">latest.json</a></li>
     </ul>
   </div>
