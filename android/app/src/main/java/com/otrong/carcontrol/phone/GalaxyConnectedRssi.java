@@ -31,12 +31,17 @@ final class GalaxyConnectedRssi {
     private long connectAt;
     private long nextAttemptAt;
     private long requestedAt = -1;
+    private String status = "尚未尝试连接态采样";
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt source, int status, int newState) {
             if (source != gatt) return;
-            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) connected = true;
-            else retryLater(SystemClock.elapsedRealtime());
+            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                connected = true;
+                GalaxyConnectedRssi.this.status = "测距连接已打开，等待 RSSI";
+            } else {
+                retryLater(SystemClock.elapsedRealtime(), "测距连接未建立或已断开（" + status + "）");
+            }
         }
 
         @Override public void onReadRemoteRssi(BluetoothGatt source, int rssi, int status) {
@@ -45,7 +50,7 @@ final class GalaxyConnectedRssi {
             requestedAt = -1;
             long now = SystemClock.elapsedRealtime();
             if (now - sampledAt > READ_TIMEOUT_MS || status != BluetoothGatt.GATT_SUCCESS || rssi <= -127 || rssi >= 0) {
-                retryLater(now);
+                retryLater(now, "未收到有效 RSSI（" + status + "）");
                 return;
             }
             samples.sample(rssi, sampledAt);
@@ -60,7 +65,7 @@ final class GalaxyConnectedRssi {
     }
 
     boolean connected() { return connected; }
-    boolean openingOrReading() { return gatt != null; }
+    String status() { return status; }
 
     @SuppressLint("MissingPermission")
     void update(BluetoothAdapter adapter, long now, boolean officialReady, BooleanSupplier stillSameConnectedVehicle) {
@@ -72,24 +77,28 @@ final class GalaxyConnectedRssi {
         if (gatt == null) {
             if (now < nextAttemptAt || now - readySince < READY_SETTLE_MS) return;
             nextAttemptAt = now + RETRY_MS;
-            if (!stillSameConnectedVehicle.getAsBoolean()) return;
+            if (!stillSameConnectedVehicle.getAsBoolean()) {
+                status = "待确认绑定地址在线";
+                return;
+            }
             try {
                 connectAt = now;
                 gatt = adapter.getRemoteDevice(address).connectGatt(context, false, callback,
                         BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main);
+                status = gatt == null ? "系统未打开测距连接" : "正在打开连接态测距";
             } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
-                retryLater(now);
+                retryLater(now, "系统拒绝打开测距连接");
             }
         } else if (!connected) {
-            if (now - connectAt > CONNECT_TIMEOUT_MS) retryLater(now);
+            if (now - connectAt > CONNECT_TIMEOUT_MS) retryLater(now, "等待测距连接超时");
         } else if (requestedAt >= 0) {
-            if (now - requestedAt > READ_TIMEOUT_MS) retryLater(now);
+            if (now - requestedAt > READ_TIMEOUT_MS) retryLater(now, "等待 RSSI 回调超时");
         } else {
             try {
                 requestedAt = now;
-                if (!gatt.readRemoteRssi()) retryLater(now);
+                if (!gatt.readRemoteRssi()) retryLater(now, "系统拒绝读取 RSSI");
             } catch (SecurityException | IllegalStateException unavailable) {
-                retryLater(now);
+                retryLater(now, "系统拒绝读取 RSSI");
             }
         }
     }
@@ -97,11 +106,13 @@ final class GalaxyConnectedRssi {
     void stop() {
         readySince = -1;
         close();
+        status = "尚未尝试连接态采样";
     }
 
-    private void retryLater(long now) {
+    private void retryLater(long now, String reason) {
         nextAttemptAt = now + RETRY_MS;
         close();
+        status = reason;
     }
 
     @SuppressLint("MissingPermission")

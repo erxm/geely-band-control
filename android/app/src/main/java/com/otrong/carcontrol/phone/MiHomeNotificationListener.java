@@ -10,41 +10,55 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
 public class MiHomeNotificationListener extends NotificationListenerService {
+    private static MiHomeNotificationListener keyListener;
+
     static boolean hasAccess(Context context) {
         return context.getSystemService(NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(context, com.garage.bandcontrol.MiHomeNotificationListener.class));
     }
 
     @Override public void onListenerConnected() {
-        GarageApp app = app();
-        app.galaxyKeyNotifications.clear();
+        keyListener = this;
+        refreshGalaxyKeyNotifications();
+        app().setVoiceListenerConnected(true);
+    }
+
+    static void refreshGalaxyKeyNotifications() {
+        MiHomeNotificationListener current = keyListener;
+        if (current == null) return;
+        GalaxyKeyNotifications notices = current.app().galaxyKeyNotifications;
         try {
-            StatusBarNotification[] active = getActiveNotifications();
+            StatusBarNotification[] active = current.getActiveNotifications();
+            notices.clear();
             if (active != null) {
-                for (StatusBarNotification notice : active) app.galaxyKeyNotifications.update(this, notice);
+                for (StatusBarNotification notice : active) notices.update(current, notice);
             }
         } catch (SecurityException | IllegalStateException unavailable) {
-            app.galaxyKeyNotifications.clear();
+            notices.clear();
         }
-        app.setVoiceListenerConnected(true);
     }
 
     @Override public void onListenerDisconnected() {
-        app().galaxyKeyNotifications.clear();
-        app().setVoiceListenerConnected(false);
+        clearKeyListener();
     }
 
     @Override public void onDestroy() {
+        clearKeyListener();
+        super.onDestroy();
+    }
+
+    private void clearKeyListener() {
+        if (keyListener != this) return;
+        keyListener = null;
         app().galaxyKeyNotifications.clear();
         app().setVoiceListenerConnected(false);
-        super.onDestroy();
     }
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         GarageApp app = app();
         String source = posted.getPackageName();
         if (BrandConfig.GALAXY.packageName.equals(source)) {
-            app.galaxyKeyNotifications.update(this, posted);
+            if (keyListener == this) app.galaxyKeyNotifications.update(this, posted);
             return;
         }
         if (!app.listensForVoice(source)) return;
@@ -59,7 +73,7 @@ public class MiHomeNotificationListener extends NotificationListenerService {
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification removed) {
-        if (BrandConfig.GALAXY.packageName.equals(removed.getPackageName())) {
+        if (keyListener == this && BrandConfig.GALAXY.packageName.equals(removed.getPackageName())) {
             app().galaxyKeyNotifications.remove(removed.getKey());
         }
     }

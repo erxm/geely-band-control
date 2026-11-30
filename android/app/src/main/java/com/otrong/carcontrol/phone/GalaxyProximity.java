@@ -244,7 +244,32 @@ final class GalaxyProximity {
         }
     }
 
+    @SuppressLint("MissingPermission")
     boolean hasConnectedKey(String address) {
-        return GalaxyKeyPeer.hasConnectedAddress(readKeyConnections().peers(), address);
+        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
+        if (manager == null || !BluetoothAdapter.checkBluetoothAddress(address)) return false;
+        try {
+            BluetoothAdapter adapter = manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) return false;
+            BluetoothDevice device = adapter.getRemoteDevice(address);
+            return profileConnected(manager, device, BluetoothProfile.GATT)
+                    || profileConnected(manager, device, BluetoothProfile.GATT_SERVER);
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            return false;
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private static boolean profileConnected(BluetoothManager manager, BluetoothDevice device, int profile) {
+        try {
+            if (manager.getConnectionState(device, profile) == BluetoothProfile.STATE_CONNECTED) return true;
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            // Some devices expose one profile query while rejecting another.
+        }
+        try {
+            return manager.getConnectedDevices(profile).contains(device);
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            return false;
+        }
     }
 }

@@ -7,13 +7,17 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
@@ -35,6 +39,9 @@ public final class GalaxyProximityService extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::evaluate;
+    private final BroadcastReceiver keyLinkReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { onKeyLinkChanged(intent); }
+    };
     private GarageApp app;
     private GalaxyProximity proximity;
     private GalaxyProximity.Binding selected;
@@ -46,6 +53,8 @@ public final class GalaxyProximityService extends Service {
     private BluetoothLeScanner scanner;
     private ScanCallback callback;
     private GalaxyConnectedRssi connectedRssi;
+    private GalaxyKeyAcl keyAcl;
+    private boolean keyLinkRegistered;
     private enum SampleSource { BROADCAST, CONNECTION }
     private SampleSource sampleSource;
     private GalaxyProximityPolicy lockPolicy = new GalaxyProximityPolicy();
@@ -60,6 +69,7 @@ public final class GalaxyProximityService extends Service {
     private boolean refreshRequested;
     private String waitingReason = "";
     private long nextWaitingLinkCheckAt;
+    private long nextNoticeRefreshAt;
     private String waitingSamples = "等待已绑定钥匙的连续样本";
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -84,6 +94,8 @@ public final class GalaxyProximityService extends Service {
         proximity = loaded;
         session = requested;
         selected = proximity.binding();
+        keyAcl = new GalaxyKeyAcl(selected.address());
+        nextNoticeRefreshAt = 0;
         location = new GalaxyUnlockLocation(this);
         connectedRssi = new GalaxyConnectedRssi(this, main, selected.address(), (rssi, at) -> {
             if (proximity.current(session) && app.galaxyKeyNotifications.ready()) {
@@ -101,9 +113,47 @@ public final class GalaxyProximityService extends Service {
         if (!proximity.matchesAuthorizedCard(selected) || !proximity.hasEnabledAction()) {
             stopWithReason("车辆授权已变化");
         } else {
+            registerKeyLinkReceiver();
             startScan();
         }
         return START_NOT_STICKY;
+    }
+
+    private void registerKeyLinkReceiver() {
+        IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED);
+        filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(keyLinkReceiver, filter, Context.RECEIVER_EXPORTED);
+            else registerReceiver(keyLinkReceiver, filter);
+            keyLinkRegistered = true;
+        } catch (SecurityException | IllegalArgumentException unavailable) {
+            // The system GATT profile remains an independent source.
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private void onKeyLinkChanged(Intent intent) {
+        if (proximity == null || !proximity.current(session) || keyAcl == null) return;
+        if (Build.VERSION.SDK_INT >= 33 && intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT,
+                BluetoothDevice.TRANSPORT_AUTO) == BluetoothDevice.TRANSPORT_BREDR) return;
+        BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+        if (device == null) return;
+        boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
+        if (!connected && !BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction())) return;
+        try {
+            if (!keyAcl.observe(device.getAddress(), connected, SystemClock.elapsedRealtime())) return;
+            if (!connected) {
+                connectedRssi.stop();
+                if (sampleSource == SampleSource.CONNECTION) resetDistanceEvidence();
+            }
+            nextWaitingLinkCheckAt = 0;
+            nextNoticeRefreshAt = 0;
+            main.removeCallbacks(tick);
+            main.post(tick);
+        } catch (SecurityException revoked) {
+            // The normal monitoring tick handles revoked Bluetooth permission.
+        }
     }
 
     private Notification notification() {
@@ -275,12 +325,17 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         syncSettings();
-        boolean officialReady = app.galaxyKeyNotifications.ready();
+        if (!app.galaxyKeyNotifications.ready() && lastEvaluatedAt >= nextNoticeRefreshAt
+                && app.voiceListenerConnected()) {
+            nextNoticeRefreshAt = lastEvaluatedAt + 5_000L;
+            MiHomeNotificationListener.refreshGalaxyKeyNotifications();
+        }
+        boolean officialReady = app.galaxyKeyNotifications.ready() && !keyAcl.disconnected();
         if (sampleSource == SampleSource.CONNECTION && (!officialReady || !connectedRssi.connected())) {
             resetDistanceEvidence();
         }
         connectedRssi.update(adapter, lastEvaluatedAt, officialReady,
-                () -> proximity.matchesCardSignature(selected) && proximity.hasUniqueConnectedVehicle(selected));
+                () -> proximity.hasConnectedKey(selected.address()) || keyAcl.recentlyConnected(lastEvaluatedAt));
         updateLocation();
         selectUnlockProfile();
         GalaxyProximityPolicy.Proposal proposal = nextProposal(lastEvaluatedAt);
@@ -318,7 +373,7 @@ public final class GalaxyProximityService extends Service {
             app.note("靠近自动解锁未点按", "本次档位已过启用时段，下一次靠近重新选档", false);
             return;
         }
-        if (!proximity.hasConnectedKey(selected.address())) {
+        if (!hasLiveKeyLink()) {
             waitFor(direction, "等待系统复核已绑定车机的蓝牙连接");
             return;
         }
@@ -339,7 +394,8 @@ public final class GalaxyProximityService extends Service {
         }
         ActionRouter.DispatchResult result = check.target() == null
                 ? new ActionRouter.DispatchResult("blocked", check.reason())
-                : app.actions.executeGalaxyProximityLock(selected, direction, () -> revision == proximity.revision()
+                : app.actions.executeGalaxyProximityLock(selected, direction, this::hasLiveKeyLink,
+                        () -> revision == proximity.revision()
                         && policy.pending(SystemClock.elapsedRealtime()) == proposal
                         && (direction == ControlDirection.LOCK || policy.sensitivity().activeAt(LocalDateTime.now())));
         policy.consume();
@@ -360,19 +416,33 @@ public final class GalaxyProximityService extends Service {
         showStatus(actionLabel(direction) + " · " + reason);
     }
 
+    private boolean hasLiveKeyLink() {
+        if (keyAcl.disconnected()) return false;
+        return proximity.hasConnectedKey(selected.address())
+                || sampleSource == SampleSource.CONNECTION && connectedRssi.connected()
+                && app.galaxyKeyNotifications.ready() && sampleFresh(SystemClock.elapsedRealtime());
+    }
+
     private String waitingForSamples(long now) {
         if (sampleFresh(now)) {
             return "正在收集车机的连续 BLE 样本";
         }
-        if (connectedRssi.openingOrReading()) return "正在读取车机连接态 RSSI";
         if (now >= nextWaitingLinkCheckAt) {
             nextWaitingLinkCheckAt = now + 5_000L;
-            waitingSamples = proximity.hasConnectedKey(selected.address())
-                    ? (app.galaxyKeyNotifications.ready() ? "钥匙已就绪，等待连接态 RSSI"
-                        : "钥匙已连接，等待可识别的官方就绪通知")
-                    : "暂未收到车机 BLE 广播，请核对银河 App 的钥匙连接";
+            String link;
+            if (keyAcl.disconnected()) link = "绑定车机已断开，等待重新连接";
+            else if (proximity.hasConnectedKey(selected.address())) link = "绑定地址在线";
+            else if (keyAcl.recentlyConnected(now)) link = "已捕获绑定车机连接事件";
+            else {
+                GalaxyKeyPeer candidate = proximity.findKeyCandidate().peer();
+                link = candidate != null && !selected.address().equals(candidate.address())
+                        ? "系统看到另一车机地址，核对同车后可重新绑定" : "待捕获绑定车机的连接事件";
+            }
+            String notice = app.voiceListenerConnected() ? app.galaxyKeyNotifications.status()
+                    : MiHomeNotificationListener.hasAccess(this) ? "口袋车控通知监听未连接" : "请开启口袋车控通知使用权";
+            waitingSamples = "蓝牙链路 · " + link + "\n官方通知 · " + notice;
         }
-        return waitingSamples;
+        return waitingSamples + "\n连接态 RSSI · " + connectedRssi.status();
     }
 
     private void showStatus(String status) {
@@ -404,6 +474,10 @@ public final class GalaxyProximityService extends Service {
     @SuppressLint("MissingPermission")
     private void stopScan() {
         main.removeCallbacks(tick);
+        if (keyLinkRegistered) {
+            unregisterReceiver(keyLinkReceiver);
+            keyLinkRegistered = false;
+        }
         if (connectedRssi != null) connectedRssi.stop();
         if (location != null) location.stop();
         ScanCallback old = callback;

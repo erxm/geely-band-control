@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Locale;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class GalaxyKeyPeerTest {
@@ -39,10 +38,4 @@ public final class GalaxyKeyPeerTest {
                 new GalaxyKeyPeer(BAND, "GeelyVehicleA23", false))).isEmpty());
     }
 
-    @Test public void verifiesOnlyTheConfirmedAddressAfterBinding() {
-        GalaxyKeyPeer carWithNoName = new GalaxyKeyPeer(CAR, null, true);
-        GalaxyKeyPeer other = new GalaxyKeyPeer(OTHER_CAR, "GeelyAuto", true);
-        assertTrue(GalaxyKeyPeer.hasConnectedAddress(List.of(carWithNoName, other), CAR));
-        assertFalse(GalaxyKeyPeer.hasConnectedAddress(List.of(other), CAR));
-    }
 }

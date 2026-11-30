@@ -17,13 +17,16 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Tracks current official key notifications only. All calls run on the main thread. */
 final class GalaxyKeyNotifications {
     private static final String PACKAGE = BrandConfig.GALAXY.packageName;
     private final Map<String, KeyNotice> notices = new LinkedHashMap<>();
+    private final Set<String> officialPosts = new LinkedHashSet<>();
 
     record Button(PendingIntent intent, View view) {
         boolean send() throws PendingIntent.CanceledException {
@@ -37,36 +40,37 @@ final class GalaxyKeyNotifications {
 
     private record KeyNotice(Button unlock, Button lock, boolean ready) {}
 
-    void clear() { notices.clear(); }
-    void remove(String key) { notices.remove(key); }
+    void clear() {
+        notices.clear();
+        officialPosts.clear();
+    }
+
+    void remove(String key) {
+        notices.remove(key);
+        officialPosts.remove(key);
+    }
 
     @SuppressWarnings("deprecation")
     void update(Context context, StatusBarNotification posted) {
         if (!PACKAGE.equals(posted.getPackageName())) return;
-        notices.remove(posted.getKey());
+        remove(posted.getKey());
         if (!Process.myUserHandle().equals(posted.getUser())
                 || Build.VERSION.SDK_INT >= 29 && !PACKAGE.equals(posted.getOpPkg())) return;
         try {
             int uid = context.getPackageManager().getPackageUid(PACKAGE, 0);
             if (posted.getUid() != uid) return;
             Notification notification = posted.getNotification();
-            NoticeFields fields = new NoticeFields();
-            Bundle extras = notification.extras;
-            if (extras != null) {
-                for (String key : List.of(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
-                        Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT)) {
-                    fields.observeText(extras.getCharSequence(key));
+            officialPosts.add(posted.getKey());
+            NoticeFields fields = readFields(context, notification.extras, notification.bigContentView);
+            if (!fields.recognized() || fields.views.isEmpty()) {
+                NoticeFields compact = readFields(context, notification.extras, notification.contentView);
+                if (compact.recognized()) {
+                    if (!fields.recognized() || !compact.views.isEmpty() && compact.ready == fields.ready
+                            && compact.disconnected == fields.disconnected) fields = compact;
+                    else fields.disconnected |= compact.disconnected;
                 }
             }
-            RemoteViews remote = notification.bigContentView != null ? notification.bigContentView : notification.contentView;
-            if (remote != null && PACKAGE.equals(remote.getPackage())) {
-                try {
-                    fields.visit(remote.apply(context, new FrameLayout(context)));
-                } catch (RuntimeException incompatibleView) {
-                    // Standard notification actions remain usable when the custom view cannot be inflated.
-                }
-            }
-            if (!fields.keyNotice || !(fields.ready || fields.disconnected)) return;
+            if (!fields.recognized()) return;
             EnumMap<ControlDirection, List<Button>> actions = new EnumMap<>(ControlDirection.class);
             if (notification.actions != null) {
                 for (Notification.Action action : notification.actions) {
@@ -83,9 +87,33 @@ final class GalaxyKeyNotifications {
         }
     }
 
+    private static NoticeFields readFields(Context context, Bundle extras, RemoteViews remote) {
+        NoticeFields fields = new NoticeFields();
+        if (extras != null) {
+            for (String key : List.of(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
+                    Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT)) {
+                fields.observeText(extras.getCharSequence(key));
+            }
+        }
+        if (remote != null && PACKAGE.equals(remote.getPackage())) {
+            try {
+                fields.visit(remote.apply(context, new FrameLayout(context)));
+            } catch (RuntimeException incompatibleView) {
+                // A posting can still expose standard actions and status text.
+            }
+        }
+        return fields;
+    }
+
     boolean ready() {
         KeyNotice notice = singleNotice();
         return notice != null && notice.ready();
+    }
+
+    String status() {
+        if (notices.isEmpty()) return officialPosts.isEmpty() ? "未读到银河通知" : "读到银河通知，未识别钥匙状态";
+        if (notices.size() != 1) return "存在多条钥匙通知";
+        return ready() ? "钥匙已就绪" : "钥匙通知未就绪";
     }
 
     Button button(ControlDirection direction) {
@@ -112,7 +140,7 @@ final class GalaxyKeyNotifications {
 
     static boolean readyText(String text) {
         return switch (text) {
-            case "已连接", "已连接车辆", "蓝牙钥匙已连接", "手机钥匙已连接" -> true;
+            case "已连接", "已连接车辆", "车辆已连接", "蓝牙钥匙已连接", "手机钥匙已连接", "连接状态：已连接", "连接状态:已连接" -> true;
             default -> false;
         };
     }
@@ -126,6 +154,8 @@ final class GalaxyKeyNotifications {
         boolean keyNotice;
         boolean ready;
         boolean disconnected;
+
+        boolean recognized() { return keyNotice && (ready || disconnected); }
 
         void observeText(CharSequence value) {
             if (value == null) return;

@@ -22,6 +22,8 @@ public final class GalaxyKeyNotificationsTest {
 
     @Test public void readinessRequiresAnExplicitConnectedStatus() {
         assertTrue(GalaxyKeyNotifications.readyText("手机钥匙已连接"));
+        assertTrue(GalaxyKeyNotifications.readyText("车辆已连接"));
+        assertTrue(GalaxyKeyNotifications.readyText("连接状态：已连接"));
         assertFalse(GalaxyKeyNotifications.readyText("手机钥匙未连接"));
         assertFalse(GalaxyKeyNotifications.readyText("请确认手机钥匙已连接"));
         assertFalse(GalaxyKeyNotifications.readyText("正在连接"));

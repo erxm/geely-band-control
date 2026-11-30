@@ -26,10 +26,6 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
         return List.copyOf(vehicles.values());
     }
 
-    static boolean hasConnectedAddress(List<GalaxyKeyPeer> connected, String address) {
-        return connected.stream().anyMatch(peer -> peer.address().equalsIgnoreCase(address));
-    }
-
     String label() {
         return name + " · 尾号 " + address.substring(address.length() - 5);
     }
