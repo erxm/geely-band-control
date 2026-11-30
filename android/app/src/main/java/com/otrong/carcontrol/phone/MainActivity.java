@@ -125,11 +125,9 @@ public final class MainActivity extends Activity {
     private TextView voiceStatus;
     private Button voiceSetup;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
-    private Button galaxyKey;
-    private GalaxyKeyScan galaxyKeyScan;
+    private LinearLayout galaxyKeyPanel;
     private Runnable galaxyKeyStatusObserver;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
-    private Runnable manualLockStatusObserver;
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
     private Runnable afterGalaxyPermissions;
     private boolean galaxyPermissionsGranted;
@@ -288,7 +286,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
-        if (galaxyKeyScan != null) galaxyKeyScan.stop();
         super.onPause();
     }
 
@@ -416,8 +413,8 @@ public final class MainActivity extends Activity {
         add(controlPanel, phoneConfirmation, 8);
         add(screen, controlPanel, 14);
 
-        galaxyKey = button("银河蓝牙钥匙", this::showGalaxyKey);
-        add(screen, galaxyKey, 10);
+        galaxyKeyPanel = buildGalaxyKeyPanel();
+        add(screen, galaxyKeyPanel, 12);
 
         LinearLayout voicePanel = panel();
         LinearLayout voiceHeader = row();
@@ -783,9 +780,7 @@ public final class MainActivity extends Activity {
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
         updateLogs();
         updateVoiceControls();
-        galaxyKey.setVisibility(app.hasCarKey() ? View.VISIBLE : View.GONE);
         if (galaxyKeyStatusObserver != null) galaxyKeyStatusObserver.run();
-        if (manualLockStatusObserver != null) manualLockStatusObserver.run();
         controlPanel.setVisibility(card == null ? View.GONE : View.VISIBLE);
         if (card == null) {
             phoneConfirmation.setVisibility(View.GONE);
@@ -1334,7 +1329,7 @@ public final class MainActivity extends Activity {
         READY("钥匙已绑定", "开始监测"),
         MONITORING("自动车锁监测中", "停止监测"),
         INACTIVE("当前品牌未使用银河蓝牙钥匙", ""),
-        UNSUPPORTED("自动监测需要 Android 12 或更新版本", "");
+        UNSUPPORTED("系统版本过低", "");
 
         final String title;
         final String action;
@@ -1377,36 +1372,34 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showGalaxyKey() {
-        if (!resumed) return;
+    private LinearLayout buildGalaxyKeyPanel() {
+        LinearLayout card = panel();
         GalaxyProximity proximity = app.openCarKey();
-        if (proximity == null) return;
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout content = column();
-        content.setPadding(dp(16), dp(4), dp(16), dp(12));
-        scroll.addView(content);
-
-        LinearLayout statusPanel = panel();
-        TextView title = text("", 17, INK, true);
+        if (proximity == null) {
+            card.setVisibility(View.GONE);
+            return card;
+        }
+        LinearLayout header = row();
+        header.addView(text("银河蓝牙钥匙", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView state = text("", 13, MINT, true);
+        header.addView(state);
+        add(card, header, 0);
         TextView status = text("", 14, MUTED, false);
+        add(card, status, 4);
         Button next = button("", () -> runGalaxyKeyAction(proximity));
-        add(statusPanel, title, 0);
-        add(statusPanel, status, 5);
-        add(statusPanel, next, 10);
-        add(content, statusPanel, 0);
+        add(card, next, 12);
 
-        LinearLayout controls = panel();
-        add(controls, text("自动车锁设置", 15, INK, true), 0);
+        LinearLayout controls = column();
         LinearLayout switches = column();
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
         Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
         add(controls, switches, 0);
-        add(controls, button("解锁灵敏度 · 地点与时段", () -> showUnlockProfiles(proximity)), 5);
-        add(content, controls, 10);
+        add(controls, button("解锁灵敏度 · 地点与时段", () -> showUnlockProfiles(proximity)), 8);
+        Button rebind = button("重新绑定蓝牙钥匙", () -> chooseGalaxyProximityKey(proximity));
+        add(controls, rebind, 8);
+        add(card, controls, 8);
 
-        add(content, galaxyKeyButtonRow(button("手动车锁", this::showGalaxyManualLock),
-                button("检测与诊断", () -> showGalaxyKeyDiagnostics(proximity))), 10);
-        Runnable update = () -> {
+        galaxyKeyStatusObserver = () -> {
             GalaxyKeyStep step = galaxyKeyStep(proximity);
             boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
             boolean missingOfficialApp = step == GalaxyKeyStep.CARD && !app.widgets.probe();
@@ -1417,9 +1410,10 @@ public final class MainActivity extends Activity {
                 case READY -> proximity.hasEnabledAction() ? proximity.status() : "开启下方任一自动动作后开始监测。";
                 case MONITORING -> proximity.status();
                 case INACTIVE -> "";
-                case UNSUPPORTED -> "可使用手动车锁和蓝牙检测。";
+                case UNSUPPORTED -> "自动监测需要 Android 12 或更新版本。";
             };
-            title.setText(step.title);
+            card.setVisibility(step == GalaxyKeyStep.INACTIVE ? View.GONE : View.VISIBLE);
+            state.setText(step.title);
             status.setText(detail);
             status.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
             next.setText(missingOfficialApp ? "打开银河 App" : step.action);
@@ -1429,103 +1423,19 @@ public final class MainActivity extends Activity {
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             controls.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
+            rebind.setVisibility(step == GalaxyKeyStep.READY ? View.VISIBLE : View.GONE);
             unlock.setEnabled(bound);
             lock.setEnabled(bound);
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
         };
-        galaxyKeyStatusObserver = update;
-        AlertDialog dialog = dialogs.builder().setTitle("银河蓝牙钥匙").setView(scroll)
-                .setNegativeButton("关闭", null).show();
-        dialog.setOnDismissListener(ignored -> {
-            if (galaxyKeyStatusObserver == update) {
-                galaxyKeyStatusObserver = null;
-                pendingGalaxyKeyReturn = null;
-            }
-        });
-        update.run();
-    }
-
-    private LinearLayout galaxyKeyButtonRow(Button left, Button right) {
-        LinearLayout actions = row();
-        actions.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(0, -2, 1);
-        bounds.setMarginStart(dp(8));
-        actions.addView(right, bounds);
-        return actions;
+        return card;
     }
 
     private void showUnlockProfiles(GalaxyProximity proximity) {
         if (app.loadedCarKey() != proximity) return;
         unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, proximity.unlockProfiles(), app::changed);
         unlockProfileDialogs.show();
-    }
-
-    private void showGalaxyKeyDiagnostics(GalaxyProximity proximity) {
-        if (app.loadedCarKey() != proximity) return;
-        List<String> labels = new ArrayList<>(List.of("蓝牙信号测试（30 秒）", "刷新官方卡片车况", "打开银河 App"));
-        List<Runnable> actions = new ArrayList<>(List.of(this::showGalaxyKeyScan, this::refreshGalaxyKeyCard, this::openGalaxyApp));
-        if (proximity.matchesAuthorizedCard(proximity.binding())) {
-            labels.add("重新绑定蓝牙钥匙");
-            actions.add(() -> chooseGalaxyProximityKey(proximity));
-        }
-        dialogs.builder().setTitle("检测与诊断").setItems(labels.toArray(new String[0]),
-                (dialog, index) -> actions.get(index).run()).setNegativeButton("返回", null).show();
-    }
-
-    private void refreshGalaxyKeyCard() {
-        app.actions.refresh((state, note) -> {
-            if (!isFinishing() && !isDestroyed()) {
-                if (manualLockStatusObserver != null) manualLockStatusObserver.run();
-                Toast.makeText(this, note, Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
-
-    private void showGalaxyManualLock() {
-        if (!resumed || !app.hasCarKey()) return;
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout content = column();
-        content.setPadding(dp(24), dp(4), dp(24), dp(12));
-        scroll.addView(content);
-        TextView lockStatus = text("", 14, INK, false);
-        add(content, lockStatus, 0);
-        Button lock = button("上锁", () -> reviewGalaxyPhoneLock(ControlDirection.LOCK));
-        Button unlock = button("解锁", () -> reviewGalaxyPhoneLock(ControlDirection.UNLOCK));
-        add(content, galaxyKeyButtonRow(lock, unlock), 8);
-        add(content, button("刷新车况", this::refreshGalaxyKeyCard), 6);
-        Runnable showLockStatus = () -> {
-            GalaxyWidgets.PhoneLockCheck check = app.actions.checkGalaxyPhoneLock();
-            ControlDirection direction = check.target() == null ? null : check.target().direction();
-            lockStatus.setText(direction == null ? check.reason() : "官方卡片当前读取为" +
-                    (direction == ControlDirection.LOCK ? "已解锁" : "已锁"));
-            lock.setEnabled(direction == ControlDirection.LOCK);
-            unlock.setEnabled(direction == ControlDirection.UNLOCK);
-        };
-        manualLockStatusObserver = showLockStatus;
-        AlertDialog dialog = dialogs.builder().setTitle("手动车锁").setView(scroll)
-                .setNegativeButton("返回", null).show();
-        dialog.setOnDismissListener(ignored -> {
-            if (manualLockStatusObserver == showLockStatus) manualLockStatusObserver = null;
-        });
-        showLockStatus.run();
-    }
-
-    private void reviewGalaxyPhoneLock(ControlDirection direction) {
-        GalaxyWidgets.PhoneLockCheck check = app.actions.checkGalaxyPhoneLock();
-        BrandAdapter.Target target = check.target();
-        if (target == null || target.direction() != direction) {
-            Toast.makeText(this, target == null ? check.reason() : "官方卡片的车锁方向已变化，请重新核对",
-                    Toast.LENGTH_SHORT).show();
-            return;
-        }
-        dialogs.builder().setTitle(target.title())
-                .setMessage("请核对银河官方卡片当前选中的是目标车辆。确认后会点按卡片上的「" + target.title() + "」。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认" + target.title(), (dialog, which) -> {
-                    if (!resumed) return;
-                    Toast.makeText(this, app.actions.executeGalaxyPhoneLock(target), Toast.LENGTH_LONG).show();
-                }).show();
     }
 
     private Switch addProximitySwitch(LinearLayout content, String label, GalaxyProximity proximity, ControlDirection direction) {
@@ -1558,12 +1468,12 @@ public final class MainActivity extends Activity {
     }
 
     private record GalaxyKeyBindingReview(GalaxyProximity proximity, GalaxyProximity.Binding previousBinding,
-                                          int cardId, String signature, Runnable panelObserver) {}
+                                          int cardId, String signature) {}
 
     private record GalaxyKeyBindingReturn(GalaxyKeyBindingReview review, long expiresAt) {}
 
     private void chooseGalaxyProximityKey(GalaxyProximity proximity) {
-        if (!resumed || galaxyKeyStatusObserver == null || app.loadedCarKey() != proximity) return;
+        if (!resumed || !galaxyKeyPanel.isShown() || app.loadedCarKey() != proximity) return;
         pendingGalaxyKeyReturn = null;
         if (!app.isArmed()) {
             Toast.makeText(this, "请先核对银河官方卡片并开启允许车控", Toast.LENGTH_LONG).show();
@@ -1575,12 +1485,11 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "请刷新能显示车辆图的银河官方卡片", Toast.LENGTH_LONG).show();
             return;
         }
-        checkGalaxyKeyBinding(new GalaxyKeyBindingReview(proximity, proximity.binding(), cardId, signature,
-                galaxyKeyStatusObserver));
+        checkGalaxyKeyBinding(new GalaxyKeyBindingReview(proximity, proximity.binding(), cardId, signature));
     }
 
     private boolean isCurrentGalaxyKeyReview(GalaxyKeyBindingReview review) {
-        return resumed && galaxyKeyStatusObserver == review.panelObserver() && app.loadedCarKey() == review.proximity()
+        return resumed && galaxyKeyPanel.isShown() && app.loadedCarKey() == review.proximity()
                 && review.proximity().binding() == review.previousBinding() && app.isArmed()
                 && app.widgets.primary().id == review.cardId()
                 && app.widgets.galaxyKeyCardSignature().equals(review.signature());
@@ -1588,7 +1497,7 @@ public final class MainActivity extends Activity {
 
     private void checkGalaxyKeyBinding(GalaxyKeyBindingReview review) {
         if (!isCurrentGalaxyKeyReview(review)) {
-            if (resumed && galaxyKeyStatusObserver != null) toast("车辆卡片或授权已变化，请重新核对绑定");
+            if (resumed && galaxyKeyPanel.isShown()) toast("车辆卡片或授权已变化，请重新核对绑定");
             return;
         }
         if (!hasGalaxyProximityPermissions(() -> checkGalaxyKeyBinding(review))) return;
@@ -1630,43 +1539,13 @@ public final class MainActivity extends Activity {
     private void resumeGalaxyKeyBinding() {
         GalaxyKeyBindingReturn request = pendingGalaxyKeyReturn;
         if (request == null) return;
-        galaxyKey.postDelayed(() -> {
+        galaxyKeyPanel.postDelayed(() -> {
             if (!resumed || pendingGalaxyKeyReturn != request) return;
             pendingGalaxyKeyReturn = null;
             if (SystemClock.elapsedRealtime() <= request.expiresAt() && isCurrentGalaxyKeyReview(request.review())) {
                 checkGalaxyKeyBinding(request.review());
             }
         }, GALAXY_KEY_RECHECK_DELAY_MS);
-    }
-
-    private void showGalaxyKeyScan() {
-        if (!resumed || !app.hasCarKey()) return;
-        if (!GalaxyKeyScan.supported(this)) {
-            Toast.makeText(this, "当前手机不支持 BLE 扫描", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (!hasGalaxyProximityPermissions(this::showGalaxyKeyScan)) return;
-
-        LinearLayout content = column();
-        content.setPadding(dp(24), dp(4), dp(24), dp(12));
-        add(content, text("前台采样 30 秒。候选的车辆归属未证实，需在银河官方 App 核对同车钥匙。",
-                14, MUTED, false), 0);
-        TextView progress = text("", 15, INK, false);
-        add(content, progress, 10);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
-        GalaxyKeyScan scan = new GalaxyKeyScan(this, (status, done) -> {
-            progress.setText(status);
-            if (done) app.note("银河蓝牙 TEST", status.replace("\n", " · "), false);
-        });
-        galaxyKeyScan = scan;
-        AlertDialog dialog = dialogs.builder().setTitle("蓝牙信号测试").setView(scroll)
-                .setNegativeButton("关闭", null).show();
-        dialog.setOnDismissListener(ignored -> {
-            scan.stop();
-            if (galaxyKeyScan == scan) galaxyKeyScan = null;
-        });
-        scan.start();
     }
 
     private boolean openGalaxyApp() {

@@ -56,6 +56,8 @@ public final class GalaxyProximityService extends Service {
     private GalaxyProximityPolicy.Proposal observed;
     private boolean refreshRequested;
     private String waitingReason = "";
+    private long nextWaitingLinkCheckAt;
+    private String waitingSamples = "等待已绑定钥匙的连续样本";
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         app = (GarageApp) getApplication();
@@ -180,6 +182,7 @@ public final class GalaxyProximityService extends Service {
         lockPolicy = new GalaxyProximityPolicy();
         unlockPolicy = new GalaxyProximityPolicy();
         lastSampleAt = -1;
+        nextWaitingLinkCheckAt = 0;
     }
 
     private GalaxyProximityPolicy activePolicy(ControlDirection direction) {
@@ -261,7 +264,7 @@ public final class GalaxyProximityService extends Service {
         if (proposal == null) {
             GalaxyProximityPolicy displayed = proximity.enabled(ControlDirection.LOCK) ? lockPolicy : unlockPolicy;
             showStatus(switch (displayed.visit()) {
-                case WAITING -> "等待已绑定钥匙的连续样本";
+                case WAITING -> waitingForSamples(lastEvaluatedAt);
                 case AWAY -> "已确认远场，等待靠近";
                 case NEAR -> "已确认近场，观察离开";
                 case LEFT -> "已确认离开，等待下一轮";
@@ -324,6 +327,19 @@ public final class GalaxyProximityService extends Service {
     private void waitFor(ControlDirection direction, String reason) {
         waitingReason = reason;
         showStatus(actionLabel(direction) + " · " + reason);
+    }
+
+    private String waitingForSamples(long now) {
+        if (lastSampleAt >= 0 && now - lastSampleAt <= GalaxyProximityPolicy.SAMPLE_AGE_MS) {
+            return "正在收集车机的连续 BLE 样本";
+        }
+        if (now >= nextWaitingLinkCheckAt) {
+            nextWaitingLinkCheckAt = now + 5_000L;
+            waitingSamples = proximity.hasConnectedKey(selected.address())
+                    ? "钥匙已连接，暂未收到车机 BLE 广播"
+                    : "暂未收到车机 BLE 广播，请核对银河 App 的钥匙连接";
+        }
+        return waitingSamples;
     }
 
     private void showStatus(String status) {

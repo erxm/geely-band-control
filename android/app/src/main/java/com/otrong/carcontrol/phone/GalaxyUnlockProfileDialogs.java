@@ -4,8 +4,13 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.CancellationSignal;
+import android.provider.Settings;
 import android.text.InputFilter;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -57,9 +62,7 @@ final class GalaxyUnlockProfileDialogs {
     void locationPermissionResult() {
         Runnable pending = afterLocationPermission;
         afterLocationPermission = null;
-        if (pending == null) return;
-        if (GalaxyUnlockLocation.allowed(activity)) pending.run();
-        else message("位置不可用时会使用其他地点的默认档");
+        if (pending != null) pending.run();
     }
 
     private void editDefault() {
@@ -97,10 +100,13 @@ final class GalaxyUnlockProfileDialogs {
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
         if (original != null) name.setText(original.name());
         content.addView(name);
-        TextView pointLabel = label(draft.point == null ? "待标记地点" : "已保存近似位置");
+        TextView pointLabel = label(draft.point == null ? "待标记地点" : "已保存地点");
         content.addView(pointLabel);
         Button mark = button("用当前位置标记", null);
         content.addView(mark);
+        Button locationHelp = button("", null);
+        locationHelp.setVisibility(View.GONE);
+        content.addView(locationHelp);
         SeekBar slider = addSensitivity(content, original == null ? profiles.defaultDbm() : original.dbm());
         content.addView(label("启用时段 · 未设置时全天生效"));
         LinearLayout periods = new LinearLayout(dialogs.context());
@@ -121,8 +127,8 @@ final class GalaxyUnlockProfileDialogs {
             afterLocationPermission = null;
             if (draft.capture != null) draft.capture.cancel();
         });
+        Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel, locationHelp);
         mark.setOnClickListener(view -> {
-            Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel);
             if (GalaxyUnlockLocation.allowed(activity)) capture.run();
             else {
                 afterLocationPermission = capture;
@@ -159,19 +165,63 @@ final class GalaxyUnlockProfileDialogs {
                 }).show());
     }
 
-    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status) {
-        if (!editor.isShowing()) return;
-        draft.capture = new CancellationSignal();
+    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status, Button help) {
+        if (!editor.isShowing() || draft.capture != null) return;
+        CancellationSignal capture = new CancellationSignal();
+        draft.capture = capture;
         mark.setEnabled(false);
-        status.setText("正在获取近似位置…");
-        GalaxyUnlockLocation.capture(activity, draft.capture, point -> {
-            if (!editor.isShowing()) return;
+        help.setVisibility(View.GONE);
+        status.setText("正在获取当前位置…");
+        GalaxyUnlockLocation.capture(activity, capture, result -> {
+            if (!editor.isShowing() || draft.capture != capture) return;
             draft.capture = null;
             mark.setEnabled(true);
-            if (point != null) draft.point = point;
-            status.setText(point != null ? "已标记当前位置" : draft.point == null
-                    ? "暂时没有可用位置，可以重试" : "定位未更新，仍使用已保存地点");
+            if (result.reading() != null) {
+                draft.point = result.reading().point();
+                status.setText("已标记当前位置");
+                return;
+            }
+            String detail = switch (result.failure()) {
+                case PERMISSION -> "请允许口袋车控访问位置。";
+                case LOCATION_DISABLED -> "系统定位已关闭。";
+                case NO_PROVIDER -> "当前没有可用的系统定位来源。";
+                case NO_FIX -> "暂未获取到可用位置。可开启 Wi-Fi，或到空旷处重试。";
+            };
+            status.setText(draft.point == null ? detail : detail + "已保存的地点仍可使用。");
+            updateLocationHelp(result.failure(), help, () -> capturePoint(editor, draft, mark, status, help));
         });
+    }
+
+    private void updateLocationHelp(GalaxyUnlockLocation.Failure failure, Button help, Runnable retry) {
+        switch (failure) {
+            case PERMISSION -> {
+                help.setText("打开应用权限设置");
+                help.setOnClickListener(view -> openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", activity.getPackageName(), null))));
+            }
+            case LOCATION_DISABLED -> {
+                help.setText("打开系统定位设置");
+                help.setOnClickListener(view -> openSettings(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+            }
+            case NO_PROVIDER, NO_FIX -> {
+                if (GalaxyUnlockLocation.preciseAllowed(activity)) return;
+                help.setText("允许精确位置并重试");
+                help.setOnClickListener(view -> {
+                    afterLocationPermission = retry;
+                    activity.requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_REQUEST);
+                });
+            }
+        }
+        help.setVisibility(View.VISIBLE);
+    }
+
+    private void openSettings(Intent intent) {
+        try {
+            activity.startActivity(intent);
+        } catch (ActivityNotFoundException unavailable) {
+            message("请在系统设置中打开定位或检查口袋车控的位置权限");
+        }
     }
 
     private void showPeriods(LinearLayout container, Draft draft) {
