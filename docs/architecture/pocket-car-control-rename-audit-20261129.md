@@ -84,3 +84,9 @@
 - 领克卡片扫描、槽位签名变化、穿戴回执和批量二次确认设置接入现有 `BrandAdapter`、`ActionRouter` 与 `ConfirmationCoordinator`。安装助手沿用 main 的镜像优先和同版复用规则，仍按设备校验新包名。
 - JDK 21.0.8、Gradle 8.13 和 Android SDK API 36 离线构建通过，三个 Android 模块 Lint 通过。手机 80 项、Watch 13 项、安装助手 45 项及 Vela 92 项自动测试通过。手机单测含领克 4.2.9 与 4.3.1 的本机图标样本。领克 instrumentation APK 编译通过。
 - 交付 ZIP 包含三个 APK、完整版与 Lite RPK，以及 `SHA256SUMS.txt`。已核对 APK 签名、手机与 RPK 的试装证书、Manifest、安装助手内嵌文件和 ZIP 内文件哈希。真机授权与连接待设备验证。
+
+## 2026-11-30 GitHub 仓库改名
+
+- GitHub 仓库更名为 `zjs215/pocket-car-control`。核对了仓库身份、PR #3 和原有 Release。README 的下载和校验链接、文档外链及本机共享的 `origin` 均指向 [新仓库](https://github.com/zjs215/pocket-car-control)。
+- 安装助手源码的 GitHub 备用通道使用新仓库，并兼容同一仓库改名前的 Release 资产地址。旧安装助手仍优先使用 `car.otrong.com`。若镜像不可用，它会拒绝 API 返回的新 GitHub 资产地址。线上镜像入口与 Cloudflare Pages 工程继续由原分发渠道维护。
+- 本机工作树沿用现有目录。这次仓库改名与源码链接调整不单独发版。安装助手的版本和发布继续独立管理。

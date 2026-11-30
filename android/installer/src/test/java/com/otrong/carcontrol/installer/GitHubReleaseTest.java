@@ -21,7 +21,15 @@ import java.util.List;
 
 public class GitHubReleaseTest {
     private static final String DOWNLOAD =
-            "https://github.com/zjs215/geely-band-control/releases/download/v0.3.2/";
+            "https://github.com/zjs215/pocket-car-control/releases/download/v0.3.2/";
+
+    @Test
+    public void acceptsReleaseMetadataWithThePreRenameLink() throws Exception {
+        String name = InstallTarget.PHONE.asset;
+        JSONObject item = asset(name).put("browser_download_url",
+                "https://github.com/zjs215/geely-band-control/releases/download/v0.3.2/" + name);
+        assertEquals(name, GitHubRelease.select(release(item), InstallTarget.PHONE).name());
+    }
 
     @Test
     public void matchesEachDeviceToItsPackageAndRecognizesPublishedLegacyNames() throws Exception {
@@ -100,7 +108,7 @@ public class GitHubReleaseTest {
     @Test
     public void readsMirrorMetadataFirstAndFallsBackOnFailure() throws Exception {
         String mirror = "https://car.otrong.com/latest.json";
-        String github = "https://api.github.com/repos/zjs215/geely-band-control/releases/latest";
+        String github = "https://api.github.com/repos/zjs215/pocket-car-control/releases/latest";
         byte[] json = release(asset("pocket-car-control.apk")).getBytes(StandardCharsets.UTF_8);
         List<String> calls = new ArrayList<>();
         assertEquals("v0.3.2", GitHubRelease.latestRelease((url, size, timeout) -> {
@@ -166,6 +174,7 @@ public class GitHubReleaseTest {
         });
         assertEquals("0.3.11", installer.version());
         assertEquals(4, fetched.size());
+        assertEquals("https://api.github.com/repos/zjs215/pocket-car-control/git/matching-refs/tags/installer-v", fetched.get(1));
         assertTrue(fetched.get(2).endsWith("/releases/tags/installer-v0.3.12"));
         assertTrue(fetched.get(3).endsWith("/releases/tags/installer-v0.3.11"));
     }

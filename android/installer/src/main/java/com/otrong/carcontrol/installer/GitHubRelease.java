@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubRelease {
-    private static final String REPO = "/zjs215/geely-band-control";
+    private static final String REPO = "/zjs215/pocket-car-control";
     private static final String API = "https://api.github.com/repos" + REPO;
     private static final String MIRROR_BASE = "https://car.otrong.com";
     private static final String MIRROR_LATEST = MIRROR_BASE + "/latest.json";
@@ -27,6 +27,7 @@ final class GitHubRelease {
     private static final String INSTALLER_REF_PREFIX = "refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String INSTALLER_REFS = API + "/git/matching-refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String DOWNLOAD = "https://github.com" + REPO + "/releases/download/";
+    private static final String LEGACY_DOWNLOAD = "https://github.com/zjs215/geely-band-control/releases/download/";
     private static final int MAX_ASSET_BYTES = 24 * 1024 * 1024;
     private static final int METADATA_TIMEOUT_SECONDS = 15;
     private static final int DOWNLOAD_TIMEOUT_SECONDS = 90;
@@ -200,13 +201,14 @@ final class GitHubRelease {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject item = assets.optJSONObject(i);
                     if (item == null || !name.equals(item.optString("name"))) continue;
-                    String githubUrl = DOWNLOAD + tag + "/" + name;
-                    String mirrorUrl = MIRROR_BASE + "/" + tag + "/" + name;
+                    String path = tag + "/" + name;
                     String actualUrl = item.optString("browser_download_url");
+                    boolean knownUrl = (DOWNLOAD + path).equals(actualUrl) || (LEGACY_DOWNLOAD + path).equals(actualUrl)
+                            || (MIRROR_BASE + "/" + path).equals(actualUrl);
                     long size = item.optLong("size");
                     String digest = item.optString("digest").toLowerCase(Locale.ROOT);
                     if (size <= 0 || size > MAX_ASSET_BYTES || !"uploaded".equals(item.optString("state"))
-                            || !(githubUrl.equals(actualUrl) || mirrorUrl.equals(actualUrl))
+                            || !knownUrl
                             || !digest.matches("sha256:[0-9a-f]{64}")) {
                         throw new IOException("线上安装包缺少有效的校验信息");
                     }
