@@ -607,7 +607,7 @@ public final class MainActivity extends Activity {
             updateLockGuideStatus();
         });
         add(item, hideFromRecentsSwitch, 0);
-        add(item, text("开启后，口袋车控的卡片将从系统最近任务中隐藏。仍可通过桌面图标打开应用。", 13, MUTED, false), 0);
+        add(item, text("开启后，回到桌面再查看最近任务时会隐藏口袋车控卡片。仍可通过桌面图标打开应用。", 13, MUTED, false), 0);
         return item;
     }
 
