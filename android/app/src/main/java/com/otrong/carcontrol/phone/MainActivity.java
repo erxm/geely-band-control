@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
@@ -29,6 +30,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -104,6 +106,8 @@ public final class MainActivity extends Activity {
     private TextView phoneThemeSetting;
     private TextView launcherIconSetting;
     private Object settingsBackCallback;
+    private Switch hideFromRecentsSwitch;
+    private TextView lockGuideStatus;
     private TextView setupStatus;
     private TextView controlStatus;
     private TextView linkStatus;
@@ -259,6 +263,7 @@ public final class MainActivity extends Activity {
         resumed = true;
         showBrandIcon(homeBrand, app.brand, 22);
         updateSettingsSummary();
+        applyRecentTaskVisibility(app.hideFromRecents());
         updateVoiceControls();
         OppoVoiceShortcut.sync(this, app.oppoEnabled());
         Intent entry = getIntent();
@@ -551,8 +556,9 @@ public final class MainActivity extends Activity {
         launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
 
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
+        add(background, buildHideFromRecentsSetting(), 8);
         batteryStatus = addSettingsRow(background, "省电策略设置", "", this::showBatteryGuide);
-        addSettingsRow(background, "应用锁定引导", null, this::showLockGuide);
+        lockGuideStatus = addSettingsRow(background, "应用锁定引导", "", this::showLockGuide);
         return page;
     }
 
@@ -573,11 +579,8 @@ public final class MainActivity extends Activity {
         LinearLayout copy = column();
         add(copy, text(label, 15, INK, false), 0);
         item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView detail = null;
-        if (summary != null) {
-            detail = text(summary, 13, MUTED, false);
-            add(copy, detail, 2);
-        }
+        TextView detail = text(summary, 13, MUTED, false);
+        add(copy, detail, 2);
         TextView chevron = text("›", 22, MUTED, false);
         chevron.setPaddingRelative(dp(8), 0, 0, 0);
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -586,6 +589,39 @@ public final class MainActivity extends Activity {
         item.setOnClickListener(view -> open.run());
         add(parent, item, 8);
         return detail;
+    }
+
+    private View buildHideFromRecentsSetting() {
+        LinearLayout item = column();
+        item.setPaddingRelative(dp(10), 0, dp(10), dp(10));
+        bindSurface(item, CONTROL, 12);
+        hideFromRecentsSwitch = styledSwitch("从最近任务中隐藏");
+        hideFromRecentsSwitch.setText("从最近任务中隐藏");
+        hideFromRecentsSwitch.setTextSize(15);
+        hideFromRecentsSwitch.setMinimumHeight(dp(48));
+        themeStyles.bind(hideFromRecentsSwitch, (view, palette) -> ((Switch) view).setTextColor(foreground(INK, palette)));
+        hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        hideFromRecentsSwitch.setOnCheckedChangeListener((button, hide) -> {
+            if (app.hideFromRecents() == hide) return;
+            app.setHideFromRecents(hide);
+            applyRecentTaskVisibility(hide);
+            updateLockGuideStatus();
+        });
+        add(item, hideFromRecentsSwitch, 0);
+        add(item, text("开启后，口袋车控的卡片将从系统最近任务中隐藏。仍可通过桌面图标打开应用。", 13, MUTED, false), 0);
+        return item;
+    }
+
+    private void applyRecentTaskVisibility(boolean hide) {
+        ActivityManager activityManager = getSystemService(ActivityManager.class);
+        for (ActivityManager.AppTask task : activityManager.getAppTasks()) {
+            try {
+                task.setExcludeFromRecents(hide);
+            } catch (IllegalArgumentException removed) {
+                // The launcher or system may remove a task while its list is being applied.
+                Log.d("MainActivity", "Recent task already removed", removed);
+            }
+        }
     }
 
     private void setSettingsOpen(boolean open) {
@@ -614,6 +650,12 @@ public final class MainActivity extends Activity {
         PowerManager power = getSystemService(PowerManager.class);
         boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
         batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
+        hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        updateLockGuideStatus();
+    }
+
+    private void updateLockGuideStatus() {
+        lockGuideStatus.setText(app.hideFromRecents() ? "请先关闭隐藏" : "在最近任务中锁定应用");
     }
 
     private View buildWearableThemePreview() {
@@ -1249,6 +1291,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showLockGuide() {
+        if (app.hideFromRecents()) {
+            dialogs.builder().setTitle("应用锁定引导")
+                    .setMessage("请先关闭「从最近任务中隐藏」，再打开最近任务并锁定口袋车控的卡片。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
         dialogs.builder()
                 .setTitle("应用锁定引导")
                 .setMessage("打开最近任务，找到「口袋车控」。长按卡片或打开卡片菜单，选择「锁定」或锁形图标。"

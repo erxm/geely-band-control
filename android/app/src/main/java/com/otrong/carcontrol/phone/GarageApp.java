@@ -30,6 +30,7 @@ public final class GarageApp extends Application {
     private static final String ARMED_BRAND = "armedBrand";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
     private static final String PHONE_THEME_KEY = "phoneTheme";
+    private static final String HIDE_FROM_RECENTS_KEY = "hideFromRecents";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
     private static final String BAND_DISPLAY_TWO_PAGE = "bandDisplayTwoPage";
@@ -183,6 +184,12 @@ public final class GarageApp extends Application {
         if (phoneTheme.equals(theme)) return;
         phoneTheme = theme;
         prefs.edit().putString(PHONE_THEME_KEY, theme.encode()).apply();
+    }
+
+    boolean hideFromRecents() { return prefs.getBoolean(HIDE_FROM_RECENTS_KEY, false); }
+
+    void setHideFromRecents(boolean hide) {
+        prefs.edit().putBoolean(HIDE_FROM_RECENTS_KEY, hide).apply();
     }
 
     ThemeConfig wearableTheme() { return wearableTheme; }
