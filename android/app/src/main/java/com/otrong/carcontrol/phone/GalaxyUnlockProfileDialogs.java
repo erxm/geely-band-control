@@ -52,6 +52,7 @@ final class GalaxyUnlockProfileDialogs {
             var profile = saved.get(i);
             String schedule = profile.periods().isEmpty() ? "全天" : profile.periods().size() + " 个启用时段";
             choices[i + 1] = profile.name() + " · " + profile.dbm() + " dBm · " + schedule;
+            if (!profile.nearbyAddress().isEmpty()) choices[i + 1] += "\n附近 · " + profile.nearbyAddress();
         }
         dialogs.builder().setTitle("解锁灵敏度配置").setItems(choices, (dialog, index) -> {
             if (index == 0) editDefault();
@@ -80,12 +81,14 @@ final class GalaxyUnlockProfileDialogs {
 
     private static final class Draft {
         GalaxyUnlockProfiles.Point point;
+        String nearbyAddress = "";
         final List<GalaxyUnlockProfiles.Period> periods = new ArrayList<>();
         CancellationSignal capture;
 
         Draft(GalaxyUnlockProfiles.Profile original) {
             if (original != null) {
                 point = original.point();
+                nearbyAddress = original.nearbyAddress();
                 periods.addAll(original.periods());
             }
         }
@@ -100,8 +103,11 @@ final class GalaxyUnlockProfileDialogs {
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
         if (original != null) name.setText(original.name());
         content.addView(name);
-        TextView pointLabel = label(draft.point == null ? "待标记地点" : "已保存地点");
+        TextView pointLabel = label(draft.point == null ? "待标记地点" : locationSummary("已保存位置", draft.point));
         content.addView(pointLabel);
+        TextView address = label(draft.nearbyAddress.isEmpty() ? "" : "附近 · " + draft.nearbyAddress);
+        address.setVisibility(draft.nearbyAddress.isEmpty() ? View.GONE : View.VISIBLE);
+        content.addView(address);
         Button mark = button("用当前位置标记", null);
         content.addView(mark);
         Button locationHelp = button("", null);
@@ -127,7 +133,7 @@ final class GalaxyUnlockProfileDialogs {
             afterLocationPermission = null;
             if (draft.capture != null) draft.capture.cancel();
         });
-        Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel, locationHelp);
+        Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel, locationHelp, address);
         mark.setOnClickListener(view -> {
             if (GalaxyUnlockLocation.allowed(activity)) capture.run();
             else {
@@ -150,7 +156,8 @@ final class GalaxyUnlockProfileDialogs {
                 return;
             }
             String id = original == null ? UUID.randomUUID().toString() : original.id();
-            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, readSensitivity(slider), draft.periods));
+            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, readSensitivity(slider),
+                    draft.periods, draft.nearbyAddress));
             editor.dismiss();
             onChanged.run();
             show();
@@ -163,9 +170,10 @@ final class GalaxyUnlockProfileDialogs {
                     onChanged.run();
                     show();
                 }).show());
+        if (draft.point != null && draft.nearbyAddress.isEmpty()) lookupAddress(editor, draft, address);
     }
 
-    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status, Button help) {
+    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status, Button help, TextView address) {
         if (!editor.isShowing() || draft.capture != null) return;
         CancellationSignal capture = new CancellationSignal();
         draft.capture = capture;
@@ -178,7 +186,9 @@ final class GalaxyUnlockProfileDialogs {
             mark.setEnabled(true);
             if (result.reading() != null) {
                 draft.point = result.reading().point();
-                status.setText("已标记当前位置");
+                draft.nearbyAddress = "";
+                status.setText(locationSummary("已标记当前位置", draft.point));
+                lookupAddress(editor, draft, address);
                 return;
             }
             String detail = switch (result.failure()) {
@@ -188,8 +198,23 @@ final class GalaxyUnlockProfileDialogs {
                 case NO_FIX -> "暂未获取到可用位置。可开启 Wi-Fi，或到空旷处重试。";
             };
             status.setText(draft.point == null ? detail : detail + "已保存的地点仍可使用。");
-            updateLocationHelp(result.failure(), help, () -> capturePoint(editor, draft, mark, status, help));
+            updateLocationHelp(result.failure(), help, () -> capturePoint(editor, draft, mark, status, help, address));
         });
+    }
+
+    private void lookupAddress(AlertDialog editor, Draft draft, TextView address) {
+        GalaxyUnlockProfiles.Point point = draft.point;
+        address.setText("正在查询附近地址…");
+        address.setVisibility(View.VISIBLE);
+        GalaxyPlaceAddress.lookup(activity, point, nearby -> {
+            if (!editor.isShowing() || activity.isDestroyed() || draft.point != point) return;
+            draft.nearbyAddress = nearby;
+            address.setText(nearby.isEmpty() ? "系统未返回附近地址，可填写地点名称。" : "附近 · " + nearby);
+        });
+    }
+
+    private static String locationSummary(String status, GalaxyUnlockProfiles.Point point) {
+        return status + " · 精度约 " + Math.round(point.accuracy()) + " 米";
     }
 
     private void updateLocationHelp(GalaxyUnlockLocation.Failure failure, Button help, Runnable retry) {

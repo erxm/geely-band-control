@@ -58,8 +58,11 @@ final class GalaxyUnlockProfiles {
         private boolean includesDay(DayOfWeek day) { return (days & (1 << (day.getValue() - 1))) != 0; }
     }
 
-    record Profile(String id, String name, Point point, int dbm, List<Period> periods) {
-        Profile { periods = List.copyOf(periods); }
+    record Profile(String id, String name, Point point, int dbm, List<Period> periods, String nearbyAddress) {
+        Profile {
+            periods = List.copyOf(periods);
+            nearbyAddress = nearbyAddress == null ? "" : nearbyAddress.trim();
+        }
 
         boolean matches(Point location) {
             double radius = Math.max(PLACE_RADIUS_METRES, Math.max(point.accuracy(), location.accuracy()));
@@ -134,13 +137,7 @@ final class GalaxyUnlockProfiles {
         JSONArray saved = new JSONArray();
         for (Profile profile : profiles.values()) {
             try {
-                JSONArray periods = new JSONArray();
-                for (Period p : profile.periods()) {
-                    periods.put(new JSONObject().put("days", p.days()).put("start", p.startMinute()).put("end", p.endMinute()));
-                }
-                saved.put(new JSONObject().put("id", profile.id()).put("name", profile.name())
-                        .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
-                        .put("accuracy", profile.point().accuracy()).put("dbm", profile.dbm()).put("periods", periods));
+                saved.put(encode(profile));
             } catch (JSONException invalid) {
                 throw new IllegalArgumentException("Invalid unlock profile", invalid);
             }
@@ -148,7 +145,18 @@ final class GalaxyUnlockProfiles {
         prefs.edit().putString(PROFILES, saved.toString()).apply();
     }
 
-    private static Profile decode(JSONObject entry) {
+    static JSONObject encode(Profile profile) throws JSONException {
+        JSONArray periods = new JSONArray();
+        for (Period p : profile.periods()) {
+            periods.put(new JSONObject().put("days", p.days()).put("start", p.startMinute()).put("end", p.endMinute()));
+        }
+        return new JSONObject().put("id", profile.id()).put("name", profile.name())
+                .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
+                .put("accuracy", profile.point().accuracy()).put("dbm", profile.dbm()).put("periods", periods)
+                .put("nearbyAddress", profile.nearbyAddress());
+    }
+
+    static Profile decode(JSONObject entry) {
         String id = entry.optString("id");
         String name = entry.optString("name").trim();
         Point point = new Point(entry.optDouble("lat"), entry.optDouble("lon"), entry.optDouble("accuracy"));
@@ -164,6 +172,7 @@ final class GalaxyUnlockProfiles {
                 periods.add(period);
             }
         }
-        return new Profile(id, name, point, clamp(entry.optInt("dbm", DEFAULT_DBM)), periods);
+        return new Profile(id, name, point, clamp(entry.optInt("dbm", DEFAULT_DBM)), periods,
+                entry.optString("nearbyAddress", ""));
     }
 }
