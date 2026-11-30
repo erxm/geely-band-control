@@ -241,7 +241,7 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException unavailable) {
             // The official app may be missing or have been removed since the last load.
         }
-        return getDrawable(brand == BrandConfig.GEELY ? R.drawable.ic_brand_geely : R.drawable.ic_garage);
+        return getDrawable(brand == BrandConfig.GEELY ? R.drawable.ic_brand_geely : R.drawable.ic_brand_galaxy);
     }
 
     private static boolean isSystemAppIcon(PackageManager packages, Drawable icon) {
@@ -524,13 +524,12 @@ public final class MainActivity extends Activity {
         int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
         page.setPadding(horizontal, dp(14), horizontal, 0);
 
-        LinearLayout header = row();
-        header.addView(button("返回", () -> setSettingsOpen(false)));
+        FrameLayout header = new FrameLayout(this);
+        header.addView(button("返回", () -> setSettingsOpen(false)),
+                new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
         TextView title = text("设置", 22, INK, true);
         title.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams titleBounds = new LinearLayout.LayoutParams(-2, -2);
-        titleBounds.setMarginStart(dp(14));
-        header.addView(title, titleBounds);
+        header.addView(title, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         add(page, header, 0);
 
         ScrollView scroll = new ScrollView(this);

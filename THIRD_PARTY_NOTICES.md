@@ -13,7 +13,7 @@
 | AIoT Toolkit | npm 的 `aiot-toolkit` 2.0.5 及传递依赖，锁文件保留版本、完整性和许可证信息。使用时遵循各包许可证 |
 | 小米 Wearable SDK | 官方通信样例内 `xms-wearable-lib_1.4_release.aar`。源码仓库通过构建脚本从官方源取得并校验，不附带该二进制。当前尚未确认独立再分发授权，公开包含该 SDK 的 APK 前需核对小米许可 |
 | 银河官方卡片 | 通过 Android AppWidgetHost 托管用户已安装 App 提供的 RemoteViews。官方 App、图标、车图和反编译实现由各自权利人持有 |
-| 车企 App 图标 | 来自小米应用商店的[吉利汽车](https://r.app.xiaomi.com/details?id=com.geely.consumer)、[领克](https://app.mi.com/details?id=com.lynkco.customer)和[极氪](https://r.app.xiaomi.com/details?id=com.zeekrlife.mobile)条目，仅用于标识可连接的官方 App，图标权利归原权利人 |
+| 车企 App 图标 | 来自小米应用商店的[吉利银河](https://app.mi.com/details?id=com.geelygalaxy.customer)、[吉利汽车](https://r.app.xiaomi.com/details?id=com.geely.consumer)、[领克](https://app.mi.com/details?id=com.lynkco.customer)和[极氪](https://r.app.xiaomi.com/details?id=com.zeekrlife.mobile)条目，仅用于标识可连接的官方 App，图标权利归原权利人 |
 | 米家手动控制截图 | 米家 App 的设置界面截图，供指令码引导示例使用，界面及标识权利归原权利人 |
 | 主题背景 | 来自「小领通」APK 与 `xiaolingtong-v0.3.31` 源码的原始场景，用于三端主题试装。Android 保留原 WebP，Vela 使用同一素材的 JPG 屏形裁切版 |
 
