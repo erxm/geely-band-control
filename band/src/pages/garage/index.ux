@@ -3,7 +3,7 @@
     <stack class="theme-layer">
       <image class="{{ 'theme-background' + (isCircularShell && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
-    <div class="home-layout-pending" if="{{ !homeLayoutReady }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
+    <div class="home-layout-pending" if="{{ !homeLayoutReady && !showRoundSingle }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
@@ -86,7 +86,73 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="{{ 'watch-page watch-single-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && isCircularShell }}">
+    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle }}">
+      <div class="round-dial" if="{{ roundSinglePhase === 'loading' }}">
+        <div class="{{ 'round-skeleton round-skeleton-name' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-car' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-status' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-energy' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-meta' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="round-grid">
+          <div class="round-row">
+            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+          </div>
+          <div class="round-row round-row-lower">
+            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+          </div>
+        </div>
+      </div>
+      <div class="round-dial round-dial-reveal" else>
+        <text class="{{ 'round-name' + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
+        <image class="round-car" if="{{ roundSinglePhase === 'ready' }}" src="{{ roundCarImage }}" @error="onCarImageError"></image>
+        <div class="round-car-message" else>
+          <text class="{{ 'round-message' + (themeDay ? ' round-ink-day' : '') }}">{{ roundStatusMessage }}</text>
+        </div>
+        <div class="round-summary">
+          <text class="{{ 'round-total' + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}" if="{{ motion && roundSinglePhase === 'ready' }}">{{ motion }}</text>
+        </div>
+        <div class="round-energy">
+          <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
+            <div class="round-energy-reading">
+              <image class="round-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
+              <text class="{{ 'round-energy-value' + (themeDay ? ' round-ink-day' : '') }}">{{ $item.value }}</text>
+            </div>
+            <div class="{{ 'round-energy-track' + (themeDay ? ' round-energy-track-day' : '') }}" if="{{ $item.percent !== null }}">
+              <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" style="width: {{ $item.percent }}%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="round-meta">
+          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" if="{{ roundSinglePhase === 'ready' }}" @click="refresh">
+            <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
+            <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">{{ refreshText }}</text>
+          </div>
+          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" elif="{{ !compatibilityNotice }}" @click="retryRoundVehicle">
+            <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
+            <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">重试车况</text>
+          </div>
+          <text class="{{ 'round-meta-text round-mode' + (themeDay ? ' round-ink-day' : '') }}">{{ modeLabel }}</text>
+        </div>
+        <div class="round-grid">
+          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (roundControlRows.length === 1 ? ' round-row-single' : '')) }}" for="{{ (rowIndex, row) in roundControlRows }}" tid="id">
+            <div class="{{ 'round-tile' + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+              <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+              <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+            </div>
+          </div>
+          <text class="{{ 'round-empty' + (themeDay ? ' round-ink-day' : '') }}" if="{{ !compatibilityNotice && roundControlRows.length === 0 }}">{{ emptyLabel }}</text>
+        </div>
+        <div class="{{ 'watch-settings-pill round-settings' + (themeDay ? ' round-surface-day' : '') }}" @click="openSettings">
+          <image class="watch-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
+          <text class="{{ 'watch-settings-text' + themeInk }}">设置</text>
+        </div>
+      </div>
+    </div>
+    <div id="squareSingleShell" class="{{ 'watch-page watch-single-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && layoutProfile === 'square' }}">
       <div class="watch-single-top" @click="refresh">
         <image class="watch-single-refresh-icon" src="/common/images/refresh.png"></image>
         <text class="watch-single-top-text">{{ refreshText }}</text>
@@ -160,7 +226,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ watchHomeUi.car }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ watchHomeUi.car }}" if="{{ layoutProfile !== 'circle' || circleTwoPageLoaded || hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
@@ -2081,5 +2147,228 @@ export default createGaragePage({ lite: false })
   height: 32px;
   border-radius: 16px;
   margin-top: 4px;
+}
+.round-dial {
+  width: 100%;
+  height: 100%;
+  padding-top: 30px;
+  flex-direction: column;
+  align-items: center;
+}
+.round-dial-reveal {
+  animation-name: round-dial-in;
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+@keyframes round-dial-in {
+  0% { opacity: 0.3; }
+  100% { opacity: 1; }
+}
+.round-name {
+  width: 170px;
+  height: 21px;
+  font-size: 15px;
+  font-weight: bold;
+}
+.round-car,
+.round-car-message {
+  width: 212px;
+  height: 72px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.round-car,
+.round-icon,
+.round-tile-icon {
+  object-fit: contain;
+}
+.round-name,
+.round-message,
+.round-total,
+.round-motion,
+.round-energy-value,
+.round-meta-text,
+.round-empty {
+  color: #eaf3fa;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.round-message {
+  width: 198px;
+  font-size: 15px;
+  lines: 2;
+}
+.round-summary,
+.round-energy,
+.round-meta {
+  width: 224px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.round-summary {
+  height: 25px;
+}
+.round-total {
+  font-size: 20px;
+  font-weight: bold;
+}
+.round-motion {
+  max-width: 86px;
+  margin-left: 9px;
+  font-size: 12px;
+}
+.round-energy {
+  height: 23px;
+}
+.round-energy-item {
+  width: 96px;
+  margin: 0 3px;
+  flex-direction: column;
+  align-items: center;
+}
+.round-energy-reading {
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+}
+.round-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+}
+.round-energy-value,
+.round-meta-text {
+  font-size: 12px;
+}
+.round-energy-track {
+  width: 78px;
+  height: 2px;
+  margin-top: 1px;
+  background-color: #3a4653;
+}
+.round-energy-track-day {
+  background-color: #afbec6;
+}
+.round-energy-fill {
+  height: 2px;
+}
+.round-meta {
+  height: 26px;
+}
+.round-refresh {
+  width: 144px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: #192636;
+  align-items: center;
+  justify-content: center;
+}
+.round-mode {
+  width: 74px;
+  margin-left: 4px;
+}
+.round-grid {
+  width: 232px;
+  height: 92px;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+}
+.round-row {
+  width: 224px;
+  height: 44px;
+  flex-shrink: 0;
+  justify-content: space-around;
+}
+.round-row-lower {
+  width: 188px;
+  margin-top: 4px;
+}
+.round-row-single {
+  margin-top: 21px;
+}
+.round-tile {
+  width: 104px;
+  height: 44px;
+  border-radius: 13px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.round-tile-lower {
+  width: 88px;
+}
+.round-tile-trio {
+  width: 70px;
+}
+.round-tile-icon {
+  width: 18px;
+  height: 18px;
+}
+.round-tile-label {
+  margin-top: 0;
+  font-size: 13px;
+  line-height: 14px;
+}
+.round-tile-hint {
+  margin-top: 0;
+  font-size: 10px;
+  line-height: 11px;
+}
+.round-empty {
+  width: 194px;
+  margin-top: 22px;
+  font-size: 13px;
+  lines: 2;
+}
+.round-settings {
+  width: 76px;
+  height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  flex-shrink: 0;
+}
+.round-ink-day {
+  color: #172f42;
+}
+.round-surface-day {
+  background-color: rgba(243, 248, 252, 0.84);
+}
+.round-skeleton {
+  flex-shrink: 0;
+  border-radius: 8px;
+  background-color: #3b444e;
+}
+.round-skeleton-name {
+  width: 86px;
+  height: 12px;
+  margin: 4px 0 5px;
+}
+.round-skeleton-car {
+  width: 174px;
+  height: 56px;
+  margin: 8px 0;
+  border-radius: 15px;
+}
+.round-skeleton-status {
+  width: 120px;
+  height: 15px;
+  margin: 5px 0;
+}
+.round-skeleton-energy {
+  width: 157px;
+  height: 9px;
+  margin: 7px 0;
+}
+.round-skeleton-meta {
+  width: 108px;
+  height: 10px;
+  margin: 8px 0;
+}
+.round-skeleton-day {
+  background-color: #9daab4;
 }
 </style>

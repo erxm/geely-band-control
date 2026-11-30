@@ -24,7 +24,21 @@ function start(options = {}) {
   let clock = 0
   let timerId = 0
   const timers = new Map()
+  const evaluate = value => typeof value === 'function' ? value() : value
   const runtime = {
+    aiot: {
+      __ce__(tag, { __opts__: opts }, children) {
+        return { tag, children, id: opts.id, classes: evaluate(opts.classList) || [],
+          text: evaluate(opts.value), src: evaluate(opts.src), events: opts.events }
+      },
+      __ci__({ __opts__: opts }, build) {
+        return evaluate(opts.shown) ? build() : []
+      },
+      __cf__({ __opts__: opts }, build) {
+        return evaluate(opts.exp).__list__.flatMap((item, index) => build(index, item))
+      }
+    },
+    $translateStyle$: value => value,
     ...(options.now === undefined ? {} : { Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : [options.now + clock])) }
       static now() { return options.now + clock }
@@ -75,8 +89,91 @@ function start(options = {}) {
     receive({ v: 1, id: sent.at(-1).data.id, type: 'reply', mode: 'live', status: 'ready',
       mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' }, ...overrides })
   }
-  return { page, connection, sent, advance, receive, hello, reply, types: () => sent.map(item => item.data.type) }
+  return { page, connection, sent, advance, receive, hello, reply,
+    types: () => sent.map(item => item.data.type), render: () => page.template(page) }
 }
+
+function roundElements(link) {
+  const walk = nodes => nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
+  const shell = walk([link.render()]).find(node => node.id === 'circleSingleShell')
+  assert.ok(shell, 'The circular single-screen template is visible')
+  return walk(shell.children)
+}
+
+function roundSingleFixture() {
+  const fixture = hapticsFixture()
+  fixture.values.set('circle-two-page', 'off')
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }) }
+  }
+  return fixture
+}
+
+test('round single screen renders an inert skeleton, then every mapped tile in the original order', () => {
+  const vehicle = { totalKm: 641, electricKm: 124, fuelPercent: 70, motion: '已驻车', updatedLabel: '11/30 20:01' }
+  for (const mapped of [
+    ['lock', 'climate', 'window_vent', 'trunk'],
+    ['climate', 'find', 'trunk']
+  ]) {
+    const link = start(roundSingleFixture())
+    const skeleton = roundElements(link)
+    assert.equal(skeleton.filter(node => node.classes.includes('round-skeleton')).length, 9)
+    assert.ok(skeleton.every(node => !node.src && !node.events?.click))
+    link.hello()
+    const status = { mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' },
+      vehicleName: '吉利银河 L7', vehicle }
+    link.reply(status)
+    const ready = roundElements(link)
+    assert.ok(ready.every(node => node.tag !== 'scroll' && !node.classes.includes('round-skeleton')))
+    assert.equal(ready.find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/suv.png')
+    for (const label of ['续航 641 km', '124 km', '70%', '已驻车', '11/30 20:01']) {
+      assert.ok(ready.some(node => node.text === label), label)
+    }
+    const tiles = ready.filter(node => node.classes.includes('round-tile'))
+    assert.equal(tiles.length, mapped.length)
+    assert.equal(tiles.filter(node => node.classes.includes('round-tile-lower')).length, mapped.length === 4 ? 2 : 0)
+    for (const [index, tile] of tiles.entries()) {
+      tile.events.click({})
+      assert.equal(link.sent.at(-1).data.type, 'prepare')
+      assert.equal(link.sent.at(-1).data.action, mapped[index])
+      link.reply(status)
+    }
+  }
+})
+
+test('round single screen waits for its cached image, recovers from timeout and retries an empty reply', () => {
+  const fixture = roundSingleFixture()
+  const uri = 'internal://files/car_round-photo.png'
+  fixture.values.set('car-image-cache', JSON.stringify({ uri, hash: 'round-photo', brand: 'GALAXY' }))
+  const load = fixture.native['@app-module/system.storage'].get
+  let loadImage
+  fixture.native['@app-module/system.storage'].get = request => {
+    if (request.key === 'car-image-cache') loadImage = () => load(request)
+    else load(request)
+  }
+  const link = start(fixture)
+  link.hello()
+  link.reply()
+  assert.equal(link.page.roundSinglePhase, 'unavailable')
+  assert.ok(roundElements(link).some(node => node.text === '暂无车况'))
+  roundElements(link).find(node => node.classes.includes('round-refresh')).events.click({})
+  assert.equal(link.types().at(-1), 'refresh')
+  assert.equal(link.page.roundSinglePhase, 'loading')
+  link.reply({ vehicle: { updatedAt: 1700000000000, electricKm: 190 }, vehicleName: '吉利银河 E8' })
+  assert.equal(link.page.roundSinglePhase, 'loading')
+  loadImage()
+  const car = roundElements(link).find(node => node.classes.includes('round-car'))
+  assert.equal(car.src, uri)
+  car.events.error({})
+  assert.equal(roundElements(link).find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/sedan.png')
+
+  const unresponsive = start(roundSingleFixture())
+  unresponsive.advance(12000)
+  assert.equal(unresponsive.page.roundSinglePhase, 'unavailable')
+  assert.ok(roundElements(unresponsive).some(node => node.text === '未收到手机车况'))
+  assert.ok(roundElements(unresponsive).some(node => node.text === '重试车况'))
+  assert.ok(roundElements(unresponsive).every(node => !node.classes.includes('round-car')))
+})
 
 test('a ready link negotiates before the first read and records the advertised capabilities', () => {
   const link = start({ alreadyOpen: false })

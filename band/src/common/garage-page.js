@@ -41,6 +41,9 @@ const THEME_LOCAL_KEY = 'theme-local'
 const THEME_PHONE_KEY = 'theme-phone'
 const RECT_TWO_PAGE_KEY = 'rect-two-page'
 const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
+const ROUND_STATUS_WAIT_MS = 11000
+const ROUND_REFRESH_WAIT_MS = 14000
+const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
@@ -294,6 +297,11 @@ export function createGaragePage(options = {}) {
     watchControlsUi: watchControlsClasses(INITIAL_LAYOUT),
     watchPage: 0,
     homeLayoutReady: false,
+    circleTwoPageLoaded: false,
+    carImageChecked: false,
+    roundVehicleReady: false,
+    roundVehicleReceived: false,
+    roundWaitExpired: false,
     controlsPullText: '',
     controlsPullOffset: 0,
     controlsPullProgress: 0,
@@ -354,6 +362,39 @@ export function createGaragePage(options = {}) {
     },
     useTwoPageShell() {
       return this.isTwoPageShell()
+    },
+    showRoundSingle() {
+      return this.layoutProfile === 'circle' && !this.circleTwoPage && !this.settingsOpen
+    },
+    roundSinglePhase() {
+      if (this.compatibilityNotice) return 'unavailable'
+      if (this.roundVehicleReady) {
+        return this.carImageChecked || this.hasRealCarImage || this.roundWaitExpired ? 'ready' : 'loading'
+      }
+      return this.roundVehicleReceived || this.roundWaitExpired ? 'unavailable' : 'loading'
+    },
+    roundStatusMessage() {
+      if (this.compatibilityNotice) return this.compatibilityNotice
+      return this.modeLabel === '已连接' || this.modeLabel === '演示' ? '暂无车况' : '未收到手机车况'
+    },
+    hasRealCarImage() {
+      return !!this.carImageSrc && this.carImageSrc !== DEFAULT_CAR_IMAGE
+    },
+    roundCarImage() {
+      if (this.hasRealCarImage) return this.carImageSrc
+      const name = this.vehicleName.toUpperCase()
+      if (/MPV|^极氪\s*(009|MIX)|\b(009|MIX)\b|翼真/.test(name)) return ROUND_CAR_ART + 'mpv.png'
+      if (/轿车|星耀|星瑞|帝豪|缤瑞|博瑞|\b(E8|L6|007|007GT|Z10)\b/.test(name)) return ROUND_CAR_ART + 'sedan.png'
+      if (/SUV|星舰|星越|博越|缤越|豪越|\b(E5|L7|7X|9X|Z20)\b/.test(name)
+          || this.brand === 'LYNKCO' && /\b(01|05|06|08|09)\b/.test(name)) return ROUND_CAR_ART + 'suv.png'
+      return ROUND_CAR_ART + 'neutral.png'
+    },
+    roundControlRows() {
+      if (this.compatibilityNotice) return []
+      return this.displayRows.map(row => ({
+        id: row.id,
+        tiles: [row.first, row.second, row.third].filter(tile => tile && tile.id)
+      }))
     },
     twoPageChecked() {
       return this.isCircularProfile() ? this.circleTwoPage : this.rectTwoPage
@@ -482,7 +523,6 @@ export function createGaragePage(options = {}) {
     this.hapticsLoaded = false
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
-    this.circleTwoPageLoaded = false
     this.circleDisplayLoading = false
     this.displayRevision = 0
     this.displayPending = false
@@ -494,8 +534,8 @@ export function createGaragePage(options = {}) {
     this.carImageFromCache = false
     this.failedCarImageHash = ''
     this.carImageCacheLoading = false
-    this.carImageChecked = false
     this.cachedCarImage = null
+    this.roundWaitTimer = null
     this.imageSync = null
     this.controlIconHashes = {}
     this.controlIconUris = {}
@@ -712,8 +752,10 @@ export function createGaragePage(options = {}) {
     if (!this.visible || this.destroyed) return
     const targetId = this.confirmTitle ? ''
       : !LITE && this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
-        : !this.homeLayoutReady ? ''
-          : this.isTwoPageShell() ? (LITE ? '' : 'watchSwiper') : (!LITE && this.isCircularProfile() ? 'circleSingleShell' : (LITE ? '' : 'homeScroll'))
+        : this.showRoundSingle ? 'circleSingleShell'
+          : !this.homeLayoutReady || LITE ? ''
+            : this.isTwoPageShell() ? 'watchSwiper'
+              : this.layoutProfile === 'square' ? 'squareSingleShell' : 'homeScroll'
     clearTimeout(this.focusTimer)
     this.focusTimer = null
     if (!targetId) return
@@ -736,6 +778,10 @@ export function createGaragePage(options = {}) {
 
   onShow() {
     this.visible = true
+    if (this.layoutProfile === 'circle' && !this.circleTwoPage && !this.compatibilityNotice) {
+      this.roundVehicleReceived = false
+      if (!this.roundVehicleReady || !this.carImageChecked) this.waitForRoundVehicle()
+    }
     this.refreshTheme()
     this.reportedLinkIssue = false
     this.reconnectAttempt = 0
@@ -1170,6 +1216,10 @@ export function createGaragePage(options = {}) {
       }
       this.updateRows()
     }
+    if (this.layoutProfile === 'circle') {
+      if (enabled) this.clearRoundWait()
+      else if (this.visible && this.roundSinglePhase === 'loading') this.waitForRoundVehicle()
+    }
     this.updateHomeLayoutReady()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
@@ -1283,6 +1333,7 @@ export function createGaragePage(options = {}) {
 
   stopSession() {
     this.clearControlsPull()
+    this.clearRoundWait()
     clearTimeout(this.focusTimer)
     this.focusTimer = null
     clearTimeout(this.themeTimer)
@@ -1340,6 +1391,29 @@ export function createGaragePage(options = {}) {
     if (this.connect(false)) this.request('status')
     else if (!this.connection) this.scheduleReconnect()
     else this.scheduleStatus()
+  },
+
+  clearRoundWait() {
+    clearTimeout(this.roundWaitTimer)
+    this.roundWaitTimer = null
+  },
+
+  waitForRoundVehicle(timeout = ROUND_STATUS_WAIT_MS) {
+    this.clearRoundWait()
+    this.roundWaitExpired = false
+    this.roundWaitTimer = setTimeout(() => {
+      this.roundWaitTimer = null
+      this.roundWaitExpired = true
+    }, timeout)
+  },
+
+  retryRoundVehicle() {
+    if (!this.showRoundSingle || this.compatibilityNotice || this.busy || this.confirmTitle) return
+    this.roundVehicleReceived = false
+    const canRefresh = this.linked && this.supportsRequest('refresh') && !this.controlPending
+    this.waitForRoundVehicle(canRefresh ? ROUND_REFRESH_WAIT_MS : ROUND_STATUS_WAIT_MS)
+    if (canRefresh) this.refresh()
+    else this.syncStatus()
   },
 
   connect(manual) {
@@ -1770,7 +1844,9 @@ export function createGaragePage(options = {}) {
     this.storedSnapshot = null
     writeSnapshot("", () => {})
     this.vehicleName = DEFAULT_VEHICLE_NAME
+    this.roundVehicleReceived = false
     this.showVehicle({})
+    if (this.visible && this.layoutProfile === 'circle' && !this.circleTwoPage) this.waitForRoundVehicle()
     this.updateRows()
   },
 
@@ -1942,6 +2018,7 @@ export function createGaragePage(options = {}) {
     }
     const vehicle = reply.vehicle || {}
     this.showVehicle(vehicle)
+    this.roundVehicleReceived = true
     if (this.mode === 'live') {
       const snapshot = vehicle.updatedAt > 0
         ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, mapped: this.mapped,
@@ -2101,6 +2178,8 @@ export function createGaragePage(options = {}) {
     this.motion = this.brand === 'LYNKCO' && ['', '状态未知', '未知', '--', '—'].includes(motion)
       ? '' : motion || '状态未知'
     this.updated = data.updatedLabel || '等待车况'
+    this.roundVehicleReady = data.updatedAt > 0 || total.value !== '—' || electric.value !== '—'
+      || fuel.value !== '—' || (!!motion && !['状态未知', '未知', '--', '—', '等待车况'].includes(motion))
     this.updateRangeBreakdown()
   },
 
@@ -2148,6 +2227,10 @@ export function createGaragePage(options = {}) {
       && (request.type === 'prepare' || request.type === 'execute' || request.type === 'cancel'))
     const replyError = reason === 'reply_error'
     const report = replyError || waitingForControl || this.linked || !this.reportedLinkIssue
+    if (this.visible && this.layoutProfile === 'circle' && !this.circleTwoPage && !this.roundVehicleReady) {
+      this.roundWaitExpired = true
+      this.clearRoundWait()
+    }
     if (this.visible || this.linked || request) this.recordEvent('disconnect', request, reason)
     this.clearRequest()
     this.clearConfirmation()
