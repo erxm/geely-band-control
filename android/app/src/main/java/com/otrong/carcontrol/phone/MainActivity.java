@@ -1360,7 +1360,7 @@ public final class MainActivity extends Activity {
             case AUTHORIZATION -> toggleControl();
             case KEY -> chooseGalaxyProximityKey(proximity);
             case READY -> startGalaxyMonitoring(proximity);
-            case MONITORING -> proximity.stop();
+            case MONITORING -> confirmStopGalaxyMonitoring(proximity);
             case INACTIVE, UNSUPPORTED -> { }
         }
     }
@@ -1370,6 +1370,18 @@ public final class MainActivity extends Activity {
         if (hasGalaxyProximityPermissions(() -> startGalaxyMonitoring(proximity))) {
             Toast.makeText(this, proximity.start(this), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void confirmStopGalaxyMonitoring(GalaxyProximity proximity) {
+        long session = proximity.sessionId();
+        dialogs.builder().setTitle("停止监测？")
+                .setMessage("停止后，靠近自动解锁和离开自动上锁会暂停。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("停止监测", (dialog, which) -> {
+                    if (resumed && app.loadedCarKey() == proximity && proximity.current(session)) {
+                        proximity.stop();
+                    }
+                }).show();
     }
 
     private LinearLayout buildGalaxyKeyPanel() {

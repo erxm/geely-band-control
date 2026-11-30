@@ -74,6 +74,7 @@ final class GalaxyProximity {
 
     Binding binding() { return binding; }
     boolean running() { return session != 0; }
+    long sessionId() { return session; }
     boolean current(long id) { return id != 0 && session == id; }
     long revision() { return revision; }
     String status() { return status; }
