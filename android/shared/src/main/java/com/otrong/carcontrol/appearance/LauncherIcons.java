@@ -22,21 +22,18 @@ public final class LauncherIcons {
 
     public static void show(Context context, ThemeDialogs dialogs, String defaultAlias,
                             int purple, int mono, int coral, int cobalt) {
-        String appId = context.getPackageName();
-        List<ComponentName> aliases = List.of(
-                new ComponentName(appId, defaultAlias),
-                new ComponentName(appId, ICON_ALIAS_PREFIX + "Mono"),
-                new ComponentName(appId, ICON_ALIAS_PREFIX + "Coral"),
-                new ComponentName(appId, ICON_ALIAS_PREFIX + "Cobalt"));
-        PackageManager packages = context.getPackageManager();
-        int selected = 0;
-        for (int i = 1; i < aliases.size(); i++) {
-            if (packages.getComponentEnabledSetting(aliases.get(i)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-                selected = i;
-                break;
-            }
-        }
+        show(context, dialogs, defaultAlias, purple, mono, coral, cobalt, () -> {});
+    }
 
+    public static String currentTitle(Context context, String defaultAlias) {
+        return TITLES[selectedIndex(context.getPackageManager(), aliases(context, defaultAlias))];
+    }
+
+    public static void show(Context context, ThemeDialogs dialogs, String defaultAlias,
+                            int purple, int mono, int coral, int cobalt, Runnable onChange) {
+        List<ComponentName> aliases = aliases(context, defaultAlias);
+        PackageManager packages = context.getPackageManager();
+        int selected = selectedIndex(packages, aliases);
         int[] icons = {purple, mono, coral, cobalt};
         Context themed = dialogs.context();
         int size = Math.round(32 * themed.getResources().getDisplayMetrics().density);
@@ -50,16 +47,34 @@ public final class LauncherIcons {
                 return item;
             }
         };
-        int original = selected;
         dialogs.builder().setTitle("桌面图标")
                 .setSingleChoiceItems(choices, selected, (dialog, choice) -> {
-                    if (choice != original) {
+                    if (choice != selected) {
                         select(packages, aliases, choice);
+                        onChange.run();
                         Toast.makeText(context, "桌面图标已切换", Toast.LENGTH_SHORT).show();
                     }
                     dialog.dismiss();
                 })
                 .setNegativeButton("关闭", null).show();
+    }
+
+    private static List<ComponentName> aliases(Context context, String defaultAlias) {
+        String appId = context.getPackageName();
+        return List.of(
+                new ComponentName(appId, defaultAlias),
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Mono"),
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Coral"),
+                new ComponentName(appId, ICON_ALIAS_PREFIX + "Cobalt"));
+    }
+
+    private static int selectedIndex(PackageManager packages, List<ComponentName> aliases) {
+        for (int i = 1; i < aliases.size(); i++) {
+            if (packages.getComponentEnabledSetting(aliases.get(i)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     private static void select(PackageManager packages, List<ComponentName> aliases, int choice) {

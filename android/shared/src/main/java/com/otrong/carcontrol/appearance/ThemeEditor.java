@@ -75,17 +75,16 @@ public final class ThemeEditor {
 
     public static void showOnWatch(Activity activity, ThemeStyles styles, ThemeConfig initial, boolean followPhone,
                                    BiConsumer<ThemeConfig, Boolean> save) {
-        new ThemeEditor(activity, styles, initial, true, followPhone, false).open("外观主题", null, save);
+        new ThemeEditor(activity, styles, initial, true, followPhone, false).open("外观主题", save);
     }
 
     public static void showOnPhone(Activity activity, ThemeStyles styles, ThemeConfig initial,
-                                   String title, boolean syncToWearables, Runnable openLauncherIcons,
-                                   Consumer<ThemeConfig> save) {
+                                   String title, boolean syncToWearables, Consumer<ThemeConfig> save) {
         new ThemeEditor(activity, styles, initial, false, false, syncToWearables)
-                .open(title, openLauncherIcons, (choice, ignored) -> save.accept(choice));
+                .open(title, (choice, ignored) -> save.accept(choice));
     }
 
-    private void open(String title, Runnable openLauncherIcons, BiConsumer<ThemeConfig, Boolean> save) {
+    private void open(String title, BiConsumer<ThemeConfig, Boolean> save) {
         ScrollView scroll = new ScrollView(context);
         if (wearable) {
             scroll.setFocusable(true);
@@ -111,9 +110,6 @@ public final class ThemeEditor {
         });
         dayButton = addButton(fields, () -> pickTime("日景开始", day, value -> { day = value; updateFields(); }));
         nightButton = addButton(fields, () -> pickTime("夜景开始", night, value -> { night = value; updateFields(); }));
-        if (openLauncherIcons != null) {
-            addButton(fields, openLauncherIcons).setText("桌面图标");
-        }
         updateFields();
 
         AlertDialog dialog = builder().setTitle(title).setView(scroll)

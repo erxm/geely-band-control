@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
@@ -29,6 +30,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -36,6 +38,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.ViewOutlineProvider;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckedTextView;
@@ -82,6 +86,8 @@ public final class MainActivity extends Activity {
     private static final int VOICE_NOTIFICATIONS_REQUEST = 74;
     private static final int GALAXY_PROXIMITY_REQUEST = 76;
     private static final String BIND_ID = "pendingWidgetId";
+    private static final String SETTINGS_OPEN = "settingsOpen";
+    private static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
     private static final int LOG_VIEW_HEIGHT_DP = 220;
     private static final int[][] BUTTON_STATES = {{-android.R.attr.state_enabled}, {android.R.attr.state_activated}, {}};
@@ -93,7 +99,15 @@ public final class MainActivity extends Activity {
     private Button lynkSample;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
-    private Button brandButton;
+    private TextView homeBrand;
+    private View settingsPage;
+    private TextView brandSetting;
+    private TextView vehicleNameSetting;
+    private TextView phoneThemeSetting;
+    private TextView launcherIconSetting;
+    private Object settingsBackCallback;
+    private Switch hideFromRecentsSwitch;
+    private TextView lockGuideStatus;
     private TextView setupStatus;
     private TextView controlStatus;
     private TextView linkStatus;
@@ -152,8 +166,14 @@ public final class MainActivity extends Activity {
             getWindow().setStatusBarContrastEnforced(false);
             getWindow().setNavigationBarContrastEnforced(false);
         }
-        setContentView(buildScreen());
+        FrameLayout content = new FrameLayout(this);
+        content.addView(buildScreen());
+        settingsPage = buildSettingsScreen();
+        settingsPage.setVisibility(View.GONE);
+        content.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(content);
         themeClock = new ThemeClock(this, List.of(app::phoneTheme, app::wearableTheme), this::renderThemes);
+        if (state != null && state.getBoolean(SETTINGS_OPEN)) setSettingsOpen(true);
         if (app.needsBrandSelection()) chooseBrand();
     }
 
@@ -166,17 +186,36 @@ public final class MainActivity extends Activity {
                 return row;
             }
         };
-        dialogs.builder().setTitle("选择车辆品牌")
+        boolean firstSelection = app.needsBrandSelection();
+        AlertDialog.Builder picker = dialogs.builder().setTitle("选择车辆品牌")
                 .setSingleChoiceItems(choices, BrandConfig.options().indexOf(app.brand),
                         (dialog, index) -> {
-                            if (pendingBind != NO_WIDGET && app.widgets != null) app.widgets.cancelBind(pendingBind);
-                            pendingBind = NO_WIDGET;
-                            app.selectBrand(BrandConfig.options().get(index));
+                            BrandConfig selected = BrandConfig.options().get(index);
                             dialog.dismiss();
-                            recreate();
-                        }).setCancelable(false).setPositiveButton("使用当前品牌", (dialog, which) -> {
-                            app.selectBrand(app.brand);
-                        }).show();
+                            if (firstSelection) selectBrand(selected);
+                            else if (selected != app.brand) confirmBrandChange(selected);
+                        });
+        if (firstSelection) {
+            picker.setCancelable(false).setPositiveButton("使用当前品牌", (dialog, which) -> app.selectBrand(app.brand));
+        } else {
+            picker.setNegativeButton("取消", null);
+        }
+        picker.show();
+    }
+
+    private void confirmBrandChange(BrandConfig selected) {
+        dialogs.builder().setTitle("切换到" + selected.name + "？")
+                .setMessage("切换后请核对或重新绑定" + selected.name + "的官方小组件，并重新开启车控授权。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("切换品牌", (dialog, which) -> selectBrand(selected))
+                .show();
+    }
+
+    private void selectBrand(BrandConfig selected) {
+        if (pendingBind != NO_WIDGET && app.widgets != null) app.widgets.cancelBind(pendingBind);
+        pendingBind = NO_WIDGET;
+        app.selectBrand(selected);
+        recreate();
     }
 
     private void showBrandIcon(TextView view, BrandConfig brand, int sizeDp) {
@@ -202,7 +241,7 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException unavailable) {
             // The official app may be missing or have been removed since the last load.
         }
-        return getDrawable(brand == BrandConfig.GEELY ? R.drawable.ic_brand_geely : R.drawable.ic_garage);
+        return getDrawable(brand == BrandConfig.GEELY ? R.drawable.ic_brand_geely : R.drawable.ic_brand_galaxy);
     }
 
     private static boolean isSystemAppIcon(PackageManager packages, Drawable icon) {
@@ -222,10 +261,9 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        showBrandIcon(brandButton, app.brand, 22);
-        PowerManager power = getSystemService(PowerManager.class);
-        boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
-        batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
+        showBrandIcon(homeBrand, app.brand, 22);
+        updateSettingsSummary();
+        applyRecentTaskVisibility(app.hideFromRecents());
         updateVoiceControls();
         OppoVoiceShortcut.sync(this, app.oppoEnabled());
         Intent entry = getIntent();
@@ -258,7 +296,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putInt(BIND_ID, pendingBind);
+        state.putBoolean(SETTINGS_OPEN, settingsPage.getVisibility() == View.VISIBLE);
         super.onSaveInstanceState(state);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (settingsPage.getVisibility() == View.VISIBLE) setSettingsOpen(false);
+        else super.onBackPressed();
     }
 
     private View buildScreen() {
@@ -302,27 +347,17 @@ public final class MainActivity extends Activity {
         vehicleNameText.setSingleLine(true);
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        vehicleNameText.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_edit_name, 0);
-        vehicleNameText.setCompoundDrawablePadding(dp(6));
-        vehicleNameText.setCompoundDrawableTintList(ColorStateList.valueOf(INK));
-        vehicleNameText.setTooltipText("修改名称");
-        vehicleNameText.setOnClickListener(view -> editVehicleName());
-        FrameLayout vehicleNameArea = new FrameLayout(this);
-        vehicleNameArea.addView(vehicleNameText, new FrameLayout.LayoutParams(-2, -1, Gravity.START));
-        vehicleHeader.addView(vehicleNameArea, new LinearLayout.LayoutParams(0, dp(48), 1));
+        vehicleHeader.addView(vehicleNameText, new LinearLayout.LayoutParams(0, dp(48), 1));
         String brandLabel = app.brand == BrandConfig.GEELY ? "吉利" : app.brand.name;
-        brandButton = button(brandLabel, this::chooseBrand, true);
-        brandButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        brandButton.setSingleLine(true);
-        brandButton.setTextSize(14);
-        brandButton.setPaddingRelative(dp(5), 0, dp(3), 0);
-        brandButton.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_brand_chevron, 0);
-        brandButton.setContentDescription("车辆品牌：" + app.brand.name + "，切换");
-        LinearLayout.LayoutParams brandBounds = new LinearLayout.LayoutParams(-2, dp(46));
+        homeBrand = photoText(brandLabel, 14, MUTED, false);
+        homeBrand.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        homeBrand.setSingleLine(true);
+        homeBrand.setContentDescription("车辆品牌：" + app.brand.name);
+        LinearLayout.LayoutParams brandBounds = new LinearLayout.LayoutParams(-2, dp(48));
         brandBounds.setMarginStart(dp(6));
-        vehicleHeader.addView(brandButton, brandBounds);
+        vehicleHeader.addView(homeBrand, brandBounds);
 
-        addHeaderIcon(vehicleHeader, R.drawable.ic_theme_palette, "手机主题", this::openPhoneTheme);
+        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true));
         add(screen, vehicleHeader, 0);
 
         widgetContainer = new FrameLayout(this);
@@ -403,21 +438,6 @@ public final class MainActivity extends Activity {
         add(voicePanel, oppoConfirmation, 8);
         add(screen, voicePanel, 12);
 
-        LinearLayout backgroundPanel = panel();
-        LinearLayout backgroundHeader = row();
-        backgroundHeader.addView(text("后台运行设置", 17, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        backgroundHeader.addView(text("›", 24, MUTED, false));
-        add(backgroundPanel, backgroundHeader, 0);
-        batteryStatus = text("电池与应用锁定", 13, MUTED, false);
-        add(backgroundPanel, batteryStatus, 4);
-        backgroundPanel.setContentDescription("后台运行设置，电池与应用锁定");
-        backgroundPanel.setOnClickListener(view -> dialogs.builder()
-                .setTitle("后台运行设置")
-                .setItems(new String[]{"省电策略设置", "应用锁定引导"}, (dialog, which) -> {
-                    if (which == 0) showBatteryGuide(); else showLockGuide();
-                }).setNegativeButton("关闭", null).show());
-        add(screen, backgroundPanel, 12);
-
         LinearLayout bandPanel = panel();
         add(bandPanel, text("穿戴设备", 18, INK, true), 0);
         linkStatus = text("", 14, MUTED, false);
@@ -497,6 +517,146 @@ public final class MainActivity extends Activity {
         return homeRoot;
     }
 
+    private View buildSettingsScreen() {
+        LinearLayout page = column();
+        page.setAccessibilityPaneTitle("设置");
+        bindSurface(page, BG, 0);
+        int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
+        page.setPadding(horizontal, dp(14), horizontal, 0);
+
+        FrameLayout header = new FrameLayout(this);
+        header.addView(button("返回", () -> setSettingsOpen(false)),
+                new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+        TextView title = text("设置", 22, INK, true);
+        title.setAccessibilityHeading(true);
+        header.addView(title, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        add(page, header, 0);
+
+        ScrollView scroll = new ScrollView(this);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout fields = column();
+        fields.setPadding(0, dp(16), 0, dp(24));
+        scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
+        if (Build.VERSION.SDK_INT >= 30) {
+            page.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                page.setPadding(horizontal + bounds.left, dp(14) + bounds.top, horizontal + bounds.right, 0);
+                fields.setPadding(0, dp(16), 0, dp(24) + bounds.bottom);
+                return insets;
+            });
+        }
+
+        LinearLayout vehicle = addSettingsGroup(fields, "车辆", 0);
+        brandSetting = addSettingsRow(vehicle, "车辆品牌", app.brand.name, this::chooseBrand);
+        vehicleNameSetting = addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
+
+        LinearLayout appearance = addSettingsGroup(fields, "外观", 12);
+        phoneThemeSetting = addSettingsRow(appearance, "手机主题", "", this::openPhoneTheme);
+        launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
+
+        LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
+        add(background, buildHideFromRecentsSetting(), 8);
+        batteryStatus = addSettingsRow(background, "省电策略设置", "", this::showBatteryGuide);
+        lockGuideStatus = addSettingsRow(background, "应用锁定引导", "", this::showLockGuide);
+        return page;
+    }
+
+    private LinearLayout addSettingsGroup(LinearLayout parent, String label, int top) {
+        LinearLayout group = panel();
+        TextView heading = text(label, 17, INK, true);
+        heading.setAccessibilityHeading(true);
+        add(group, heading, 0);
+        add(parent, group, top);
+        return group;
+    }
+
+    private TextView addSettingsRow(LinearLayout parent, String label, String summary, Runnable open) {
+        LinearLayout item = row();
+        item.setMinimumHeight(dp(48));
+        item.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
+        themeStyles.bind(item, (view, palette) -> applyButtonBackground(view, palette, false));
+        LinearLayout copy = column();
+        add(copy, text(label, 15, INK, false), 0);
+        item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView detail = text(summary, 13, MUTED, false);
+        add(copy, detail, 2);
+        TextView chevron = text("›", 22, MUTED, false);
+        chevron.setPaddingRelative(dp(8), 0, 0, 0);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        item.addView(chevron);
+        item.setFocusable(true);
+        item.setOnClickListener(view -> open.run());
+        add(parent, item, 8);
+        return detail;
+    }
+
+    private View buildHideFromRecentsSetting() {
+        LinearLayout item = column();
+        item.setPaddingRelative(dp(10), 0, dp(10), dp(10));
+        bindSurface(item, CONTROL, 12);
+        hideFromRecentsSwitch = styledSwitch("从最近任务中隐藏");
+        hideFromRecentsSwitch.setText("从最近任务中隐藏");
+        hideFromRecentsSwitch.setTextSize(15);
+        hideFromRecentsSwitch.setMinimumHeight(dp(48));
+        themeStyles.bind(hideFromRecentsSwitch, (view, palette) -> ((Switch) view).setTextColor(foreground(INK, palette)));
+        hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        hideFromRecentsSwitch.setOnCheckedChangeListener((button, hide) -> {
+            if (app.hideFromRecents() == hide) return;
+            app.setHideFromRecents(hide);
+            applyRecentTaskVisibility(hide);
+            updateLockGuideStatus();
+        });
+        add(item, hideFromRecentsSwitch, 0);
+        add(item, text("开启后，回到桌面再查看最近任务时会隐藏口袋车控卡片。仍可通过桌面图标打开应用。", 13, MUTED, false), 0);
+        return item;
+    }
+
+    private void applyRecentTaskVisibility(boolean hide) {
+        ActivityManager activityManager = getSystemService(ActivityManager.class);
+        for (ActivityManager.AppTask task : activityManager.getAppTasks()) {
+            try {
+                task.setExcludeFromRecents(hide);
+            } catch (IllegalArgumentException removed) {
+                // The launcher or system may remove a task while its list is being applied.
+                Log.d("MainActivity", "Recent task already removed", removed);
+            }
+        }
+    }
+
+    private void setSettingsOpen(boolean open) {
+        settingsPage.setVisibility(open ? View.VISIBLE : View.GONE);
+        homeRoot.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (open && settingsBackCallback == null) {
+                OnBackInvokedCallback callback = () -> setSettingsOpen(false);
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+                settingsBackCallback = callback;
+            } else if (!open && settingsBackCallback != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) settingsBackCallback);
+                settingsBackCallback = null;
+            }
+        }
+        if (open) {
+            updateSettingsSummary();
+            settingsPage.requestApplyInsets();
+        }
+        themeClock.refresh();
+    }
+
+    private void updateSettingsSummary() {
+        showBrandIcon(brandSetting, app.brand, 20);
+        launcherIconSetting.setText(LauncherIcons.currentTitle(this, DEFAULT_LAUNCHER_ALIAS));
+        PowerManager power = getSystemService(PowerManager.class);
+        boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
+        batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
+        hideFromRecentsSwitch.setChecked(app.hideFromRecents());
+        updateLockGuideStatus();
+    }
+
+    private void updateLockGuideStatus() {
+        lockGuideStatus.setText(app.hideFromRecents() ? "请先关闭隐藏" : "在最近任务中锁定应用");
+    }
+
     private View buildWearableThemePreview() {
         themePreview = new FrameLayout(this);
         bindSurface(themePreview, CONTROL, 14);
@@ -522,19 +682,20 @@ public final class MainActivity extends Activity {
     }
 
     private void openPhoneTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.phoneTheme(), "手机主题", false, this::openLauncherIcons, theme -> {
+        ThemeEditor.showOnPhone(this, themeStyles, app.phoneTheme(), "手机主题", false, theme -> {
             app.setPhoneTheme(theme);
             themeClock.refresh();
         });
     }
 
     private void openLauncherIcons() {
-        LauncherIcons.show(this, dialogs, "com.garage.bandcontrol.MainActivity",
-                R.mipmap.ic_launcher, R.mipmap.ic_launcher_mono, R.mipmap.ic_launcher_coral, R.mipmap.ic_launcher_cobalt);
+        LauncherIcons.show(this, dialogs, DEFAULT_LAUNCHER_ALIAS,
+                R.mipmap.ic_launcher, R.mipmap.ic_launcher_mono, R.mipmap.ic_launcher_coral, R.mipmap.ic_launcher_cobalt,
+                () -> launcherIconSetting.setText(LauncherIcons.currentTitle(this, DEFAULT_LAUNCHER_ALIAS)));
     }
 
     private void openWearableTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.wearableTheme(), "穿戴主题", true, null, theme -> {
+        ThemeEditor.showOnPhone(this, themeStyles, app.wearableTheme(), "穿戴主题", true, theme -> {
             app.setWearableTheme(theme);
             themeClock.refresh();
         });
@@ -573,7 +734,11 @@ public final class MainActivity extends Activity {
             homeFade.setBackground(null);
             navigationShade.setBackgroundColor(BG);
         }
-        ThemeStyles.applySystemBars(getWindow(), Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : BG, false);
+        phoneThemeSetting.setText(config.summary(active, ThemeConfig.SYSTEM_LABEL));
+        boolean settingsOpen = settingsPage.getVisibility() == View.VISIBLE;
+        int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT
+                : settingsOpen && themed ? palette.background() : BG;
+        ThemeStyles.applySystemBars(getWindow(), barColor, settingsOpen && palette == ThemeStyles.DAY);
         return palette;
     }
 
@@ -594,7 +759,7 @@ public final class MainActivity extends Activity {
 
     private void updateScreen() {
         vehicleNameText.setText(app.vehicleName());
-        vehicleNameText.setContentDescription(app.vehicleName() + "，修改名称");
+        vehicleNameSetting.setText(app.vehicleName());
         bandDisplayButton.setText("手环布局 · " + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
         hapticsToggle.setChecked(app.wearableHaptics());
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
@@ -1125,6 +1290,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showLockGuide() {
+        if (app.hideFromRecents()) {
+            dialogs.builder().setTitle("应用锁定引导")
+                    .setMessage("请先关闭「从最近任务中隐藏」，再打开最近任务并锁定口袋车控的卡片。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
         dialogs.builder()
                 .setTitle("应用锁定引导")
                 .setMessage("打开最近任务，找到「口袋车控」。长按卡片或打开卡片菜单，选择「锁定」或锁形图标。"
