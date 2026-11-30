@@ -39,4 +39,31 @@ public final class ConfirmationTest {
         assertTrue(registry.consume("first", CarAction.CLIMATE, one, "climate", 50));
         assertFalse(registry.consume("second", CarAction.SENTRY, two, "sentry", 50));
     }
+
+    @Test public void reconnectingTheSameWearableCannotReuseItsOldTicket() {
+        Confirmation registry = new Confirmation();
+        WearTransport.Session first = new WearTransport.Session(ModuleRegistry.Wear.SPP, "bt:watch", 1);
+        WearTransport.Session second = new WearTransport.Session(ModuleRegistry.Wear.SPP, "bt:watch", 2);
+        String token = registry.prepare(first.confirmationKey(), CarAction.TRUNK, "card-trunk", 0);
+        registry.disconnect(first.confirmationKey());
+        assertFalse(registry.consume(second.confirmationKey(), CarAction.TRUNK, token, "card-trunk", 10));
+    }
+
+    @Test public void theSameSlotOnAnotherBrandOrWithAnotherDirectionInvalidatesAV1Ticket() {
+        Confirmation registry = new Confirmation();
+        BrandAdapter.Target original = new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 3, 5, "slot",
+                "fingerprint", "锁", "状态", ControlDirection.LOCK, null, 0);
+        BrandAdapter.Target otherBrand = new BrandAdapter.Target(BrandConfig.Brand.GEELY, 3, 5, "slot",
+                "fingerprint", "锁", "状态", ControlDirection.LOCK, null, 0);
+        BrandAdapter.Target reversed = new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 3, 6, "slot",
+                "fingerprint", "锁", "状态", ControlDirection.UNLOCK, null, 0);
+        BrandAdapter.Target sameButtonRedrawn = new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 3, 6, "slot",
+                "fingerprint", "锁", "状态", ControlDirection.LOCK, null, 0);
+        String token = registry.prepare("band", CarAction.LOCK, original.key(), 0);
+        assertFalse(registry.consume("band", CarAction.LOCK, token, otherBrand.key(), 10));
+        token = registry.prepare("band", CarAction.LOCK, original.key(), 0);
+        assertFalse(registry.consume("band", CarAction.LOCK, token, reversed.key(), 10));
+        token = registry.prepare("band", CarAction.LOCK, original.key(), 0);
+        assertTrue(registry.consume("band", CarAction.LOCK, token, sameButtonRedrawn.key(), 10));
+    }
 }

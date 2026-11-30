@@ -12,10 +12,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 
 final class PhoneInstall {
-    static final String ACTION = "com.garage.bandcontrol.installer.PHONE_INSTALL_RESULT";
+    static String resultAction(Context context) {
+        return context.getPackageName() + ".PHONE_INSTALL_RESULT";
+    }
 
     static int prepare(Context context, byte[] bytes) throws IOException, InterruptedException {
-        return preparePackage(context, BundledPackages.APP_PACKAGE, bytes);
+        return preparePackage(context, InstallTarget.PHONE.packageName, bytes);
     }
 
     static int prepareSelf(Context context, byte[] bytes) throws IOException, InterruptedException {
@@ -53,7 +55,7 @@ final class PhoneInstall {
 
     static void commit(Context context, int id) throws IOException {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        Intent result = new Intent(ACTION).setPackage(context.getPackageName());
+        Intent result = new Intent(resultAction(context)).setPackage(context.getPackageName());
         int flags = PendingIntent.FLAG_CANCEL_CURRENT;
         if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
         PendingIntent callback = PendingIntent.getBroadcast(context, id, result, flags);
@@ -71,7 +73,7 @@ final class PhoneInstall {
     }
 
     static AppUpdate.Installed installedVersion(Context context) {
-        return installedVersion(context, BundledPackages.APP_PACKAGE);
+        return installedVersion(context, InstallTarget.PHONE.packageName);
     }
 
     static AppUpdate.Installed selfVersion(Context context) {

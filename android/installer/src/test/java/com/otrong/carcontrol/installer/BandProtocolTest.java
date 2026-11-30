@@ -31,6 +31,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class BandProtocolTest {
     private static final byte[] TEST_KEY = hex("00112233445566778899aabbccddeeff");
+    private static final String VELA_PACKAGE = "com.otrong.carcontrol.phone";
 
     @Test
     public void framesAndCryptoMatchReferenceVectors() throws Exception {
@@ -222,7 +223,7 @@ public class BandProtocolTest {
                 assertEquals(78, probeAck.sequence());
             }
         }
-        assertArrayEquals(BandMessages.prepareApp(BundledPackages.APP_PACKAGE, rpk.length),
+        assertArrayEquals(BandMessages.prepareApp(VELA_PACKAGE, rpk.length),
                 decrypted(nextData(input), toBand));
         reply(output, 4, hex(rejectOnePart ? "08141001b201061a0408001060" : "08141001b201041a020800"), toPhone);
         byte[] contentId = MessageDigest.getInstance("MD5").digest(rpk);
@@ -274,9 +275,10 @@ public class BandProtocolTest {
         if (receiptCode > 0) {
             assertArrayEquals(BandMessages.requestInstalledApps(), decrypted(nextData(input), toBand));
             byte[] target = BandMessages.join(BandMessages.bytes(1,
-                    BundledPackages.APP_PACKAGE.getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 49));
-            byte[] another = BandMessages.bytes(1, "com.example.other".getBytes(StandardCharsets.UTF_8));
-            byte[] appList = BandMessages.join(BandMessages.bytes(1, target), BandMessages.bytes(1, another));
+                    VELA_PACKAGE.getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 49));
+            byte[] legacy = BandMessages.join(BandMessages.bytes(1,
+                    "com.garage.bandcontrol".getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 99));
+            byte[] appList = BandMessages.join(BandMessages.bytes(1, legacy), BandMessages.bytes(1, target));
             reply(output, 7, BandMessages.join(hex("08141000"),
                     BandMessages.bytes(22, BandMessages.bytes(1, appList))), toPhone);
             BandWire.Frame listAck = BandWire.decode(input);

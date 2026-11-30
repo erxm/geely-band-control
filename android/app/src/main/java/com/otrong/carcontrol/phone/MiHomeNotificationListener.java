@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -29,13 +30,16 @@ public class MiHomeNotificationListener extends NotificationListenerService {
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         GarageApp app = app();
-        if (!app.voiceEnabled() || !MiHomeVoice.isSource(posted.getPackageName())) return;
+        String source = posted.getPackageName();
+        if (!app.listensForVoice(source)) return;
+        if (OppoVoiceAdapter.PACKAGE.equals(source) && Build.VERSION.SDK_INT >= 29
+                && (!source.equals(posted.getOpPkg()) || !ModuleRegistry.Voice.OPPO.matchesUid(this, posted.getUid()))) return;
         Notification notification = posted.getNotification();
         Bundle extras = notification.extras;
         if (extras == null || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        MiHomeVoice.Match match = MiHomeVoice.match(app.brand.namespace, extras.getCharSequence(Notification.EXTRA_TEXT),
-                extras.getCharSequence(Notification.EXTRA_BIG_TEXT), extras.getCharSequence(Notification.EXTRA_TITLE));
-        if (match != null) app.onVoiceNotification(posted.getKey(), posted.getPostTime(), match);
+        app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
+                extras.getCharSequence(Notification.EXTRA_TEXT), extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
+                extras.getCharSequence(Notification.EXTRA_TITLE)));
     }
 
     private GarageApp app() { return (GarageApp) getApplication(); }

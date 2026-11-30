@@ -4,7 +4,7 @@
 
 ## 已完成
 
-- 从 geely-band-control 0.1.29 移植，品牌层抽到 `BrandConfig`，包名改为 `com.garage.lynkcontrol`，版本从 0.1.0 起。
+- 从 pocket-car-control 0.1.29（当时称为 `geely-band-control`）移植，品牌层抽到 `BrandConfig`，包名改为 `com.garage.lynkcontrol`，版本从 0.1.0 起。
 - Apache-2.0 许可证、第三方说明、贡献指南、安全反馈和 Issue 模板（已改领克文案）。
 - Windows CI 配置，覆盖 Android 构建、单元测试、lint 与手环构建、协议测试。
 - 私钥、口令、SDK、安装包、缓存和运行日志列入 Git 忽略范围，导出脚本再次检查登记文件。

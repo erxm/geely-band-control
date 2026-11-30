@@ -23,9 +23,10 @@ final class WatchAdb extends AbsAdbConnectionManager {
     private static final String WATCH_FEATURE = "feature:android.hardware.type.watch";
     private static final int CHUNK_SIZE = 32 * 1024;
     private static final int MAX_REPLY_SIZE = 64 * 1024;
-    private static final String LIST_APP = "pm list packages --show-versioncode " + BundledPackages.APP_PACKAGE;
+    private static final String WATCH_PACKAGE = InstallTarget.WATCH.packageName;
+    private static final String LIST_APP = "pm list packages --show-versioncode " + WATCH_PACKAGE;
     private static final Pattern APP_LINE = Pattern.compile("^package:"
-            + Pattern.quote(BundledPackages.APP_PACKAGE) + "\\s+versionCode:(\\d+)\\s*$", Pattern.MULTILINE);
+            + Pattern.quote(WATCH_PACKAGE) + "\\s+versionCode:(\\d+)\\s*$", Pattern.MULTILINE);
     private final WatchIdentity identity;
 
     record Result(String model, boolean versionChecked) {}
@@ -75,7 +76,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
         connectWatch(ip, port);
         long code = installedCode(command(LIST_APP));
         if (code == 0) return null;
-        String name = command("dumpsys package " + BundledPackages.APP_PACKAGE
+        String name = command("dumpsys package " + WATCH_PACKAGE
                 + " | grep -m 1 '^[[:space:]]*versionName='").trim();
         String version = name.startsWith("versionName=") ? name.substring("versionName=".length()).trim() : "";
         if (!version.matches("[0-9a-zA-Z.+_-]{1,64}")) version = "";
@@ -104,7 +105,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
             }
         }
         if (Arrays.stream(packages.split("\\r?\\n")).anyMatch(line -> !line.trim().isEmpty()
-                && (!line.startsWith("package:") || line.startsWith("package:" + BundledPackages.APP_PACKAGE + " ")))) {
+                && (!line.startsWith("package:") || line.startsWith("package:" + WATCH_PACKAGE + " ")))) {
             throw new IOException("手表未返回可识别的应用列表");
         }
         return 0;

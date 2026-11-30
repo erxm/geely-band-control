@@ -11,7 +11,6 @@ import java.util.Locale;
 import java.util.Properties;
 
 final class BundledPackages {
-    static final String APP_PACKAGE = "com.garage.bandcontrol";
     private static final String ROOT = "wearable/";
 
     record Package(String fileName, int size, String version, int versionCode, String sha256) {}

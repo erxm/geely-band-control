@@ -26,15 +26,18 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
-class GalaxyWidgets {
+class GalaxyWidgets implements BrandAdapter {
     static final int BIND_REQUEST = 71;
     static final int CONFIGURE_REQUEST = 72;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
+    private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     private static final Control WAITING_FOR_WIDGET = new Control(null, "等待官方卡片更新");
 
     record Binding(String slot, String fingerprint, String action, String lockState, LynkMark mark) {
@@ -42,69 +45,6 @@ class GalaxyWidgets {
         boolean matches(WidgetTree.Button button) {
             return slot.equals(button.slot()) && fingerprint.equals(button.fingerprint())
                     && (mark == null || mark.matches(button.slot(), button.fingerprint(), button.label()));
-        }
-    }
-
-    record Target(int cardId, WidgetTree.Button button, String title, String lockState, ControlDirection direction,
-                  long slotGeneration) {
-        Target(int cardId, WidgetTree.Button button, String title, String lockState, ControlDirection direction) {
-            this(cardId, button, title, lockState, direction, 0);
-        }
-
-        String key() {
-            String key = cardId + ":" + button.slot() + ":" + button.fingerprint() + ":" + direction + ":" + title;
-            return slotGeneration == 0 ? key : slotGeneration + ":" + key;
-        }
-
-        boolean isLynkWindow() {
-            if (!lockState.isEmpty()) return "车窗微开".equals(lockState) || "车窗全开".equals(lockState);
-            return button.lynkIcon() != null && "车窗".equals(button.lynkIcon().category);
-        }
-
-        boolean isLynkLock() {
-            if (!lockState.isEmpty()) return "锁".equals(lockState);
-            return button.lynkIcon() != null && "车锁".equals(button.lynkIcon().category);
-        }
-
-        boolean isLynkTrunk() {
-            if (!lockState.isEmpty()) return "后备箱".equals(lockState);
-            return button.lynkIcon() == LynkWidgetIcons.Kind.TRUNK;
-        }
-
-        String lynkShortLabel() {
-            return lynkShortLabel(lockState.isEmpty() ? lynkCategory(button.lynkIcon()) : lockState, direction);
-        }
-
-        static String lynkShortLabel(String category, ControlDirection direction) {
-            return switch (category) {
-                case "锁", "车锁" -> direction == ControlDirection.LOCK ? "上锁"
-                        : direction == ControlDirection.UNLOCK ? "解锁" : "车锁";
-                case "车窗微开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗微开";
-                case "车窗全开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗全开";
-                case "快速降温" -> "快降温";
-                case "快速升温" -> "快升温";
-                case "车窗", "发动机", "天窗", "后备箱", "寻车", "充电口" -> category;
-                default -> "";
-            };
-        }
-    }
-
-    private static String lynkCategory(LynkWidgetIcons.Kind icon) {
-        if (icon == null) return "";
-        return switch (icon) {
-            case WINDOW_VENT -> "车窗微开";
-            case WINDOW_OPEN -> "车窗全开";
-            default -> icon.category;
-        };
-    }
-
-    record Control(Target target, String blockedReason, String slotState, String slotLabel) {
-        Control(Target target, String blockedReason) {
-            this(target, blockedReason, "", "");
-        }
-
-        boolean ready() {
-            return blockedReason.isEmpty();
         }
     }
 
@@ -122,15 +62,26 @@ class GalaxyWidgets {
         private boolean validReading;
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
+        private final CarImage.Cache carImageCache = new CarImage.Cache(4);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
-        private final Map<String, CarImage.Packaged> controlIconCache = new LinkedHashMap<>();
+        private final CarImage.Cache controlIconCache = new CarImage.Cache(32);
 
         Card(int id, HostedView view, List<Binding> bindings) {
             this.id = id;
             this.view = view;
             this.bindings = bindings;
+        }
+
+        void clearImages() {
+            carImage = null;
+            carImageRevision = -1;
+            carImageCache.clear();
+            controlIcons = Map.of();
+            controlIconsRevision = -1;
+            controlIconsDay = null;
+            controlIconCache.clear();
         }
 
         Binding binding(WidgetTree.Button button) {
@@ -234,7 +185,9 @@ class GalaxyWidgets {
         listening = active;
     }
 
-    boolean isProviderInstalled() {
+    @Override public BrandConfig config() { return config; }
+
+    @Override public boolean probe() {
         return provider() != null;
     }
 
@@ -322,6 +275,7 @@ class GalaxyWidgets {
             card.validReading = false;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
+            card.clearImages();
         }
         cancelRefresh("卡片配置正在重新核对");
         onChange.accept(AppWidgetManager.INVALID_APPWIDGET_ID);
@@ -355,7 +309,7 @@ class GalaxyWidgets {
         }
         if (current == null || !current.role().isEmpty() || current.match() != null || config.recognizedIconsOnly()) return false;
         String fingerprint = current.fingerprint();
-        if (config == BrandConfig.LYNKCO) {
+        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) {
             Binding replacement = null;
             if (!action.isEmpty()) {
                 String[] evidence = lockState.split(":", -1);
@@ -385,7 +339,7 @@ class GalaxyWidgets {
         return true;
     }
 
-    VehicleStatus vehicle() {
+    @Override public VehicleStatus read() {
         Card card = primary();
         return card == null ? VehicleStatus.EMPTY : card.latest;
     }
@@ -401,9 +355,15 @@ class GalaxyWidgets {
             if (extracted != null) {
                 card.carImage = extracted;
                 card.carImageRevision = card.view.revision;
+                card.carImageCache.remember(extracted);
             }
         }
         return card.carImage;
+    }
+
+    CarImage.Packaged carImage(String hash) {
+        Card card = primary();
+        return card == null ? null : card.carImageCache.get(hash);
     }
 
     Map<String, CarImage.Packaged> controlIcons(Map<CarAction, Control> controls, Boolean themeDay) {
@@ -417,20 +377,16 @@ class GalaxyWidgets {
         }
         layoutForScan(card);
         Map<String, CarImage.Packaged> extracted = new LinkedHashMap<>();
+        List<WidgetTree.Button> buttons = buttons(card);
         for (Map.Entry<CarAction, Control> entry : controls.entrySet()) {
-            Control control = entry.getValue();
-            Target target = control == null ? null : control.target();
-            View iconView = target == null ? null : target.button().iconView();
+            Target target = entry.getValue().target();
+            WidgetTree.Button button = target == null ? null : findButton(buttons, target);
+            View iconView = button == null ? null : button.iconView();
             if (iconView == null) continue;
             CarImage.Packaged icon = ControlIcons.extract(iconView, themeDay);
             if (icon == null) continue;
             extracted.put(entry.getKey().id, icon);
-            card.controlIconCache.remove(icon.hash());
-            card.controlIconCache.put(icon.hash(), icon);
-            while (card.controlIconCache.size() > 32) {
-                String oldest = card.controlIconCache.keySet().iterator().next();
-                card.controlIconCache.remove(oldest);
-            }
+            card.controlIconCache.remember(icon);
         }
         card.controlIcons = extracted.isEmpty() ? Map.of() : Collections.unmodifiableMap(extracted);
         card.controlIconsRevision = card.view.revision;
@@ -468,11 +424,7 @@ class GalaxyWidgets {
             card.validReading = false;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
-            card.carImage = null;
-            card.carImageRevision = -1;
-            card.controlIcons = Map.of();
-            card.controlIconsRevision = -1;
-            card.controlIconsDay = null;
+            card.clearImages();
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
             return;
         }
@@ -489,10 +441,10 @@ class GalaxyWidgets {
         }
     }
 
-    Map<CarAction, Control> controls() {
+    @Override public Map<CarAction, Control> resolve() {
         Card card = primary();
         if (card == null || !hasNormalLayout(card)) return Collections.emptyMap();
-        if (config == BrandConfig.LYNKCO) {
+        if (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE) {
             layoutForScan(card);
             return lynkControls(card, tree.lynkSlots(card.view, providerVersion()), true);
         }
@@ -532,7 +484,7 @@ class GalaxyWidgets {
                 if (direction == null) blockedReason = "请在手机核对" + action.label + "开关状态";
                 else title = (direction == ControlDirection.OPEN ? "开启" : "关闭") + action.label;
             }
-            Target target = new Target(card.id, button, title, lockState, direction);
+            Target target = target(card, button, title, lockState, direction, 0);
             boolean unknown = !blockedReason.isEmpty()
                     && (action == CarAction.LOCK || action.isWindow() || action.isSwitch())
                     && direction == null;
@@ -557,7 +509,18 @@ class GalaxyWidgets {
             result.put(action, control);
         }
         card.lastMapped = mapped;
+        blockLoadingFunctions(result);
         return result;
+    }
+
+    private static void blockLoadingFunctions(Map<CarAction, Control> controls) {
+        Set<String> loading = new HashSet<>();
+        controls.forEach((action, control) -> {
+            if ("loading".equals(control.slotState())) loading.add(ControlDispatches.function(action, control));
+        });
+        if (loading.isEmpty()) return;
+        controls.replaceAll((action, control) -> control.ready() && loading.contains(ControlDispatches.function(action, control))
+                ? new Control(control.target(), "同一功能正在处理中", "loading", control.slotLabel()) : control);
     }
 
     private Map<CarAction, Control> lynkControls(Card card, List<WidgetTree.LynkSlotScan> scans, boolean update) {
@@ -602,7 +565,7 @@ class GalaxyWidgets {
                     // A partial scan can establish a category, but only current, visible evidence is shown.
                     label = switch (scan.result()) {
                         case NO_DRAWABLE, NO_CURRENT_DRAWABLE, NO_CLICK_TARGET, MULTIPLE_CLICK_TARGETS, RENDER_FAILED ->
-                                Target.lynkShortLabel(lynkCategory(scan.evidence().kind()), null);
+                                Target.lynkShortLabel(Target.lynkCategory(scan.evidence().kind()), null);
                         default -> "";
                     };
                     if (update) history.label = "";
@@ -616,7 +579,7 @@ class GalaxyWidgets {
             String title = mark != null
                     ? action.label + " · 车主标记：" + category + (direction == null ? " · 请核对方向" : " · " + direction.id)
                     : button.lynkIcon() == null ? action.label : button.lynkIcon().label() + " · 请核对方向";
-            Target target = new Target(card.id, button, title, category, direction, history == null ? 0 : history.generation);
+            Target target = target(card, button, title, category, direction, history == null ? 0 : history.generation);
             String label = target.lynkShortLabel();
             if (update) history.label = label;
             result.put(action, new Control(target, "", LynkWidgets.STATE_UNKNOWN, label));
@@ -625,7 +588,74 @@ class GalaxyWidgets {
             card.lastMapped = mapped;
             if (marksChanged) persist();
         }
+        blockLoadingFunctions(result);
         return result;
+    }
+
+    private Target target(Card card, WidgetTree.Button button, String title, String state,
+                          ControlDirection direction, long slotGeneration) {
+        return new Target(config.brand, card.id, card.view.revision, button.slot(), button.fingerprint(),
+                title, state, direction, button.lynkIcon(), slotGeneration);
+    }
+
+    private static WidgetTree.Button findButton(List<WidgetTree.Button> buttons, Target target) {
+        for (WidgetTree.Button button : buttons) {
+            if (button.role().isEmpty() && target.slot().equals(button.slot())
+                    && target.fingerprint().equals(button.fingerprint())) return button;
+        }
+        return null;
+    }
+
+    record PhoneLockCheck(Target target, String reason, boolean needsRefresh) {
+        PhoneLockCheck(Target target, String reason) { this(target, reason, false); }
+    }
+
+    String galaxyKeyCardSignature() {
+        if (config != BrandConfig.GALAXY) return "";
+        CarImage.Packaged image = carImage();
+        return image == null ? "" : providerVersion() + ":" + image.hash();
+    }
+
+    PhoneLockCheck checkGalaxyPhoneLock(long now) {
+        Card card = primary();
+        if (config != BrandConfig.GALAXY || card == null) {
+            return new PhoneLockCheck(null, "请先绑定银河官方小组件");
+        }
+        long age = now - card.latest.updatedAt();
+        if (!hasValidReading(card.id) || age < 0 || age > PHONE_KEY_LOCK_MAX_AGE_MS) {
+            return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
+        }
+        if (!"已驻车".equals(card.latest.motion())) {
+            return new PhoneLockCheck(null, "请在银河 App 核对车辆已驻车");
+        }
+        Control control = resolve().get(CarAction.LOCK);
+        if (control == null || !control.ready() || control.target() == null) {
+            return new PhoneLockCheck(null, "官方卡片的车锁按钮当前不可用");
+        }
+        Target target = control.target();
+        WidgetTree.Button button = null;
+        for (WidgetTree.Button candidate : buttons(card)) {
+            if (!candidate.role().isEmpty() || candidate.match() == null
+                    || candidate.match().action() != CarAction.LOCK) continue;
+            if (button != null) return new PhoneLockCheck(null, "官方卡片有多个车锁按钮，请核对");
+            button = candidate;
+        }
+        if (button == null) return new PhoneLockCheck(null, "官方卡片车锁图标未证实，需核对");
+        ControlDirection liveDirection = ControlDirection.forLockState(button.match().lockState());
+        if (liveDirection == null || liveDirection != target.direction()
+                || !button.slot().equals(target.slot()) || !button.fingerprint().equals(target.fingerprint())) {
+            return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
+        }
+        return new PhoneLockCheck(target, "");
+    }
+
+    boolean clickAuthorizedControl(CarAction action, Target authorized) {
+        Card card = primary();
+        if (card == null || card.id != authorized.cardId() || card.view.revision != authorized.revision()) return false;
+        Control current = resolve().get(action);
+        if (current == null || !current.ready() || !authorized.equals(current.target())) return false;
+        WidgetTree.Button button = findButton(buttons(card), authorized);
+        return button != null && button.view().performClick();
     }
 
     record LynkSample(JSONObject details, Map<CarAction, Control> controls) {}
@@ -667,9 +697,9 @@ class GalaxyWidgets {
                     .put("signature", signature).put("signatureChanged", history != null && history.changedFrom(signature))
                     .put("signatureChangedRevision", history == null ? -1 : history.signatureChangedAt)
                     .put("matchedResources", new JSONArray(evidence.icon().resources()))
-                    .put("classificationSource", evidence.source().name()).put("describedCategory", lynkCategory(evidence.descriptionKind()))
-                    .put("iconCategory", lynkCategory(evidence.icon().kind()))
-                    .put("category", target != null && !target.lockState().isEmpty() ? target.lockState() : lynkCategory(evidence.kind()))
+                    .put("classificationSource", evidence.source().name()).put("describedCategory", Target.lynkCategory(evidence.descriptionKind()))
+                    .put("iconCategory", Target.lynkCategory(evidence.icon().kind()))
+                    .put("category", target != null && !target.lockState().isEmpty() ? target.lockState() : Target.lynkCategory(evidence.kind()))
                     .put("vehicleState", "unknown").put("nextAction", target == null || target.direction() == null ? "" : target.direction().id)
                     .put("marks", marks).put("markInvalidatedRevision", history == null ? -1 : history.markInvalidatedAt));
         }
@@ -794,12 +824,12 @@ class GalaxyWidgets {
         }
     }
 
-    int screenPaddingDp() {
+    static int screenPaddingDp(Context context) {
         return Math.min(20, Math.max(4, (context.getResources().getConfiguration().screenWidthDp - 330) / 2));
     }
 
     private int widthDp() {
-        return Math.max(1, context.getResources().getConfiguration().screenWidthDp - 2 * screenPaddingDp());
+        return Math.max(1, context.getResources().getConfiguration().screenWidthDp - 2 * screenPaddingDp(context));
     }
 
     private Bundle widgetOptions() {

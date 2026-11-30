@@ -5,30 +5,46 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 final class WearLink {
     private static final String PREF_PREFER_BLUETOOTH_WATCH = "prefer_bluetooth_watch";
 
+    private record Device(ModuleRegistry.Wear transport, String node) {}
+
+    private final Context context;
+    private final Handler main;
     private final SharedPreferences prefs;
-    private final XiaomiLink xiaomi;
-    private final BluetoothWatchLink bluetoothWatch;
+    private final BiConsumer<WearTransport.Session, byte[]> receiver;
+    private final Consumer<WearTransport.Session> onDisconnect;
     private final Runnable onChange;
+    private final WearTransport.DiagnosticSink diagnostics;
+    private final Map<ModuleRegistry.Wear, WearTransport> active = new EnumMap<>(ModuleRegistry.Wear.class);
+    private final Map<Device, WearTransport.Session> sessions = new HashMap<>();
+    private long connectionGeneration;
+    private long sessionGeneration;
     private boolean preferBluetoothWatch;
     private String lastStatus = "通信服务未启动";
+    private String lastVelaEnvironment = "未检查";
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
 
-    WearLink(Context context, Handler main, XiaomiLink.Receiver receiver,
-             Consumer<String> onDisconnect, Runnable onChange, XiaomiLink.DiagnosticSink diagnostics) {
-        this.prefs = context.getSharedPreferences("garage", Context.MODE_PRIVATE);
+    WearLink(Context context, SharedPreferences prefs, Handler main, BiConsumer<WearTransport.Session, byte[]> receiver,
+             Consumer<WearTransport.Session> onDisconnect, Runnable onChange, WearTransport.DiagnosticSink diagnostics) {
+        this.context = context;
+        this.main = main;
+        this.prefs = prefs;
+        this.receiver = receiver;
+        this.onDisconnect = onDisconnect;
         this.preferBluetoothWatch = prefs.getBoolean(PREF_PREFER_BLUETOOTH_WATCH, false);
         this.onChange = onChange;
-        this.xiaomi = new XiaomiLink(context, main, receiver, onDisconnect, this::refreshStatus, diagnostics);
-        this.xiaomi.setPreferBluetoothWatch(this.preferBluetoothWatch);
-        this.bluetoothWatch = new BluetoothWatchLink(context, main, receiver, onDisconnect, this::refreshStatus);
+        this.diagnostics = diagnostics;
     }
 
     String status() {
@@ -40,45 +56,81 @@ final class WearLink {
     }
 
     String diagnosticSummary() {
-        return xiaomi.environmentSummary();
+        XiaomiLink xiaomi = vela();
+        return xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary();
     }
 
     boolean isAuthorizing() {
-        return xiaomi.isAuthorizing();
+        XiaomiLink xiaomi = vela();
+        return xiaomi != null && xiaomi.isAuthorizing();
     }
 
     boolean canAuthorize() {
-        return xiaomi.canAuthorize();
+        XiaomiLink xiaomi = vela();
+        return xiaomi != null && xiaomi.canAuthorize();
     }
 
     void authorize() {
-        xiaomi.authorize();
+        XiaomiLink xiaomi = vela();
+        if (xiaomi != null) xiaomi.authorize();
     }
 
     void start() {
-        xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
-        xiaomi.start();
-        bluetoothWatch.start();
+        if (!active.isEmpty()) return;
+        long generation = ++connectionGeneration;
+        // The existing "启动通信" opt-in covers both of the built-in transports.
+        for (ModuleRegistry.Wear entry : ModuleRegistry.Wear.values()) {
+            active.put(entry, entry.open(context, main, (node, data) -> {
+                if (generation != connectionGeneration) return;
+                Device device = new Device(entry, node);
+                WearTransport.Session session = sessions.computeIfAbsent(device,
+                        ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
+                receiver.accept(session, data);
+            }, node -> {
+                if (generation != connectionGeneration) return;
+                WearTransport.Session session = sessions.remove(new Device(entry, node));
+                if (session != null) onDisconnect.accept(session);
+            }, () -> {
+                if (generation == connectionGeneration) refreshStatus();
+            }, diagnostics));
+        }
+        vela().setPreferBluetoothWatch(preferBluetoothWatch);
+        for (WearTransport transport : active.values()) transport.connect();
         refreshStatus();
     }
 
     void stop() {
-        bluetoothWatch.stop();
-        xiaomi.stop();
+        connectionGeneration++;
+        lastVelaEnvironment = diagnosticSummary();
+        sessions.values().forEach(onDisconnect);
+        sessions.clear();
+        for (WearTransport transport : active.values()) transport.close();
+        active.clear();
         refreshStatus();
     }
 
-    void send(String node, String text, Consumer<String> onFailure) {
-        if (BluetoothWatchLink.handlesNode(node)) {
-            bluetoothWatch.send(node, text, onFailure);
-        } else {
-            xiaomi.send(node, text, onFailure);
+    void send(WearTransport.Session session, String text, Consumer<String> onFailure) {
+        WearTransport transport = active.get(session.transport());
+        if (transport == null || !isCurrent(session)) {
+            onFailure.accept("not_connected");
+            return;
         }
+        transport.send(session.node(), text, reason -> {
+            if (isCurrent(session)) onFailure.accept(reason);
+        });
     }
 
+    boolean isCurrent(WearTransport.Session session) {
+        return session.equals(sessions.get(new Device(session.transport(), session.node())));
+    }
+
+    private XiaomiLink vela() { return (XiaomiLink) active.get(ModuleRegistry.Wear.VELA); }
+
     private void refreshStatus() {
-        String x = xiaomi.status();
-        boolean btConnected = bluetoothWatch.isConnected();
+        XiaomiLink xiaomi = vela();
+        BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
+        String x = xiaomi == null ? "通信服务未启动" : xiaomi.status();
+        boolean btConnected = watch != null && watch.isConnected();
         boolean nextPrefer = preferBluetoothWatch;
         if (btConnected) {
             nextPrefer = true;
@@ -89,10 +141,10 @@ final class WearLink {
             preferBluetoothWatch = nextPrefer;
             prefs.edit().putBoolean(PREF_PREFER_BLUETOOTH_WATCH, nextPrefer).apply();
         }
-        xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
-        String combined = combineStatus(x, bluetoothWatch.status(), btConnected, preferBluetoothWatch);
-        List<String> devices = new ArrayList<>(xiaomi.connectedDevices());
-        devices.addAll(bluetoothWatch.connectedDevices());
+        if (xiaomi != null) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
+        String combined = combineStatus(x, watch == null ? "" : watch.status(), btConnected, preferBluetoothWatch);
+        List<String> devices = new ArrayList<>();
+        for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
         if (combined.equals(lastStatus) && devices.equals(connectedDevices)

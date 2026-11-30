@@ -1,0 +1,74 @@
+package com.otrong.carcontrol.phone;
+
+import java.util.Map;
+
+/** Read and resolve controls from the active official widget. */
+interface BrandAdapter {
+    BrandConfig config();
+    boolean probe();
+    VehicleStatus read();
+    Map<CarAction, Control> resolve();
+
+    record Target(BrandConfig.Brand brand, int cardId, long revision, String slot, String fingerprint,
+                  String title, String lockState, ControlDirection direction, LynkWidgetIcons.Kind lynkIcon,
+                  long slotGeneration) {
+        // The v1 clients may confirm across an equivalent widget redraw.
+        String key() {
+            String key = brand + ":" + cardId + ":" + slot + ":" + fingerprint + ":" + direction + ":" + title;
+            return slotGeneration == 0 ? key : slotGeneration + ":" + key;
+        }
+
+        boolean isLynkWindow() {
+            if (!lockState.isEmpty()) return "车窗微开".equals(lockState) || "车窗全开".equals(lockState);
+            return lynkIcon != null && "车窗".equals(lynkIcon.category);
+        }
+
+        boolean isLynkLock() {
+            if (!lockState.isEmpty()) return "锁".equals(lockState);
+            return lynkIcon != null && "车锁".equals(lynkIcon.category);
+        }
+
+        boolean isLynkTrunk() {
+            if (!lockState.isEmpty()) return "后备箱".equals(lockState);
+            return lynkIcon == LynkWidgetIcons.Kind.TRUNK;
+        }
+
+        String lynkShortLabel() {
+            return lynkShortLabel(lynkCategory(), direction);
+        }
+
+        String lynkCategory() {
+            return lockState.isEmpty() ? lynkCategory(lynkIcon) : lockState;
+        }
+
+        static String lynkCategory(LynkWidgetIcons.Kind icon) {
+            if (icon == null) return "";
+            return switch (icon) {
+                case WINDOW_VENT -> "车窗微开";
+                case WINDOW_OPEN -> "车窗全开";
+                default -> icon.category;
+            };
+        }
+
+        static String lynkShortLabel(String category, ControlDirection direction) {
+            return switch (category) {
+                case "锁", "车锁" -> direction == ControlDirection.LOCK ? "上锁"
+                        : direction == ControlDirection.UNLOCK ? "解锁" : "车锁";
+                case "车窗微开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗微开";
+                case "车窗全开" -> direction == ControlDirection.CLOSE ? "关窗" : "窗全开";
+                case "快速降温" -> "快降温";
+                case "快速升温" -> "快升温";
+                case "车窗", "发动机", "天窗", "后备箱", "寻车", "充电口" -> category;
+                default -> "";
+            };
+        }
+    }
+
+    record Control(Target target, String blockedReason, String slotState, String slotLabel) {
+        Control(Target target, String blockedReason) {
+            this(target, blockedReason, "", "");
+        }
+
+        boolean ready() { return blockedReason.isEmpty(); }
+    }
+}

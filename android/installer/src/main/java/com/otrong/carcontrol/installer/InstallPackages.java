@@ -25,11 +25,15 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 final class InstallPackages {
+    private static final String LEGACY_PACKAGE = "com.garage.bandcontrol";
+
     record Selected(byte[] bytes, String version, int versionCode, String source) {
         String label() { return source + " · v" + version; }
     }
 
     private record Version(String name, int code) {}
+
+    private static final class LegacyPackage extends IOException {}
 
     private final Context context;
     private final BundledPackages bundled;
@@ -43,18 +47,21 @@ final class InstallPackages {
             throws IOException, InterruptedException {
         BundledPackages.Package fallback = target.bundled(bundled);
         GitHubRelease.Asset asset = AppUpdate.newerAsset(fallback, release, target);
+        String bundledProgress = "正在验证内置 v" + fallback.version();
         if (asset != null) {
             try {
                 progress.report("正在下载并校验 " + asset.tag(), -1);
                 GitHubRelease.Download download = GitHubRelease.download(asset);
                 byte[] bytes = download.bytes();
-                Version version = target.isRpk() ? validateRpk(bytes, target == InstallTarget.BAND)
+                Version version = target.isRpk() ? validateRpk(target, bytes)
                         : validateApk(target, bytes, bundled.verifiedBytes(fallback));
                 if (!asset.tag().equals("v" + version.name)) throw new IOException("发布标签与包内版本不一致");
                 if (version.code < fallback.versionCode()) {
                     throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }
                 return new Selected(bytes, version.name, version.code, download.source());
+            } catch (LegacyPackage legacy) {
+                bundledProgress = "线上包仍使用旧包名，" + bundledProgress;
             } catch (IOException downloadFailed) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 throw new InstallFailure("新版 " + asset.tag() + " 下载或校验失败。"
@@ -62,18 +69,18 @@ final class InstallPackages {
             }
         }
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        progress.report("正在验证内置 v" + fallback.version(), -1);
+        progress.report(bundledProgress, -1);
         return new Selected(bundled.verifiedBytes(fallback), fallback.version(), fallback.versionCode(), "内置");
     }
 
-    private Version validateRpk(byte[] bytes, boolean full) throws IOException {
+    private Version validateRpk(InstallTarget target, byte[] bytes) throws IOException {
         File file = writeTemporary(bytes, ".rpk");
         try (ZipFile zip = new ZipFile(file)) {
             ZipEntry manifest = zip.getEntry("manifest.json");
             ZipEntry cert = zip.getEntry("META-INF/CERT");
             boolean hasThemes = zip.stream().anyMatch(item ->
                     item.getName().startsWith("common/themes/") && item.getName().endsWith(".jpg"));
-            if (manifest == null || cert == null || cert.getSize() <= 0 || hasThemes != full) {
+            if (manifest == null || cert == null || cert.getSize() <= 0 || hasThemes != (target == InstallTarget.BAND)) {
                 throw new IOException("穿戴安装包签名结构或 RPK 类型不匹配");
             }
             try (InputStream input = zip.getInputStream(manifest)) {
@@ -83,9 +90,8 @@ final class InstallPackages {
                 JSONArray devices = info.getJSONArray("deviceTypeList");
                 boolean wearable = false;
                 for (int i = 0; i < devices.length(); i++) wearable |= "watch".equals(devices.optString(i));
-                if (!wearable || !BundledPackages.APP_PACKAGE.equals(info.getString("package"))) {
-                    throw new IOException("RPK 包名或目标设备无效");
-                }
+                if (!wearable) throw new IOException("RPK 目标设备无效");
+                requirePackage(target, info.getString("package"));
                 return version(info.getString("versionName"), info.getLong("versionCode"));
             } catch (JSONException invalid) {
                 throw new IOException("RPK 清单无效", invalid);
@@ -97,6 +103,7 @@ final class InstallPackages {
 
     private Version validateApk(InstallTarget target, byte[] bytes, byte[] reference) throws IOException {
         PackageInfo apk = readApk(bytes);
+        requirePackage(target, apk.packageName);
         PackageInfo bundledApk = readApk(reference);
         boolean isWatch = apk.reqFeatures != null && Arrays.stream(apk.reqFeatures)
                 .anyMatch(feature -> "android.hardware.type.watch".equals(feature.name)
@@ -104,13 +111,18 @@ final class InstallPackages {
         List<String> activities = target == InstallTarget.PHONE
                 ? Arrays.asList("com.otrong.carcontrol.phone.MainActivity", "com.garage.bandcontrol.MainActivity")
                 : Arrays.asList("com.otrong.carcontrol.watch.WatchActivity", "com.garage.watchcontrol.WatchActivity");
-        if (!BundledPackages.APP_PACKAGE.equals(apk.packageName) || isWatch != (target == InstallTarget.WATCH)
+        if (isWatch != (target == InstallTarget.WATCH)
                 || apk.activities == null || Arrays.stream(apk.activities).map((ActivityInfo entry) -> entry.name)
                         .noneMatch(activities::contains)
                 || !signers(apk).equals(signers(bundledApk))) {
-            throw new IOException("APK 目标设备、应用标识或签名与内置包不符");
+            throw new IOException("APK 目标设备、应用入口或签名与内置包不符");
         }
         return version(apk.versionName, apk.getLongVersionCode());
+    }
+
+    private static void requirePackage(InstallTarget target, String packageName) throws IOException {
+        if (LEGACY_PACKAGE.equals(packageName)) throw new LegacyPackage();
+        if (!target.packageName.equals(packageName)) throw new IOException("安装包名与目标不符");
     }
 
     private PackageInfo readApk(byte[] bytes) throws IOException {

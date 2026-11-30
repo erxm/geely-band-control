@@ -4,9 +4,6 @@ import org.junit.Test;
 
 import java.util.EnumSet;
 
-import static com.otrong.carcontrol.phone.MiHomeVoice.Admission.ACCEPTED;
-import static com.otrong.carcontrol.phone.MiHomeVoice.Admission.DUPLICATE;
-import static com.otrong.carcontrol.phone.MiHomeVoice.Admission.STALE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.FIND;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TEST;
@@ -15,6 +12,7 @@ import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_OPEN;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_VENT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -59,18 +57,35 @@ public final class MiHomeVoiceTest {
         assertNull(MiHomeVoice.match("手机通知 " + FIND.code, null, null));
         assertNull(MiHomeVoice.match("GARAGE_V1:UNKNOWN", null, null));
         assertNull(MiHomeVoice.match(TEST.code, null, FIND.code));
+        assertNull(MiHomeVoice.match(TEST.code, "LYNKCO_V1:TEST", null));
     }
 
     @Test public void everyCarActionHasAnExactVoiceCode() {
         EnumSet<CarAction> mapped = EnumSet.noneOf(CarAction.class);
-        for (MiHomeVoice.Command command : MiHomeVoice.commands("GARAGE_V1")) {
+        for (MiHomeVoice.Command command : MiHomeVoice.commands("GALAXY_V1")) {
             assertEquals(command, MiHomeVoice.match(command.code, null, null).command());
             if (command.action != null) mapped.add(command.action);
         }
         EnumSet<CarAction> galaxy = EnumSet.allOf(CarAction.class);
         galaxy.removeIf(action -> action.id.startsWith("lynk_"));
         assertEquals(galaxy, mapped);
-        assertEquals(13, MiHomeVoice.commands("GARAGE_V1").length);
+        assertEquals(13, MiHomeVoice.commands("GALAXY_V1").length);
+    }
+
+    @Test public void oldAndNewGalaxyCodesShareOneAuthorizedNamespaceAndRepeatWindow() {
+        String legacyFind = "GARAGE_V1:FIND";
+        assertEquals(FIND, MiHomeVoice.match("GALAXY_V1", legacyFind, FIND.code, null).command());
+        assertNull(MiHomeVoice.match("GALAXY_V1", legacyFind, "GALAXY_V1:LOCK", null));
+        assertNull(MiHomeVoice.match("GEELY_V1", "GEELY_V1:FIND", legacyFind, null));
+        assertNull(MiHomeVoice.match("LYNKCO_V1", FIND.code, "LYNKCO_V1:TEST", null));
+
+        VoiceIngress ingress = new VoiceIngress();
+        long now = 60_000;
+        VoiceIngress.Accepted accepted = ingress.receive(BrandConfig.GALAXY,
+                new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, "legacy", now, legacyFind, null, null),
+                (source, brand) -> true, now, 0);
+        assertEquals("GALAXY_V1", accepted.proposal().namespace());
+        assertNull(receive(ingress, "new-code", now + 1, now + 1, 1, FIND));
     }
 
     @Test public void lockAndUnlockOnlyUseTheCorrectButtonDirection() {
@@ -92,29 +107,53 @@ public final class MiHomeVoiceTest {
     }
 
     @Test public void onlyFreshPostsAreAccepted() {
-        MiHomeVoice voice = new MiHomeVoice();
+        VoiceIngress voice = new VoiceIngress();
         long now = 60_000;
-        assertEquals(STALE, voice.receive("old", now - MiHomeVoice.MAX_AGE_MS - 1, now, 0, TEST));
-        assertEquals(STALE, voice.receive("future", now + 1, now, 0, FIND));
-        assertEquals(ACCEPTED, voice.receive("fresh", now - MiHomeVoice.MAX_AGE_MS, now, 0, TEST));
+        assertNull(receive(voice, "old", now - VoiceIngress.MAX_AGE_MS - 1, now, 0, TEST));
+        assertNull(receive(voice, "future", now + 1, now, 0, FIND));
+        assertNotNull(receive(voice, "fresh", now - VoiceIngress.MAX_AGE_MS, now, 0, TEST));
     }
 
     @Test public void aRepeatedNotificationNeverStartsAnotherDispatchWithinItsLifetime() {
-        MiHomeVoice voice = new MiHomeVoice();
-        assertEquals(ACCEPTED, voice.receive("mi-home-alert", 60_000, 60_000, 100, FIND));
-        assertEquals(DUPLICATE, voice.receive("mi-home-alert", 60_000, 75_000, 15_100, FIND));
-        assertEquals(ACCEPTED, voice.receive("mi-home-alert", 75_000, 75_000, 15_100, FIND));
+        VoiceIngress voice = new VoiceIngress();
+        assertNotNull(receive(voice, "mi-home-alert", 60_000, 60_000, 100, FIND));
+        assertNull(receive(voice, "mi-home-alert", 60_000, 75_000, 15_100, FIND));
+        assertNotNull(receive(voice, "mi-home-alert", 75_000, 75_000, 15_100, FIND));
     }
 
     @Test public void repeatWindowOnlySuppressesTheSameCommand() {
-        MiHomeVoice voice = new MiHomeVoice();
+        VoiceIngress voice = new VoiceIngress();
         long now = 60_000;
-        assertEquals(ACCEPTED, voice.receive("first", now, now, 0, FIND));
-        assertEquals(DUPLICATE, voice.receive("redelivery", now + 1, now + 1, 1, FIND));
-        assertEquals(ACCEPTED, voice.receive("test", now + 1, now + 1, 1, TEST));
-        assertEquals(ACCEPTED, voice.receive("other", now + 1, now + 1, 1, LOCK));
-        long repeat = MiHomeVoice.CONTROL_REPEAT_MS;
-        assertEquals(DUPLICATE, voice.receive("redelivery", now + 1, now + repeat, repeat, FIND));
-        assertEquals(ACCEPTED, voice.receive("new-find", now + repeat, now + repeat, repeat, FIND));
+        assertNotNull(receive(voice, "first", now, now, 0, FIND));
+        assertNull(receive(voice, "redelivery", now + 1, now + 1, 1, FIND));
+        assertNotNull(receive(voice, "test", now + 1, now + 1, 1, TEST));
+        assertNotNull(receive(voice, "other", now + 1, now + 1, 1, LOCK));
+        long repeat = VoiceIngress.REPEAT_MS;
+        assertNull(receive(voice, "redelivery", now + 1, now + repeat, repeat, FIND));
+        assertNotNull(receive(voice, "new-find", now + repeat, now + repeat, repeat, FIND));
+    }
+
+    @Test public void anotherSourceOrBrandCannotSubmitMiHomeControl() {
+        VoiceIngress ingress = new VoiceIngress();
+        for (String source : new String[]{"com.xiaomi.smarthome.other", OppoVoiceAdapter.PACKAGE}) {
+            assertNull(ingress.receive(BrandConfig.GALAXY,
+                    new VoiceAdapter.Notice(source, "notice", 60_000, UNLOCK.code, null, null),
+                    (entry, brand) -> true, 60_000, 0));
+        }
+        assertNull(ingress.receive(BrandConfig.GEELY,
+                new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, "notice", 60_000, UNLOCK.code, null, null),
+                (entry, brand) -> true, 60_000, 0));
+        VoiceIngress.Accepted accepted = receive(ingress, "notice", 60_000, 60_000, 0, UNLOCK);
+        assertEquals(CarAction.LOCK, accepted.proposal().action());
+        assertEquals(ControlDirection.UNLOCK, accepted.proposal().direction());
+        assertEquals(ActionRouter.VoiceRoute.LEGACY_MI_HOME_CONTROL,
+                ActionRouter.classifyVoice(accepted.proposal(), BrandConfig.GALAXY));
+    }
+
+    private static VoiceIngress.Accepted receive(VoiceIngress ingress, String key, long postedAt, long now,
+                                                 long elapsed, MiHomeVoice.Command command) {
+        return ingress.receive(BrandConfig.GALAXY,
+                new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, key, postedAt, command.code, null, null),
+                (source, brand) -> source == ModuleRegistry.Voice.MI_HOME, now, elapsed);
     }
 }

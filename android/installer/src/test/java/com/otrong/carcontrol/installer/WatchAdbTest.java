@@ -30,11 +30,13 @@ public class WatchAdbTest {
 
     @Test
     public void readsOnlyTheExactInstalledPackageAndDistinguishesCommandErrors() throws Exception {
-        assertEquals(53, WatchAdb.installedCode("package:com.garage.bandcontrol.preview versionCode:72\r\n"
-                + "package:com.garage.bandcontrol versionCode:53\r\n"));
+        assertEquals(53, WatchAdb.installedCode("package:com.otrong.carcontrol.watch.preview versionCode:72\r\n"
+                + "package:com.otrong.carcontrol.watch versionCode:53\r\n"));
         assertEquals(0, WatchAdb.installedCode(""));
-        assertEquals(0, WatchAdb.installedCode("package:com.garage.bandcontrol.preview versionCode:72\n"));
+        assertEquals(0, WatchAdb.installedCode("package:com.otrong.carcontrol.watch.preview versionCode:72\n"
+                + "package:com.garage.bandcontrol versionCode:71\n"
+                + "package:com.otrong.carcontrol.phone versionCode:70\n"));
         assertThrows(IOException.class, () -> WatchAdb.installedCode("Error: command unavailable\n"));
-        assertThrows(IOException.class, () -> WatchAdb.installedCode("package:com.garage.bandcontrol versionCode:unknown\n"));
+        assertThrows(IOException.class, () -> WatchAdb.installedCode("package:com.otrong.carcontrol.watch versionCode:unknown\n"));
     }
 }
