@@ -418,8 +418,9 @@ public final class InstallerActivity extends Activity {
     private void createWearPicker() {
         add(wearEmpty, heading(R.string.wearable_product), 0);
         add(wearEmpty, text(getString(R.string.wearable_guide), 14, COLOR_SECONDARY), 6);
-        add(wearEmpty, button(R.string.band_nearby, true,
-                () -> withBluetooth(true, () -> searchBand(false))), 14);
+        add(wearEmpty, button(R.string.band_device, true, () -> withBluetooth(() -> pickBand(false))), 14);
+        add(wearEmpty, button(R.string.band_nearby, false,
+                () -> withBluetooth(true, () -> searchBand(false))), 4);
         wearFeedback = column();
         add(wearEmpty, wearFeedback, 0);
         add(wearEmpty, button(R.string.wearable_manual, false, this::chooseWearableType), 4);
@@ -510,8 +511,8 @@ public final class InstallerActivity extends Activity {
         bandFeedback = column();
         add(bandPanel, bandFeedback, 0);
         bandActions = new LinearLayout(this);
-        addAction(bandActions, button(R.string.band_nearby, false,
-                () -> withBluetooth(true, () -> searchBand(false))));
+        addAction(bandActions, button(R.string.band_paired_devices, false,
+                () -> withBluetooth(() -> pickBand(false))));
         connectBandButton = button(R.string.band_connect, false, () -> {
             if (bandSession != null) {
                 closeBandSession();
@@ -537,7 +538,8 @@ public final class InstallerActivity extends Activity {
         add(bandSettings, button(R.string.band_import_log, false, () -> chooseLog(false)), 2);
         add(bandSettings, button(R.string.band_export, false, this::chooseRpkDestination), 2);
         add(bandSettings, button(R.string.band_export_diagnostics, false, this::chooseDiagnosticsDestination), 2);
-        add(bandSettings, button(R.string.band_device, false, () -> withBluetooth(this::pickBand)), 2);
+        add(bandSettings, button(R.string.band_nearby, false,
+                () -> withBluetooth(true, () -> searchBand(false))), 2);
         add(bandSettings, button(R.string.band_pair_settings, false, this::showBandPairSettings), 2);
         address = input(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         add(bandSettings, address, 4);
@@ -926,7 +928,8 @@ public final class InstallerActivity extends Activity {
         if (nearbyBandPicker != null) nearbyBandPicker.close();
         String selected = WearableLog.address(value(address));
         nearbyBandPicker = new NearbyBandPicker(this, adapter, selected, this::hasMatchingLogAddress,
-                entry -> selectWearable(entry.name(), entry.address(), installAfter));
+                entry -> selectWearable(entry.name(), entry.address(), installAfter),
+                () -> withBluetooth(() -> pickBand(installAfter)));
         nearbyBandPicker.show();
     }
 
@@ -974,15 +977,11 @@ public final class InstallerActivity extends Activity {
     }
 
     @SuppressLint("MissingPermission")
-    private void pickBand() {
+    private void pickBand(boolean installAfter) {
         BluetoothAdapter adapter = bluetooth();
         if (adapter == null) return;
         List<BluetoothDevice> allPaired = new ArrayList<>(adapter.getBondedDevices());
         allPaired.removeIf(device -> WearableProfile.isVehicleBluetooth(device, null));
-        if (allPaired.isEmpty()) {
-            setStatus("已配对列表中没有手环。请在手环上打开「连接新手机」，再搜索附近设备。");
-            return;
-        }
         allPaired.sort(Comparator.comparing(InstallerActivity::deviceLabel));
         List<BluetoothDevice> filtered = new ArrayList<>();
         for (BluetoothDevice device : allPaired) {
@@ -992,24 +991,30 @@ public final class InstallerActivity extends Activity {
                 filtered.add(device);
             }
         }
-        showPairedPicker(filtered, filtered.size() < allPaired.size() ? allPaired : null);
+        showPairedPicker(filtered, filtered.size() < allPaired.size() ? allPaired : null, installAfter);
     }
 
     @SuppressLint("MissingPermission")
-    private void showPairedPicker(List<BluetoothDevice> devices, List<BluetoothDevice> allDevices) {
+    private void showPairedPicker(List<BluetoothDevice> devices, List<BluetoothDevice> allDevices, boolean installAfter) {
         List<String> names = new ArrayList<>();
         for (BluetoothDevice device : devices) names.add(deviceLabel(device));
-        if (allDevices != null) names.add("显示其他已配对设备…");
-        new AlertDialog.Builder(this).setTitle(R.string.band_device)
-                .setItems(names.toArray(new String[0]), (dialog, index) -> {
-                    if (allDevices != null && index == devices.size()) {
-                        showPairedPicker(allDevices, null);
-                        return;
-                    }
-                    BluetoothDevice device = devices.get(index);
-                    selectWearable(device.getName(), device.getAddress(), false);
-                })
-                .setNegativeButton(android.R.string.cancel, null).show();
+        if (allDevices != null) names.add(getString(R.string.band_paired_show_other));
+        AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle(R.string.band_device)
+                .setNeutralButton(R.string.band_nearby, (dialog, which) -> withBluetooth(true, () -> searchBand(installAfter)))
+                .setNegativeButton(android.R.string.cancel, null);
+        if (names.isEmpty()) {
+            picker.setMessage(R.string.band_paired_empty);
+        } else {
+            picker.setItems(names.toArray(new String[0]), (dialog, index) -> {
+                if (allDevices != null && index == devices.size()) {
+                    showPairedPicker(allDevices, null, installAfter);
+                    return;
+                }
+                BluetoothDevice device = devices.get(index);
+                selectWearable(device.getName(), device.getAddress(), installAfter);
+            });
+        }
+        picker.show();
     }
 
     @SuppressLint("MissingPermission")
@@ -1048,7 +1053,7 @@ public final class InstallerActivity extends Activity {
         if (current != null || packages == null) return;
         String mac = WearableLog.address(value(address));
         if (mac.isEmpty()) {
-            withBluetooth(true, () -> searchBand(installAfter));
+            withBluetooth(() -> pickBand(installAfter));
             return;
         }
         WearableProfile fromAddress = WearableProfile.known(deviceSettings().getString("bandProfile:" + mac, ""));

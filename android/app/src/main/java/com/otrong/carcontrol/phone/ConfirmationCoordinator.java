@@ -133,8 +133,11 @@ final class ConfirmationCoordinator {
     }
 
     private void expireMiHome() {
+        VoiceConfirmation expired = miHome;
         clearMiHome();
-        app.setResult("米家语音确认已超时");
+        if (expired != null) {
+            app.reportMiHomeControl(expired.title(), MiHomeVoiceStatus.ControlStage.BLOCKED, "米家语音确认已超时");
+        }
     }
 
     OppoPage pendingOppoPage() {

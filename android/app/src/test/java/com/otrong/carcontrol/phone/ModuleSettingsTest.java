@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -50,6 +51,31 @@ public final class ModuleSettingsTest {
         assertTrue(settings.voiceEnabled(ModuleRegistry.Voice.OPPO, settings.brand()));
     }
 
+    @Test public void onlyTheGalaxyBrandOffersTheCarKeyModule() {
+        assertSame(ModuleRegistry.CarKey.GALAXY, ModuleRegistry.CarKey.forBrand(BrandConfig.GALAXY));
+        assertNull(ModuleRegistry.CarKey.forBrand(BrandConfig.GEELY));
+        assertNull(ModuleRegistry.CarKey.forBrand(BrandConfig.LYNKCO));
+        assertNull(ModuleRegistry.CarKey.forBrand(BrandConfig.ZEEKR));
+    }
+
+    @Test public void revokingAnUnopenedCarKeyClearsLegacyConsentAndPreservesUnlockProfiles() {
+        saved.put("galaxyProximity.card", 12);
+        saved.put("galaxyProximity.signature", "existing signature");
+        saved.put("galaxyProximity.device", "existing device");
+        saved.put("galaxyProximity.unlock", true);
+        saved.put("galaxyProximity.lock", true);
+        saved.put("galaxyUnlock.defaultDbm", -72);
+        saved.put("galaxyUnlock.placeProfiles", "existing choices");
+
+        ModuleRegistry.CarKey entry = ModuleRegistry.CarKey.forBrand(BrandConfig.GALAXY);
+        assertEquals(12, saved.get("galaxyProximity.card"));
+        entry.revokeSavedBinding(preferences());
+
+        assertFalse(saved.keySet().stream().anyMatch(key -> key.startsWith("galaxyProximity.")));
+        assertEquals(-72, saved.get("galaxyUnlock.defaultDbm"));
+        assertEquals("existing choices", saved.get("galaxyUnlock.placeProfiles"));
+    }
+
     private SharedPreferences preferences() {
         return (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> switch (method.getName()) {
@@ -68,8 +94,15 @@ public final class ModuleSettingsTest {
                         changes.put((String) args[0], args[1]);
                         yield proxy;
                     }
+                    case "remove" -> {
+                        changes.put((String) args[0], null);
+                        yield proxy;
+                    }
                     case "apply" -> {
-                        saved.putAll(changes);
+                        changes.forEach((key, value) -> {
+                            if (value == null) saved.remove(key);
+                            else saved.put(key, value);
+                        });
                         yield null;
                     }
                     default -> throw new UnsupportedOperationException(method.getName());

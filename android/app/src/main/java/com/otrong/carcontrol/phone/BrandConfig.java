@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 final class BrandConfig {
     enum Brand { GALAXY, LYNKCO, GEELY, ZEEKR }
     enum SlotMode { DYNAMIC, CONFIGURABLE }
+    static final String GALAXY_NAMESPACE = "GALAXY_V1";
     static final BrandConfig GALAXY = new BrandConfig(Brand.GALAXY);
     static final BrandConfig LYNKCO = new BrandConfig(Brand.LYNKCO);
     static final BrandConfig GEELY = new BrandConfig(Brand.GEELY);
@@ -146,12 +147,16 @@ final class BrandConfig {
         slotLoading = lynk ? null : "wg_view_fun_loading";
         slotIcon = lynk ? null : "wg_view_fun_status";
         iconPrefix = lynk ? null : geely ? "wg_" : "car_wg_funicon_";
-        namespace = lynk ? "LYNKCO_V1" : geely ? "GEELY_V1" : "GARAGE_V1";
+        namespace = lynk ? "LYNKCO_V1" : geely ? "GEELY_V1" : GALAXY_NAMESPACE;
     }
     boolean recognizedIconsOnly() { return this == GEELY || this == ZEEKR; }
 
     Slot slot(String container) { return slotModels.stream().filter(slot -> slot.container().equals(container)).findFirst().orElse(null); }
     static List<BrandConfig> options() { return ModuleRegistry.BRAND_CONFIGS; }
+
+    static String canonicalVoiceNamespace(String namespace) {
+        return "GARAGE_V1".equals(namespace) ? GALAXY_NAMESPACE : namespace;
+    }
 
     static BrandConfig fromId(String id) {
         return options().stream().filter(config -> config.brand.name().equals(id)).findFirst().orElse(GALAXY);

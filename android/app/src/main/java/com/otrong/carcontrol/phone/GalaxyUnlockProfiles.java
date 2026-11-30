@@ -1,0 +1,169 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.time.DayOfWeek;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Local settings for choosing an unlock sensitivity by place and phone-local time. */
+final class GalaxyUnlockProfiles {
+    static final int DEFAULT_DBM = -75;
+    static final int MIN_DBM = -79;
+    static final int MAX_DBM = -55;
+    static final int EVERY_DAY = 0x7f;
+    static final double MAX_ACCURACY_METRES = 2_500;
+    private static final double PLACE_RADIUS_METRES = 1_500;
+    private static final String PROFILES = "galaxyUnlock.placeProfiles";
+    private static final String FALLBACK = "galaxyUnlock.defaultDbm";
+
+    record Point(double latitude, double longitude, double accuracy) {
+        boolean usable() {
+            return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+                    && accuracy > 0 && accuracy <= MAX_ACCURACY_METRES;
+        }
+
+        double metresTo(Point other) {
+            double dLat = Math.toRadians(other.latitude - latitude);
+            double dLon = Math.toRadians(other.longitude - longitude);
+            double sinLat = Math.sin(dLat / 2);
+            double sinLon = Math.sin(dLon / 2);
+            double a = sinLat * sinLat + Math.cos(Math.toRadians(latitude))
+                    * Math.cos(Math.toRadians(other.latitude)) * sinLon * sinLon;
+            return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, a)));
+        }
+    }
+
+    record Period(int days, int startMinute, int endMinute) {
+        boolean valid() {
+            return days > 0 && days <= EVERY_DAY && startMinute >= 0 && startMinute < 1_440
+                    && endMinute >= 0 && endMinute < 1_440 && startMinute != endMinute;
+        }
+
+        boolean includes(LocalDateTime time) {
+            int minute = time.getHour() * 60 + time.getMinute();
+            DayOfWeek today = time.getDayOfWeek();
+            if (startMinute < endMinute) return includesDay(today) && minute >= startMinute && minute < endMinute;
+            return (includesDay(today) && minute >= startMinute)
+                    || (includesDay(today.minus(1)) && minute < endMinute);
+        }
+
+        private boolean includesDay(DayOfWeek day) { return (days & (1 << (day.getValue() - 1))) != 0; }
+    }
+
+    record Profile(String id, String name, Point point, int dbm, List<Period> periods) {
+        Profile { periods = List.copyOf(periods); }
+
+        boolean matches(Point location) {
+            double radius = Math.max(PLACE_RADIUS_METRES, Math.max(point.accuracy(), location.accuracy()));
+            return point.metresTo(location) <= radius;
+        }
+
+        Choice choice() { return new Choice(name, dbm, periods); }
+    }
+
+    record Choice(String name, int dbm, List<Period> periods) {
+        boolean activeAt(LocalDateTime time) { return periods.isEmpty() || periods.stream().anyMatch(p -> p.includes(time)); }
+    }
+
+    private final SharedPreferences prefs;
+    private final Map<String, Profile> profiles = new LinkedHashMap<>();
+    private int defaultDbm;
+
+    GalaxyUnlockProfiles(SharedPreferences prefs) {
+        this.prefs = prefs;
+        defaultDbm = clamp(prefs.getInt(FALLBACK, DEFAULT_DBM));
+        try {
+            JSONArray saved = new JSONArray(prefs.getString(PROFILES, "[]"));
+            for (int index = 0; index < saved.length(); index++) {
+                JSONObject entry = saved.optJSONObject(index);
+                Profile profile = entry == null ? null : decode(entry);
+                if (profile != null) profiles.put(profile.id(), profile);
+            }
+        } catch (JSONException invalid) {
+            // Missing or unreadable settings fall back to the standard sensitivity.
+        }
+    }
+
+    int defaultDbm() { return defaultDbm; }
+    boolean hasPlaces() { return !profiles.isEmpty(); }
+    List<Profile> profiles() { return List.copyOf(profiles.values()); }
+
+    void setDefaultDbm(int dbm) {
+        defaultDbm = clamp(dbm);
+        prefs.edit().putInt(FALLBACK, defaultDbm).apply();
+    }
+
+    void save(Profile profile) {
+        profiles.put(profile.id(), profile);
+        persist();
+    }
+
+    void remove(String id) {
+        profiles.remove(id);
+        persist();
+    }
+
+    Choice choose(Point location, LocalDateTime time) { return choose(profiles(), defaultDbm, location, time); }
+
+    static Choice choose(List<Profile> profiles, int defaultDbm, Point location, LocalDateTime time) {
+        Choice fallback = fallback(defaultDbm);
+        if (location == null || !location.usable()) return fallback;
+        Choice match = null;
+        for (Profile profile : profiles) {
+            Choice choice = profile.choice();
+            if (!choice.activeAt(time) || !profile.matches(location)) continue;
+            if (match != null) return fallback;
+            match = choice;
+        }
+        return match == null ? fallback : match;
+    }
+
+    static Choice fallback(int dbm) { return new Choice("其他地点", clamp(dbm), List.of()); }
+
+    static int clamp(int dbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, dbm)); }
+
+    private void persist() {
+        JSONArray saved = new JSONArray();
+        for (Profile profile : profiles.values()) {
+            try {
+                JSONArray periods = new JSONArray();
+                for (Period p : profile.periods()) {
+                    periods.put(new JSONObject().put("days", p.days()).put("start", p.startMinute()).put("end", p.endMinute()));
+                }
+                saved.put(new JSONObject().put("id", profile.id()).put("name", profile.name())
+                        .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
+                        .put("accuracy", profile.point().accuracy()).put("dbm", profile.dbm()).put("periods", periods));
+            } catch (JSONException invalid) {
+                throw new IllegalArgumentException("Invalid unlock profile", invalid);
+            }
+        }
+        prefs.edit().putString(PROFILES, saved.toString()).apply();
+    }
+
+    private static Profile decode(JSONObject entry) {
+        String id = entry.optString("id");
+        String name = entry.optString("name").trim();
+        Point point = new Point(entry.optDouble("lat"), entry.optDouble("lon"), entry.optDouble("accuracy"));
+        if (id.isEmpty() || name.isEmpty() || !point.usable()) return null;
+        List<Period> periods = new ArrayList<>();
+        JSONArray stored = entry.optJSONArray("periods");
+        if (stored != null) {
+            for (int index = 0; index < stored.length(); index++) {
+                JSONObject item = stored.optJSONObject(index);
+                if (item == null) return null;
+                Period period = new Period(item.optInt("days", 0), item.optInt("start", -1), item.optInt("end", -1));
+                if (!period.valid()) return null;
+                periods.add(period);
+            }
+        }
+        return new Profile(id, name, point, clamp(entry.optInt("dbm", DEFAULT_DBM)), periods);
+    }
+}

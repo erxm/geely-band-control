@@ -14,11 +14,19 @@ final class OppoVoiceAdapter implements VoiceAdapter {
         for (int i = 0; i < fields.length; i++) {
             if (fields[i] == null) continue;
             String text = fields[i].toString();
-            Kind candidate = null;
-            if ((brand.namespace + ":" + TEST).equals(text)) candidate = Kind.TEST;
-            else if ((brand.namespace + ":" + OPEN_CONFIRMATION).equals(text)) candidate = Kind.OPEN_CONFIRMATION;
-            else if (BrandConfig.options().stream().anyMatch(other -> text.startsWith(other.namespace + ":"))) return null;
-            if (candidate == null) continue;
+            int separator = text.indexOf(':');
+            if (separator < 0) continue;
+            String namespace = BrandConfig.canonicalVoiceNamespace(text.substring(0, separator));
+            if (!brand.namespace.equals(namespace)) {
+                if (BrandConfig.options().stream().anyMatch(other -> other.namespace.equals(namespace))) return null;
+                continue;
+            }
+            Kind candidate = switch (text.substring(separator + 1)) {
+                case TEST -> Kind.TEST;
+                case OPEN_CONFIRMATION -> Kind.OPEN_CONFIRMATION;
+                default -> null;
+            };
+            if (candidate == null) return null;
             if (kind != null && kind != candidate) return null;
             if (kind == null) matchedField = labels[i];
             kind = candidate;

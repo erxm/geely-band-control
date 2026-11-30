@@ -1,0 +1,380 @@
+package com.otrong.carcontrol.phone;
+
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** Keeps the user-started, filtered scanner active while the phone is locked. */
+public final class GalaxyProximityService extends Service {
+    static final String SESSION = "session";
+    private static final String STOP = "com.otrong.carcontrol.phone.STOP_GALAXY_PROXIMITY";
+    private static final String CHANNEL = "galaxy_proximity";
+    private static final int NOTICE_ID = 5;
+    private static final long TICK_MS = 500;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable tick = this::evaluate;
+    private GarageApp app;
+    private GalaxyProximity proximity;
+    private GalaxyProximity.Binding selected;
+    private long session;
+    private long revision = -1;
+    private long acceptAfter;
+    private long lastEvaluatedAt;
+    private BluetoothAdapter adapter;
+    private BluetoothLeScanner scanner;
+    private ScanCallback callback;
+    private GalaxyProximityPolicy lockPolicy = new GalaxyProximityPolicy();
+    private GalaxyProximityPolicy unlockPolicy = new GalaxyProximityPolicy();
+    private GalaxyUnlockLocation location;
+    private boolean locationForeground;
+    private boolean triedLocationForeground;
+    private GalaxyUnlockProfiles.Choice upcoming;
+    private int lastRssi;
+    private long lastSampleAt = -1;
+    private GalaxyProximityPolicy.Proposal observed;
+    private boolean refreshRequested;
+    private String waitingReason = "";
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        app = (GarageApp) getApplication();
+        if (intent == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        GalaxyProximity loaded = app.loadedCarKey();
+        long requested = intent.getLongExtra(SESSION, 0);
+        if (STOP.equals(intent.getAction())) {
+            if (loaded != null && loaded.current(requested)) loaded.stop();
+            else if (session == 0) stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        if (loaded == null || !loaded.current(requested)) {
+            if (session == 0) stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        if (session == requested && callback != null) return START_NOT_STICKY;
+        stopScan();
+        proximity = loaded;
+        session = requested;
+        selected = proximity.binding();
+        location = new GalaxyUnlockLocation(this);
+        locationForeground = false;
+        triedLocationForeground = false;
+        try {
+            startForeground(NOTICE_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } catch (SecurityException | IllegalStateException unavailable) {
+            stopWithReason("系统未能启动前台蓝牙监测");
+            return START_NOT_STICKY;
+        }
+        if (!proximity.matchesAuthorizedCard(selected) || !proximity.hasEnabledAction()) {
+            stopWithReason("车辆授权已变化");
+        } else {
+            startScan();
+        }
+        return START_NOT_STICKY;
+    }
+
+    private Notification notification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "银河自动车锁监测", NotificationManager.IMPORTANCE_LOW));
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent stop = PendingIntent.getService(this, NOTICE_ID,
+                new Intent(this, GalaxyProximityService.class).setAction(STOP).putExtra(SESSION, session), flags);
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_garage)
+                .setContentTitle("银河自动车锁试用").setContentText("正在监测已绑定的蓝牙钥匙")
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true)
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_garage), "停止监测", stop).build())
+                .build();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startScan() {
+        if (GalaxyKeyScan.missingPermissions(this).length != 0) {
+            stopWithReason("缺少附近设备权限");
+            return;
+        }
+        try {
+            BluetoothManager manager = getSystemService(BluetoothManager.class);
+            adapter = manager == null ? null : manager.getAdapter();
+            scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
+            if (scanner == null) {
+                stopWithReason("蓝牙未开启或扫描不可用");
+                return;
+            }
+            revision = -1;
+            syncSettings();
+            callback = new ScanCallback() {
+                @Override public void onScanResult(int type, ScanResult result) {
+                    if (callback == this && proximity.current(session)) record(result);
+                }
+
+                @Override public void onScanFailed(int errorCode) {
+                    if (callback == this) stopWithReason("蓝牙扫描失败（系统错误 " + errorCode + "）");
+                }
+            };
+            ScanFilter filter = new ScanFilter.Builder().setDeviceAddress(selected.address()).build();
+            ScanSettings settings = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
+            scanner.startScan(List.of(filter), settings, callback);
+            app.note("银河自动车锁监测已启动", "等待已绑定钥匙的蓝牙样本", false);
+            evaluate();
+        } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
+            stopWithReason("蓝牙扫描不可用，请核对权限和蓝牙状态");
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void record(ScanResult result) {
+        try {
+            if (result.getDevice() == null || !selected.address().equals(result.getDevice().getAddress())) return;
+            syncSettings();
+            long at = result.getTimestampNanos() / 1_000_000;
+            if (at < acceptAfter) return;
+            long now = SystemClock.elapsedRealtime();
+            int rssi = result.getRssi();
+            lockPolicy.receive(rssi, at, now);
+            if (proximity.enabled(ControlDirection.UNLOCK)) {
+                if (upcoming == null || rssi <= GalaxyProximityPolicy.FAR_DBM) selectUnlockProfile();
+                unlockPolicy.receive(rssi, at, now, upcoming);
+            }
+            if (at > lastSampleAt && at <= now && now - at <= GalaxyProximityPolicy.SAMPLE_AGE_MS && rssi > -127 && rssi < 0) {
+                lastSampleAt = at;
+                lastRssi = rssi;
+            }
+            GalaxyProximityPolicy.Proposal proposal = nextProposal(now);
+            // A scan callback can arrive while periodic Handler work is delayed by sleep.
+            if (proposal != null && (proposal != observed || now - lastEvaluatedAt >= TICK_MS)) {
+                main.removeCallbacks(tick);
+                evaluate();
+            }
+        } catch (SecurityException revoked) {
+            stopWithReason("附近设备权限已撤销");
+        }
+    }
+
+    private void syncSettings() {
+        if (revision == proximity.revision()) return;
+        revision = proximity.revision();
+        acceptAfter = SystemClock.elapsedRealtime();
+        lockPolicy = new GalaxyProximityPolicy();
+        unlockPolicy = new GalaxyProximityPolicy();
+        lastSampleAt = -1;
+    }
+
+    private GalaxyProximityPolicy activePolicy(ControlDirection direction) {
+        return direction == ControlDirection.LOCK ? lockPolicy : unlockPolicy;
+    }
+
+    private GalaxyProximityPolicy.Proposal nextProposal(long now) {
+        GalaxyProximityPolicy.Proposal lock = lockPolicy.pending(now);
+        GalaxyProximityPolicy.Proposal unlock = unlockPolicy.pending(now);
+        if (lock != null && lock.direction() == ControlDirection.LOCK) return lock;
+        return unlock != null && unlock.direction() == ControlDirection.UNLOCK ? unlock : null;
+    }
+
+    private void updateLocation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !proximity.enabled(ControlDirection.UNLOCK)
+                || !proximity.unlockProfiles().hasPlaces()
+                || !GalaxyUnlockLocation.allowed(this)) {
+            location.stop();
+            triedLocationForeground = false;
+            return;
+        }
+        if (!locationForeground) {
+            if (!app.phoneVisible()) {
+                triedLocationForeground = false;
+                return;
+            }
+            if (triedLocationForeground) return;
+            triedLocationForeground = true;
+            try {
+                startForeground(NOTICE_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                locationForeground = true;
+            } catch (SecurityException | IllegalStateException unavailable) {
+                return;
+            }
+        }
+        location.startIfAvailable();
+    }
+
+    private void selectUnlockProfile() {
+        if (proximity.enabled(ControlDirection.UNLOCK)) {
+            upcoming = proximity.unlockProfiles().choose(location.current(), LocalDateTime.now());
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void evaluate() {
+        main.removeCallbacks(tick);
+        lastEvaluatedAt = SystemClock.elapsedRealtime();
+        if (!proximity.current(session) || !proximity.matchesAuthorizedCard(selected) || !proximity.hasEnabledAction()) {
+            stopWithReason("车辆授权或自动动作设置已关闭");
+            return;
+        }
+        if (GalaxyKeyScan.missingPermissions(this).length != 0) {
+            stopWithReason("附近设备权限已撤销");
+            return;
+        }
+        try {
+            if (adapter == null || !adapter.isEnabled()) {
+                stopWithReason("手机蓝牙已关闭");
+                return;
+            }
+        } catch (SecurityException revoked) {
+            stopWithReason("附近设备权限已撤销");
+            return;
+        }
+        syncSettings();
+        updateLocation();
+        selectUnlockProfile();
+        GalaxyProximityPolicy.Proposal proposal = nextProposal(lastEvaluatedAt);
+        if (observed != proposal) {
+            if (observed != null && !waitingReason.isEmpty()) {
+                app.note(actionLabel(observed.direction()) + "已取消", waitingReason + " · 距离证据已变化或已超时", true);
+            }
+            observed = proposal;
+            refreshRequested = false;
+            waitingReason = "";
+        }
+        if (proposal == null) {
+            GalaxyProximityPolicy displayed = proximity.enabled(ControlDirection.LOCK) ? lockPolicy : unlockPolicy;
+            showStatus(switch (displayed.visit()) {
+                case WAITING -> "等待已绑定钥匙的连续样本";
+                case AWAY -> "已确认远场，等待靠近";
+                case NEAR -> "已确认近场，观察离开";
+                case LEFT -> "已确认离开，等待下一轮";
+            });
+        } else if (!proximity.enabled(proposal.direction())) {
+            activePolicy(proposal.direction()).consume();
+        } else {
+            evaluateProposal(proposal);
+        }
+        if (proximity.current(session)) main.postDelayed(tick, TICK_MS);
+    }
+
+    private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal) {
+        ControlDirection direction = proposal.direction();
+        GalaxyProximityPolicy policy = activePolicy(direction);
+        if (direction == ControlDirection.UNLOCK && !policy.sensitivity().activeAt(LocalDateTime.now())) {
+            policy.consume();
+            observed = null;
+            waitingReason = "";
+            app.note("靠近自动解锁未点按", "本次档位已过启用时段，下一次靠近重新选档", false);
+            return;
+        }
+        if (!proximity.hasConnectedKey(selected.address())) {
+            waitFor(direction, "等待系统复核同一已配对钥匙连接");
+            return;
+        }
+        GalaxyWidgets.PhoneLockCheck check = app.actions.checkGalaxyProximityLock(selected, direction);
+        if (check.needsRefresh()) {
+            waitFor(direction, "等待官方卡片返回新鲜车况");
+            if (!refreshRequested) {
+                refreshRequested = true;
+                app.actions.refresh((state, note) -> {
+                    if (proximity.current(session) && observed == proposal) {
+                        app.note(actionLabel(direction) + "请求刷新", note, !"refreshed".equals(state));
+                        main.removeCallbacks(tick);
+                        main.post(tick);
+                    }
+                });
+            }
+            return;
+        }
+        ActionRouter.DispatchResult result = check.target() == null
+                ? new ActionRouter.DispatchResult("blocked", check.reason())
+                : app.actions.executeGalaxyProximityLock(selected, direction, () -> revision == proximity.revision()
+                        && policy.pending(SystemClock.elapsedRealtime()) == proposal
+                        && (direction == ControlDirection.LOCK || policy.sensitivity().activeAt(LocalDateTime.now())));
+        policy.consume();
+        observed = null;
+        waitingReason = "";
+        String note = switch (result.state()) {
+            case "dispatched" -> "已点按官方小组件，等待锁态回读";
+            case "blocked" -> "未点按 · " + result.note();
+            default -> result.note();
+        };
+        app.note(actionLabel(direction), note, "blocked".equals(result.state()) || "unknown".equals(result.state()));
+        showStatus(note);
+        if ("unknown".equals(result.state())) stopWithReason("点按结果未知，请核对实车后重新开始监测");
+    }
+
+    private void waitFor(ControlDirection direction, String reason) {
+        waitingReason = reason;
+        showStatus(actionLabel(direction) + " · " + reason);
+    }
+
+    private void showStatus(String status) {
+        if (proximity.enabled(ControlDirection.UNLOCK)) {
+            GalaxyUnlockProfiles.Choice effective = unlockPolicy.visit() == GalaxyProximityPolicy.Visit.WAITING
+                    ? upcoming : unlockPolicy.sensitivity();
+            status += "\n解锁档「" + effective.name() + "」 · " + effective.dbm() + " dBm";
+            if (!effective.equals(upcoming)) status += " · 下次「" + upcoming.name() + "」 " + upcoming.dbm() + " dBm";
+            long age = SystemClock.elapsedRealtime() - lastSampleAt;
+            if (lastSampleAt >= 0 && age <= GalaxyProximityPolicy.SAMPLE_AGE_MS) status += " · 当前 " + lastRssi + " dBm";
+        }
+        proximity.showStatus(session, status);
+    }
+
+    private static String actionLabel(ControlDirection direction) {
+        return direction == ControlDirection.UNLOCK ? "靠近自动解锁" : "离开自动上锁";
+    }
+
+    private void stopWithReason(String reason) {
+        stopScan();
+        if (proximity.current(session)) {
+            proximity.ended(session, reason);
+            app.note("银河自动车锁监测已停止", reason, true);
+        }
+        stopSelf();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void stopScan() {
+        main.removeCallbacks(tick);
+        if (location != null) location.stop();
+        ScanCallback old = callback;
+        callback = null;
+        observed = null;
+        waitingReason = "";
+        if (scanner != null && old != null) {
+            try {
+                scanner.stopScan(old);
+            } catch (SecurityException | IllegalStateException unavailable) {
+                // Revocation and Bluetooth shutdown also end the scan in the system.
+            }
+        }
+        scanner = null;
+        adapter = null;
+    }
+
+    @Override public void onDestroy() {
+        stopScan();
+        if (proximity != null) proximity.ended(session, "监测已停止");
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

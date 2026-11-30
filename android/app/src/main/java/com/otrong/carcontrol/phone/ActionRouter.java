@@ -4,14 +4,20 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.KeyguardManager;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.util.Log;
 
+import com.otrong.carcontrol.phone.MiHomeVoiceStatus.ControlStage;
+
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /** The phone core is the only caller allowed to dispatch a resolved control. */
 final class ActionRouter {
@@ -25,6 +31,7 @@ final class ActionRouter {
     enum ControlPause {
         NONE("", ""),
         DISPATCH("blocked", "正在同步银河车况"),
+        FUNCTION("blocked", "该功能正在处理中"),
         PHONE_CONFIRM("phone_confirm", "请在手机确认银河操作"),
         WIDGET_UPDATE("blocked", "已处理，等待银河更新");
 
@@ -38,13 +45,30 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
-                                    BrandAdapter.Target target, LynkConfirmation expected) {}
+                                    BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {}
+    private record VoiceObservation(String title, long previousReadingAt) {}
     private record Dispatch(int cardId, CarAction action, String slot, String targetKey,
-                            LegacyLynkConfirmation.Attempt lynkAttempt) {}
-    private record DispatchResult(String state, String note) {}
+                            LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
+                            ControlDirection phoneLockDirection, LegacyEntry entry) {}
+    private final class PendingControl {
+        final Dispatch dispatch;
+        final String function;
+        final boolean exclusive;
+        final boolean clicked;
+        final Runnable timeout = () -> finishControlObservation(this, false);
+        boolean sharedConfirmation;
+
+        PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
+            this.dispatch = dispatch;
+            this.function = function;
+            this.exclusive = exclusive;
+            this.clicked = clicked;
+        }
+    }
+    record DispatchResult(String state, String note) {}
     private record RequestKey(ModuleRegistry.Wear transport, String device, String id) {}
     private record Receipt(BandMessage request, String state, String note) {}
 
@@ -53,8 +77,7 @@ final class ActionRouter {
     final ConfirmationCoordinator confirmations;
     private final LegacyLynkConfirmation legacyLynk;
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
-    private final Runnable controlTimeout = this::finishControlObservation;
-    private Dispatch dispatch;
+    private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -78,8 +101,8 @@ final class ActionRouter {
     }
 
     void onBrandChanged() {
-        main.removeCallbacks(controlTimeout);
-        dispatch = null;
+        for (PendingControl pending : inFlight.snapshot()) main.removeCallbacks(pending.timeout);
+        inFlight.clear();
         receipts.clear();
         handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
         updateConfirmationNotice();
@@ -90,18 +113,41 @@ final class ActionRouter {
         ConfirmationCoordinator.VoiceConfirmation pending = confirmations.currentMiHome();
         if (pending != null && !voiceTargetMatches(pending, control(pending.action()))) {
             confirmations.clearMiHome();
-            app.appendEvent("米家语音确认已取消", "车控按钮已变化", true);
+            app.reportMiHomeControl(pending.title(), ControlStage.BLOCKED, "车控按钮已变化，确认已取消");
         }
-        if (handledConfirmation == id && !app.widgets.hasOfficialConfirmation(id)) {
+        boolean confirming = app.widgets.hasOfficialConfirmation(id);
+        if (handledConfirmation == id && !confirming) {
             handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
         }
-        if (dispatch != null && dispatch.cardId() == id) {
-            BrandAdapter.Control updated = control(dispatch.action());
-            if (app.widgets.hasOfficialConfirmation(id) || targetChanged(updated, dispatch)) {
-                finishControlObservation();
+        if (confirming) {
+            for (PendingControl flight : confirmationCandidates(id)) {
+                if (!flight.sharedConfirmation) finishControlObservation(flight, false);
+            }
+        } else {
+            List<PendingControl> flights = inFlight.snapshot();
+            if (!flights.isEmpty()) {
+                Map<CarAction, BrandAdapter.Control> current = app.activeBrand().resolve();
+                for (PendingControl flight : flights) {
+                    Dispatch sent = flight.dispatch;
+                    if (sent.cardId() == id && targetChanged(current.get(sent.action()), sent)) {
+                        finishControlObservation(flight, true);
+                    }
+                }
             }
         }
         updateConfirmationNotice();
+    }
+
+    private List<PendingControl> confirmationCandidates(int cardId) {
+        List<PendingControl> flights = new ArrayList<>();
+        for (PendingControl flight : inFlight.snapshot()) {
+            if (flight.dispatch.cardId() == cardId) flights.add(flight);
+        }
+        // A card-level prompt does not identify a command when several commands overlap.
+        if (flights.size() > 1) {
+            for (PendingControl flight : flights) flight.sharedConfirmation = true;
+        }
+        return flights;
     }
 
     static VoiceRoute classifyVoice(VoiceAdapter.Proposal proposal, BrandConfig brand) {
@@ -127,7 +173,7 @@ final class ActionRouter {
                 + " kind=" + proposal.kind() + " field=" + proposal.matchedField());
         app.appendEvent(source + "通知已接收", "已匹配「" + proposal.label() + "」 · " + proposal.matchedField(), false);
         switch (route) {
-            case TEST -> app.recordVoiceTest(proposal.source(), proposal.matchedField());
+            case TEST -> app.recordVoiceTest(proposal);
             case CONFIRMATION_PAGE -> {
                 confirmations.requestOppoPage(accepted.id(), proposal.postedAt());
                 app.changed();
@@ -148,14 +194,16 @@ final class ActionRouter {
                 BrandAdapter.Target target = entry.getValue().target();
                 if (target == null || !matchesLynkToggle(target, toggle)) continue;
                 if (selected != null) {
-                    app.setResult("语音" + toggle.label + " · 官方卡片有多个" + function + "按钮，请在穿戴端选择");
+                    app.reportMiHomeControl(proposal.label(), ControlStage.BLOCKED,
+                            "官方卡片有多个" + function + "按钮，请在穿戴端选择");
                     return;
                 }
                 selected = entry;
             }
             if (selected == null) {
                 String notice = liveControlNotice(controlPause(), false);
-                app.setResult("语音" + toggle.label + " · " + (notice.isEmpty() ? "未识别到可用的领克" + function + "按钮" : notice));
+                app.reportMiHomeControl(proposal.label(), ControlStage.BLOCKED,
+                        notice.isEmpty() ? "未识别到可用的领克" + function + "按钮" : notice);
                 return;
             }
             action = selected.getKey();
@@ -164,7 +212,7 @@ final class ActionRouter {
             action = proposal.action();
             control = control(action);
         }
-        String blocked = voiceBlockedReason(control);
+        String blocked = voiceBlockedReason(action, control);
         if (blocked.isEmpty()) {
             if (toggle != null && !app.widgets.hasValidReading(control.target().cardId())) {
                 blocked = "当前卡片状态不可读，请先刷新领克车况";
@@ -182,11 +230,21 @@ final class ActionRouter {
             confirmations.requestMiHome(id, action, control.target(), proposal.label(), toggle);
             result = new DispatchResult("confirm", "请在手机确认米家语音操作");
         } else {
-            result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(), toggle));
+            result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(),
+                    toggle, proposal.label()));
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
-        app.setResult("语音" + proposal.label() + " · " + result.note());
+        reportMiHomeResult(proposal.label(), result);
+    }
+
+    private void reportMiHomeResult(String title, DispatchResult result) {
+        switch (result.state()) {
+            case "dispatched" -> app.reportMiHomeControl(title, ControlStage.DISPATCHED, "");
+            case "confirm" -> app.reportMiHomeControl(title, ControlStage.CONFIRM, result.note());
+            case "blocked" -> app.reportMiHomeControl(title, ControlStage.BLOCKED, result.note());
+            default -> app.reportMiHomeControl(title, ControlStage.UNKNOWN, "请到" + app.brand.appName + " App 查看");
+        }
     }
 
     boolean hasVoiceCommand(CarAction action, BrandAdapter.Target target) {
@@ -211,21 +269,22 @@ final class ActionRouter {
         }
         confirmations.clearMiHome();
         if (!accept) {
-            app.setResult("已取消米家语音操作");
+            app.reportMiHomeControl(pending.title(), ControlStage.CANCELLED, "");
             return;
         }
         BrandAdapter.Control control = control(pending.action());
-        String blocked = voiceBlockedReason(control);
+        String blocked = voiceBlockedReason(pending.action(), control);
         if (!app.voiceEnabled() || pending.brand() != app.brand.brand || !voiceTargetMatches(pending, control)) blocked = "车控授权或按钮已变化";
         else if (pending.toggle() != null && !app.widgets.hasValidReading(control.target().cardId())) {
             blocked = "当前卡片状态不可读，请先刷新领克车况";
         }
         DispatchResult result = blocked.isEmpty()
-                ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(), pending.toggle()))
+                ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(),
+                        pending.toggle(), pending.title()))
                 : new DispatchResult("blocked", blocked);
         Log.i(TAG, "event=dispatch_result id=" + pending.id() + " type=voice_confirmation action="
                 + pending.action().id + " result=" + result.state());
-        app.setResult("语音" + pending.title() + " · " + result.note());
+        reportMiHomeResult(pending.title(), result);
     }
 
     private static boolean matchesLynkToggle(BrandAdapter.Target target, LynkConfirmation toggle) {
@@ -251,8 +310,8 @@ final class ActionRouter {
             app.reply(session, request, "blocked", "车辆品牌已切换，请核对车况后重新选择");
             return;
         }
-        if (replyIfControlPending(session, request)) return;
         BrandAdapter.Control control = control(request.action());
+        if (replyIfControlPending(session, request, control)) return;
         String blocked = wearBlockedReason(control);
         if (!blocked.isEmpty()) {
             if (request.action() == CarAction.LOCK) {
@@ -291,8 +350,8 @@ final class ActionRouter {
             }
             return;
         }
-        if (replyIfControlPending(session, request)) return;
         BrandAdapter.Control control = control(request.action());
+        if (replyIfControlPending(session, request, control)) return;
         String blocked = wearBlockedReason(control);
         BrandAdapter.Target target = blocked.isEmpty() ? control.target() : null;
         String key = target == null ? "" : target.key();
@@ -307,7 +366,7 @@ final class ActionRouter {
         }
         LynkConfirmation expected = lynkConfirmation(target);
         DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.WEAR, session, request.action(),
-                target, expected));
+                target, expected, null));
         String note = result.note();
         if ("dispatched".equals(result.state())) {
             String command = target.title();
@@ -320,32 +379,124 @@ final class ActionRouter {
         receipt(session, request, result.state(), note);
     }
 
+    GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
+        if (!canUseGalaxyPhoneKey()) {
+            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开银河蓝牙钥匙试用页");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
+        return app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
+    }
+
+    String executeGalaxyPhoneLock(BrandAdapter.Target reviewed) {
+        GalaxyWidgets.PhoneLockCheck check = checkGalaxyPhoneLock();
+        String note;
+        if (check.target() == null) {
+            note = check.reason();
+        } else if (!reviewed.equals(check.target())) {
+            note = "官方卡片已变化，请重新核对按钮和车辆";
+        } else {
+            DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.PHONE_KEY, null,
+                    CarAction.LOCK, reviewed, null, null));
+            note = result.state().equals("dispatched") ? "已点按官方小组件，请核对实车锁态" : result.note();
+        }
+        app.setResult("银河蓝牙钥匙 · " + reviewed.title() + " · " + note);
+        return note;
+    }
+
+    private boolean canUseGalaxyPhoneKey() {
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        return app.brand == BrandConfig.GALAXY && app.widgets != null && app.phoneVisible()
+                && keyguard != null && !keyguard.isKeyguardLocked();
+    }
+
+    GalaxyWidgets.PhoneLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
+        GalaxyProximity proximity = app.loadedCarKey();
+        if (proximity == null || !proximity.running() || !proximity.enabled(direction)
+                || !proximity.matchesAuthorizedCard(selected)) {
+            return new GalaxyWidgets.PhoneLockCheck(null, "自动车锁授权或当前卡片已变化");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
+        if (confirmations.pendingMiHome() != null) {
+            return new GalaxyWidgets.PhoneLockCheck(null, "已有语音车控在等待确认");
+        }
+        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
+        if (evidence.target() != null && !proximity.matchesCardSignature(selected)) {
+            return new GalaxyWidgets.PhoneLockCheck(null, "车辆图或官方 App 版本已变化，请重新核对绑定");
+        }
+        return evidence;
+    }
+
+    DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
+                                              BooleanSupplier stillInRange) {
+        GalaxyProximity proximity = app.loadedCarKey();
+        if (proximity == null || !proximity.hasConnectedKey(selected.address())) {
+            return new DispatchResult("blocked", "系统未能复核同一已配对钥匙连接");
+        }
+        GalaxyWidgets.PhoneLockCheck check = checkGalaxyProximityLock(selected, direction);
+        if (check.target() == null) return new DispatchResult("blocked", check.reason());
+        if (check.target().direction() != direction) {
+            return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
+        }
+        if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, check.target(), null, null));
+    }
+
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
         boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME;
-        boolean sourceReady = fromVoice ? app.miHomeReady() : app.hasService() && app.link.isCurrent(authorized.session());
+        GalaxyProximity proximity = app.loadedCarKey();
+        boolean sourceReady = switch (authorized.entry()) {
+            case MI_HOME -> app.miHomeReady();
+            case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
+            case PHONE_KEY -> canUseGalaxyPhoneKey();
+            case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
+        };
         BrandAdapter.Target target = authorized.target();
         CarAction action = authorized.action();
         if (!sourceReady || !app.isArmed() || target.brand() != app.brand.brand) {
             return new DispatchResult("blocked", "车控授权或连接已变化");
         }
+        boolean exclusive = authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
+                || lynkRequiresExclusive(target, authorized.expected());
+        String function = ControlDispatches.function(action, target, "");
+        ControlPause pause = controlPause(function, exclusive);
+        if (pause != ControlPause.NONE) return new DispatchResult(pause.status, pause.message.replace("银河", app.brand.name));
         if (action == CarAction.LOCK) {
+            if (proximity != null && authorized.entry() != LegacyEntry.PROXIMITY) {
+                proximity.onOtherLockAction();
+            }
             app.appendEvent("准备" + target.title(), "车辆状态「" + app.widgets.read().motion()
                     + "」 · 锁态「" + target.lockState() + "」", false);
         }
         LegacyLynkConfirmation.Attempt attempt = app.brand == BrandConfig.LYNKCO
                 ? legacyLynk.prepare(target, authorized.expected(), fromVoice, authorized.session()) : null;
+        VoiceObservation voice = fromVoice
+                ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
+        ControlDirection phoneLock = switch (authorized.entry()) {
+            case PHONE_KEY, PROXIMITY -> target.direction();
+            default -> null;
+        };
+        Dispatch dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt, voice,
+                phoneLock, authorized.entry());
         try {
             if (!app.widgets.clickAuthorizedControl(action, target)) {
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
         } catch (RuntimeException unavailable) {
+            if (!exclusive) observeControl(dispatch, function, false, false);
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
         }
-        dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt);
+        observeControl(dispatch, function, exclusive, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
-        main.postDelayed(controlTimeout, CONTROL_WAIT_MS);
         return new DispatchResult("dispatched", DISPATCHED);
+    }
+
+    private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
+        PendingControl pending = new PendingControl(dispatch, function, exclusive, clicked);
+        inFlight.add(function, pending, exclusive);
+        main.postDelayed(pending.timeout, CONTROL_WAIT_MS);
     }
 
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
@@ -359,8 +510,8 @@ final class ActionRouter {
         return marked;
     }
 
-    private boolean replyIfControlPending(WearTransport.Session session, BandMessage request) {
-        ControlPause pause = controlPause();
+    private boolean replyIfControlPending(WearTransport.Session session, BandMessage request, BrandAdapter.Control control) {
+        ControlPause pause = manualControlPause(request.action(), control);
         if (pause == ControlPause.NONE) return false;
         String note = pause.message.replace("银河", app.brand.name);
         if ("execute".equals(request.type())) dispatchReply(session, request, pause.status, note);
@@ -369,22 +520,50 @@ final class ActionRouter {
     }
 
     void finishControlObservation() {
-        if (dispatch == null) return;
-        Dispatch finished = dispatch;
-        dispatch = null;
-        main.removeCallbacks(controlTimeout);
-        if (app.widgets.hasOfficialConfirmation(finished.cardId())) {
+        for (PendingControl pending : inFlight.snapshot()) finishControlObservation(pending, false);
+    }
+
+    private void finishControlObservation(PendingControl pending, boolean widgetUpdated) {
+        Dispatch finished = pending.dispatch;
+        boolean confirming = app.widgets.hasOfficialConfirmation(finished.cardId());
+        if (confirming) confirmationCandidates(finished.cardId());
+        if (!inFlight.remove(pending.function, pending)) return;
+        main.removeCallbacks(pending.timeout);
+        VoiceObservation voice = pending.clicked ? finished.voice() : null;
+        if (confirming) {
+            if (pending.sharedConfirmation) {
+                updateConfirmationNotice();
+                app.changed();
+                return;
+            }
             if (app.brand == BrandConfig.LYNKCO) {
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
                     handledConfirmation = finished.cardId();
                     updateConfirmationNotice();
-                    app.setResult("已提交领克官方确认，等待车况回传");
+                    String note = "已提交领克官方确认，等待车况回传";
+                    if (voice == null) app.setResult(note);
+                    else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
                     return;
                 }
                 app.appendEvent("领克仍需手机确认", fallback, true);
             }
-            app.setResult(ControlPause.PHONE_CONFIRM.message.replace("银河", app.brand.name));
+            String note = ControlPause.PHONE_CONFIRM.message.replace("银河", app.brand.name);
+            if (voice == null) app.setResult(note);
+            else app.reportMiHomeControl(voice.title(), ControlStage.CONFIRM, note);
+        } else if (voice != null && (pending.exclusive || widgetUpdated)
+                && app.widgets.hasValidReading(finished.cardId())
+                && app.widgets.read().updatedAt() > voice.previousReadingAt()) {
+            app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片返回新车况");
+        } else if (finished.phoneLockDirection() != null && app.isArmed()) {
+            BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
+            if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
+                    && observed.direction() != finished.phoneLockDirection()) {
+                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "银河蓝牙钥匙";
+                app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
+            } else {
+                app.changed();
+            }
         } else {
             app.changed();
         }
@@ -469,12 +648,37 @@ final class ActionRouter {
         return app.widgets == null ? null : app.widgets.confirmationCard(handledConfirmation);
     }
 
-    ControlPause controlPause() {
+    ControlPause controlPause() { return controlPause(null, true); }
+
+    ControlPause wearControlPause() { return controlPause(null, false); }
+
+    boolean wearFunctionPending(CarAction action, BrandAdapter.Control control) {
+        ControlPause pause = manualControlPause(action, control);
+        return pause == ControlPause.FUNCTION || pause == ControlPause.DISPATCH;
+    }
+
+    private ControlPause manualControlPause(CarAction action, BrandAdapter.Control control) {
+        BrandAdapter.Target target = control == null ? null : control.target();
+        boolean exclusive = target != null && target.brand() == BrandConfig.Brand.LYNKCO
+                && lynkRequiresExclusive(target, lynkConfirmation(target));
+        return controlPause(ControlDispatches.function(action, control), exclusive);
+    }
+
+    private static boolean lynkRequiresExclusive(BrandAdapter.Target target, LynkConfirmation expected) {
+        // Preserve the single originating click for the established Lynk confirmation flow.
+        return target.brand() == BrandConfig.Brand.LYNKCO && (expected != null || target.lynkCategory().isEmpty());
+    }
+
+    private ControlPause controlPause(String function, boolean exclusive) {
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         if (card != null && app.widgets.hasOfficialConfirmation(card.id)) {
             return card.id == handledConfirmation ? ControlPause.WIDGET_UPDATE : ControlPause.PHONE_CONFIRM;
         }
-        return dispatch == null ? ControlPause.NONE : ControlPause.DISPATCH;
+        return switch (inFlight.block(function, exclusive)) {
+            case NONE -> ControlPause.NONE;
+            case FUNCTION -> ControlPause.FUNCTION;
+            case ALL -> ControlPause.DISPATCH;
+        };
     }
 
     String liveControlNotice(ControlPause pause, boolean requireWearService) {
@@ -491,14 +695,14 @@ final class ActionRouter {
 
     private String wearBlockedReason(BrandAdapter.Control control) {
         if (control == null) return UNMAPPED.replace("银河", app.brand.name);
-        String notice = liveControlNotice(controlPause(), true);
+        String notice = liveControlNotice(ControlPause.NONE, true);
         return notice.isEmpty() ? control.blockedReason() : notice;
     }
 
-    private String voiceBlockedReason(BrandAdapter.Control control) {
-        if (control == null) return UNMAPPED.replace("银河", app.brand.name);
-        String notice = liveControlNotice(controlPause(), false);
-        return notice.isEmpty() ? control.blockedReason() : notice;
+    private String voiceBlockedReason(CarAction action, BrandAdapter.Control control) {
+        String notice = liveControlNotice(manualControlPause(action, control), false);
+        if (!notice.isEmpty()) return notice;
+        return control == null ? UNMAPPED.replace("银河", app.brand.name) : control.blockedReason();
     }
 
     void refresh(GalaxyWidgets.RefreshResult result) {
@@ -506,7 +710,7 @@ final class ActionRouter {
             result.accept("blocked", "请先选择车辆品牌");
             return;
         }
-        if (dispatch != null) {
+        if (inFlight.block(null, true) != ControlDispatches.Block.NONE) {
             result.accept("cached", ControlPause.DISPATCH.message);
             return;
         }

@@ -75,6 +75,33 @@ final class ModuleRegistry {
         }
     }
 
+    private interface CarKeyFactory {
+        GalaxyProximity create(GarageApp app, SharedPreferences prefs);
+    }
+
+    enum CarKey {
+        GALAXY(BrandConfig.GALAXY, GalaxyProximity::new, GalaxyProximity::revokeSavedBinding);
+
+        private final BrandConfig brand;
+        private final CarKeyFactory factory;
+        private final Consumer<SharedPreferences> revokeSavedBinding;
+
+        CarKey(BrandConfig brand, CarKeyFactory factory, Consumer<SharedPreferences> revokeSavedBinding) {
+            this.brand = brand;
+            this.factory = factory;
+            this.revokeSavedBinding = revokeSavedBinding;
+        }
+
+        static CarKey forBrand(BrandConfig brand) {
+            for (CarKey entry : values()) if (entry.brand == brand) return entry;
+            return null;
+        }
+
+        GalaxyProximity open(GarageApp app, SharedPreferences prefs) { return factory.create(app, prefs); }
+
+        void revokeSavedBinding(SharedPreferences prefs) { revokeSavedBinding.accept(prefs); }
+    }
+
     private interface WearFactory {
         WearTransport create(Context context, Handler main, WearTransport.Receiver receiver,
                              Consumer<String> disconnected, Runnable changed, WearTransport.DiagnosticSink diagnostics);

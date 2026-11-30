@@ -1,0 +1,59 @@
+package com.otrong.carcontrol.phone;
+
+import org.junit.Test;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public final class GalaxyUnlockProfilesTest {
+    private static final GalaxyUnlockProfiles.Point AREA = new GalaxyUnlockProfiles.Point(30, 120, 600);
+    private static final LocalDateTime MONDAY_NOON = LocalDateTime.of(2026, 11, 30, 12, 0);
+
+    @Test public void weekendOvernightWindowBelongsToTheStartingDay() {
+        var sunday = new GalaxyUnlockProfiles.Period(1 << 6, 22 * 60, 2 * 60);
+        assertFalse(sunday.includes(MONDAY_NOON.minusDays(1)));
+        assertTrue(sunday.includes(MONDAY_NOON.minusDays(1).withHour(22)));
+        assertTrue(sunday.includes(MONDAY_NOON.withHour(1).withMinute(59)));
+        assertFalse(sunday.includes(MONDAY_NOON.withHour(2)));
+        assertFalse(sunday.includes(MONDAY_NOON.withHour(22)));
+    }
+
+    @Test public void missingUnusableAndOutOfAreaLocationUseTheConfiguredDefault() {
+        var home = profile("家里", -65, List.of());
+        assertEquals(-70, choose(List.of(home), null, MONDAY_NOON).dbm());
+        assertEquals(-70, choose(List.of(home), new GalaxyUnlockProfiles.Point(30, 120, 3_000), MONDAY_NOON).dbm());
+        assertEquals(-70, choose(List.of(home), new GalaxyUnlockProfiles.Point(30.1, 120, 600), MONDAY_NOON).dbm());
+        assertEquals(-65, choose(List.of(home), AREA, MONDAY_NOON).dbm());
+    }
+
+    @Test public void overlappingPlacesCanBeDistinguishedByTheirActiveTimeWindows() {
+        var home = profile("家里", -65, List.of(new GalaxyUnlockProfiles.Period(1, 18 * 60, 8 * 60)));
+        var work = profile("公司", -78, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 18 * 60)));
+        assertEquals("公司", choose(List.of(home, work), AREA, MONDAY_NOON).name());
+        assertEquals("家里", choose(List.of(home, work), AREA, MONDAY_NOON.withHour(19)).name());
+        assertEquals("其他地点", choose(List.of(home, work), AREA, MONDAY_NOON.plusDays(1)).name());
+        var another = profile("学校", -76, List.of());
+        assertEquals("其他地点", choose(List.of(another, work), AREA, MONDAY_NOON).name());
+    }
+
+    @Test public void multiplePeriodsAreAlternativesAndEndIsExclusive() {
+        var work = profile("公司", -78, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 12 * 60),
+                new GalaxyUnlockProfiles.Period(1, 14 * 60, 17 * 60)));
+        assertTrue(work.choice().activeAt(MONDAY_NOON.withHour(11)));
+        assertFalse(work.choice().activeAt(MONDAY_NOON));
+        assertTrue(work.choice().activeAt(MONDAY_NOON.withHour(14)));
+    }
+
+    private static GalaxyUnlockProfiles.Profile profile(String name, int dbm, List<GalaxyUnlockProfiles.Period> periods) {
+        return new GalaxyUnlockProfiles.Profile(name, name, AREA, dbm, periods);
+    }
+
+    private static GalaxyUnlockProfiles.Choice choose(List<GalaxyUnlockProfiles.Profile> profiles,
+                                                      GalaxyUnlockProfiles.Point location, LocalDateTime time) {
+        return GalaxyUnlockProfiles.choose(profiles, -70, location, time);
+    }
+}

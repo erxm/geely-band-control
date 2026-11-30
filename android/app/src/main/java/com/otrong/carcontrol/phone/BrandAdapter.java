@@ -34,7 +34,11 @@ interface BrandAdapter {
         }
 
         String lynkShortLabel() {
-            return lynkShortLabel(lockState.isEmpty() ? lynkCategory(lynkIcon) : lockState, direction);
+            return lynkShortLabel(lynkCategory(), direction);
+        }
+
+        String lynkCategory() {
+            return lockState.isEmpty() ? lynkCategory(lynkIcon) : lockState;
         }
 
         static String lynkCategory(LynkWidgetIcons.Kind icon) {

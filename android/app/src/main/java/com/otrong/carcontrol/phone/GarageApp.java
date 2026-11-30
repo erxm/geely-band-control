@@ -17,9 +17,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class GarageApp extends Application {
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
@@ -41,6 +43,8 @@ public final class GarageApp extends Application {
     GalaxyWidgets widgets;
     WearLink link;
     ActionRouter actions;
+    MiHomeVoiceStatus miHomeVoiceStatus;
+    private GalaxyProximity carKey;
     private SharedPreferences prefs;
     private ModuleSettings modules;
     private Runnable observer;
@@ -67,6 +71,7 @@ public final class GarageApp extends Application {
         super.onCreate();
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
         modules = new ModuleSettings(prefs);
+        miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
         ThemeConfig savedWearableTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
         if (savedWearableTheme != null) wearableTheme = savedWearableTheme;
@@ -108,6 +113,26 @@ public final class GarageApp extends Application {
 
     boolean needsBrandSelection() { return !modules.hasBrand(); }
 
+    boolean hasCarKey() { return !needsBrandSelection() && ModuleRegistry.CarKey.forBrand(brand) != null; }
+
+    GalaxyProximity openCarKey() {
+        ModuleRegistry.CarKey entry = needsBrandSelection() ? null : ModuleRegistry.CarKey.forBrand(brand);
+        if (entry == null) return null;
+        if (carKey == null) carKey = entry.open(this, prefs);
+        return carKey;
+    }
+
+    GalaxyProximity loadedCarKey() { return carKey; }
+
+    private void revokeCarKey() {
+        if (carKey != null) {
+            carKey.revoke();
+        } else {
+            ModuleRegistry.CarKey entry = ModuleRegistry.CarKey.forBrand(brand);
+            if (entry != null) entry.revokeSavedBinding(prefs);
+        }
+    }
+
     BrandAdapter activeBrand() { return widgets; }
 
     void selectBrand(BrandConfig selected) {
@@ -122,7 +147,9 @@ public final class GarageApp extends Application {
         if (brand == selected) return;
 
         disarm();
+        carKey = null;
         voiceIngress.stop();
+        miHomeVoiceStatus.cancelTest(brand);
         oppoTestResult = "";
         modules.selectBrand(selected, true);
         widgets.cancelRefresh("品牌已切换，请重新读取车况");
@@ -142,6 +169,7 @@ public final class GarageApp extends Application {
                 && (!brand.recognizedIconsOnly() || !(widgets.showsSetup(card) || widgets.showsUnavailable(card)));
     }
     boolean hasService() { return serviceRunning; }
+    boolean phoneVisible() { return screenVisible; }
     String lastResult() { return lastResult; }
     boolean voiceEnabled() { return voiceEnabled(ModuleRegistry.Voice.MI_HOME); }
     boolean voiceEnabled(ModuleRegistry.Voice source) { return modules.voiceEnabled(source, brand); }
@@ -254,6 +282,7 @@ public final class GarageApp extends Application {
         modules.setVoiceEnabled(ModuleRegistry.Voice.MI_HOME, brand, enabled);
         if (!enabled) {
             voiceIngress.stop(ModuleRegistry.Voice.MI_HOME);
+            miHomeVoiceStatus.cancelTest(brand);
             actions.onMiHomeDisabled();
         }
         appendEvent(enabled ? "语音直控已开启" : "语音直控已关闭", "米家语音", false);
@@ -307,9 +336,30 @@ public final class GarageApp extends Application {
 
     boolean miHomeReady() { return canReceiveVoice(ModuleRegistry.Voice.MI_HOME, brand); }
 
-    void recordVoiceTest(ModuleRegistry.Voice source, String field) {
-        if (source == ModuleRegistry.Voice.OPPO) oppoTestResult = "已收到测试通知（" + field + "）";
-        appendEvent(source == ModuleRegistry.Voice.OPPO ? "小布通知测试通过" : "通知测试通过", "已收到测试通知 · " + field, false);
+    void startMiHomeTest(MiHomeVoiceStatus.TestEntry entry) {
+        miHomeVoiceStatus.startTest(brand, entry, System.currentTimeMillis());
+        changed();
+    }
+
+    void recordVoiceTest(VoiceAdapter.Proposal proposal) {
+        String field = proposal.matchedField();
+        if (proposal.source() == ModuleRegistry.Voice.OPPO) {
+            oppoTestResult = "已收到测试通知（" + field + "）";
+            appendEvent("小布通知测试通过", "已收到测试通知 · " + field, false);
+        } else {
+            MiHomeVoiceStatus.TestEntry entry = miHomeVoiceStatus.recordTest(brand,
+                    proposal.postedAt(), System.currentTimeMillis());
+            String testEntry = entry == null ? "" : " · 测试入口「" + entry.label + "」";
+            appendEvent("米家测试通过", brand.name + " · 已收到 TEST" + testEntry + " · " + field, false);
+        }
+        changed();
+    }
+
+    void reportMiHomeControl(String action, MiHomeVoiceStatus.ControlStage stage, String detail) {
+        String outcome = stage.label + (detail.isEmpty() ? "" : " · " + detail);
+        miHomeVoiceStatus.recordControl(brand, System.currentTimeMillis(), action + " · " + outcome);
+        lastResult = "米家语音" + action + " · " + outcome;
+        appendEvent(stage.label, "米家语音" + action + (detail.isEmpty() ? "" : " · " + detail), stage.warning);
         changed();
     }
 
@@ -344,8 +394,14 @@ public final class GarageApp extends Application {
 
     private void updateWidgetListening() {
         if (widgets == null) return;
+        boolean armed = isArmed();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
-                screenVisible, serviceRunning, voiceEnabled(), isArmed()));
+                screenVisible, serviceRunning, voiceEnabled(), armed) || (carKey != null && carKey.running() && armed));
+    }
+
+    void galaxyProximityChanged() {
+        updateWidgetListening();
+        changed();
     }
 
     private void restoreControlAuthorization() {
@@ -378,9 +434,13 @@ public final class GarageApp extends Application {
 
     void disarm() {
         actions.revoke();
-        if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+        if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            revokeCarKey();
+            return;
+        }
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
         prefs.edit().remove(ARMED_CARD_ID).remove(ARMED_BRAND).apply();
+        revokeCarKey();
         appendEvent("车控授权已关闭", "车控与语音直控", false);
         updateWidgetListening();
         changed();
@@ -546,12 +606,18 @@ public final class GarageApp extends Application {
                 .put("theme", wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json())
                 .put("brand", brand.brand.name()).put("available", available).put("vehicle", widgets.read().json());
 
-        ActionRouter.ControlPause pause = actions.controlPause();
+        ActionRouter.ControlPause pause = actions.wearControlPause();
         String notice = actions.liveControlNotice(pause, true);
         JSONObject blocked = new JSONObject();
         JSONObject directions = new JSONObject();
         Map<CarAction, BrandAdapter.Control> controls = widgets.resolve();
-        putControlDisplay(response, controls, brand == BrandConfig.LYNKCO);
+        Set<CarAction> busy = EnumSet.noneOf(CarAction.class);
+        if (notice.isEmpty()) {
+            for (var entry : controls.entrySet()) {
+                if (actions.wearFunctionPending(entry.getKey(), entry.getValue())) busy.add(entry.getKey());
+            }
+        }
+        putControlDisplay(response, controls, brand == BrandConfig.LYNKCO, busy);
         for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
             String id = entry.getKey().id;
             BrandAdapter.Control control = entry.getValue();
@@ -561,7 +627,8 @@ public final class GarageApp extends Application {
                 if (target.direction() != null) directions.put(id, target.direction().id);
             }
             if (!notice.isEmpty()) continue;
-            if (control.ready()) available.put(id);
+            if (busy.contains(entry.getKey())) blocked.put(id, ActionRouter.ControlPause.FUNCTION.message);
+            else if (control.ready()) available.put(id);
             else blocked.put(id, control.blockedReason());
         }
         if (!notice.isEmpty()) response.put("controlNotice", notice);
@@ -594,14 +661,14 @@ public final class GarageApp extends Application {
         GalaxyWidgets.LynkSample sample = widgets.lynkSample(card);
         if (sample == null) return null;
         JSONObject report = sample.details();
-        putControlDisplay(report, sample.controls(), true);
+        putControlDisplay(report, sample.controls(), true, Set.of());
         ActionRouter.ControlPause pause = actions.controlPause();
         return report.put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
                 .put("controlPending", pause != ActionRouter.ControlPause.NONE);
     }
 
     private static void putControlDisplay(JSONObject response, Map<CarAction, BrandAdapter.Control> controls,
-                                          boolean lynk) throws JSONException {
+                                          boolean lynk, Set<CarAction> busy) throws JSONException {
         JSONArray mapped = new JSONArray();
         JSONObject labels = new JSONObject();
         JSONObject states = new JSONObject();
@@ -610,7 +677,8 @@ public final class GarageApp extends Application {
             BrandAdapter.Control control = entry.getValue();
             mapped.put(id);
             if (!control.slotLabel().isEmpty()) labels.put(id, control.slotLabel());
-            if (!control.slotState().isEmpty()) states.put(id, control.slotState());
+            String state = busy.contains(entry.getKey()) ? "loading" : control.slotState();
+            if (!state.isEmpty()) states.put(id, state);
         }
         response.put("mapped", mapped);
         if (lynk) response.put("controlLabels", labels);

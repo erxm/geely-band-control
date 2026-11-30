@@ -34,6 +34,7 @@ import java.util.function.Predicate;
 final class NearbyBandPicker {
     private static final long DISCOVERY_LIMIT_MS = 16000;
     private static final long LE_LIMIT_MS = 7000;
+    private static final long RENDER_INTERVAL_MS = 250;
 
     record Entry(String address, String name, boolean paired, int signal) {
         String label() {
@@ -57,10 +58,12 @@ final class NearbyBandPicker {
     private final AlertDialog dialog;
     private final Runnable endDiscovery = this::startLeFallback;
     private final Runnable endLe = this::finish;
+    private final Runnable updateRows = this::render;
     private boolean discovering;
     private boolean ownsDiscovery;
     private boolean receiverRegistered;
     private boolean closed;
+    private boolean renderScheduled;
     private BluetoothLeScanner leScanner;
     private ScanCallback leCallback;
 
@@ -81,7 +84,7 @@ final class NearbyBandPicker {
     };
 
     NearbyBandPicker(Activity activity, BluetoothAdapter bluetooth, String expectedAddress,
-                     Predicate<String> hasLogAddress, Consumer<Entry> select) {
+                     Predicate<String> hasLogAddress, Consumer<Entry> select, Runnable choosePaired) {
         this.activity = activity;
         this.bluetooth = bluetooth;
         this.expectedAddress = expectedAddress;
@@ -97,7 +100,10 @@ final class NearbyBandPicker {
         filterXiaomi = new CheckBox(activity);
         filterXiaomi.setText(R.string.band_scan_filter);
         filterXiaomi.setChecked(true);
-        filterXiaomi.setOnCheckedChangeListener((button, checked) -> render());
+        filterXiaomi.setOnCheckedChangeListener((button, checked) -> {
+            render();
+            if (!discovering && leCallback == null) showResultHelp();
+        });
         panel.addView(filterXiaomi);
         ListView list = new ListView(activity);
         rows = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1);
@@ -111,6 +117,10 @@ final class NearbyBandPicker {
         dialog = new AlertDialog.Builder(activity)
                 .setTitle(R.string.band_nearby)
                 .setView(panel)
+                .setPositiveButton(R.string.band_paired_devices, (ignored, which) -> {
+                    close();
+                    choosePaired.run();
+                })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setNeutralButton(R.string.band_scan_again, null)
                 .create();
@@ -137,7 +147,7 @@ final class NearbyBandPicker {
         stopScanning();
         devices.clear();
         render();
-        help.setText(reconnect ? R.string.band_scan_reconnect_running : R.string.band_scan_running);
+        help.setText(R.string.band_scan_running);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
         discovering = true;
         IntentFilter actions = new IntentFilter(BluetoothDevice.ACTION_FOUND);
@@ -188,12 +198,23 @@ final class NearbyBandPicker {
     private void finish() {
         stopScanning();
         if (closed) return;
-        help.setText(displayed.isEmpty()
-                ? (reconnect ? R.string.band_scan_reconnect_empty : R.string.band_scan_empty) : R.string.band_scan_found);
+        render();
+        showResultHelp();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
     }
 
+    private void showResultHelp() {
+        if (!displayed.isEmpty()) {
+            help.setText(R.string.band_scan_found);
+        } else if (filterXiaomi.isChecked() && !devices.isEmpty()) {
+            help.setText(R.string.band_scan_filtered);
+        } else {
+            help.setText(reconnect ? R.string.band_scan_reconnect_empty : R.string.band_scan_empty);
+        }
+    }
+
     private void stopScanning() {
+        cancelPendingRender();
         stopDiscovery();
         handler.removeCallbacks(endLe);
         ScanCallback active = leCallback;
@@ -231,15 +252,31 @@ final class NearbyBandPicker {
             String name = advertisedName;
             if (name == null || name.trim().isEmpty()) name = device.getName();
             if (name == null || name.trim().isEmpty()) name = previous == null ? "" : previous.name();
-            devices.put(address, new Entry(address, name.trim(), device.getBondState() == BluetoothDevice.BOND_BONDED,
-                    signal == Short.MIN_VALUE && previous != null ? previous.signal() : signal));
-            render();
+            Entry entry = new Entry(address, name.trim(), device.getBondState() == BluetoothDevice.BOND_BONDED,
+                    signal == Short.MIN_VALUE && previous != null ? previous.signal() : signal);
+            if (!entry.equals(previous)) {
+                devices.put(address, entry);
+                scheduleRender();
+            }
         } catch (SecurityException denied) {
             finish();
         }
     }
 
+    private void scheduleRender() {
+        if (renderScheduled) return;
+        renderScheduled = true;
+        handler.postDelayed(updateRows, RENDER_INTERVAL_MS);
+    }
+
+    private void cancelPendingRender() {
+        if (!renderScheduled) return;
+        handler.removeCallbacks(updateRows);
+        renderScheduled = false;
+    }
+
     private void render() {
+        cancelPendingRender();
         displayed.clear();
         boolean onlyWearables = filterXiaomi.isChecked();
         for (Entry entry : devices.values()) {
@@ -248,9 +285,18 @@ final class NearbyBandPicker {
         displayed.sort(Comparator.comparingInt(this::rank)
                 .thenComparing(Comparator.comparingInt(Entry::signal).reversed())
                 .thenComparing(Entry::address));
+
+        List<String> labels = new ArrayList<>(displayed.size());
+        boolean changed = displayed.size() != rows.getCount();
+        for (int index = 0; index < displayed.size(); index++) {
+            String label = displayed.get(index).label();
+            labels.add(label);
+            if (!changed && !label.equals(rows.getItem(index))) changed = true;
+        }
+        if (!changed) return;
         rows.setNotifyOnChange(false);
         rows.clear();
-        for (Entry entry : displayed) rows.add(entry.label());
+        rows.addAll(labels);
         rows.notifyDataSetChanged();
     }
 

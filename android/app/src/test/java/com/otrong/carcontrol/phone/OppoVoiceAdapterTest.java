@@ -8,8 +8,8 @@ import static org.junit.Assert.assertNull;
 
 public final class OppoVoiceAdapterTest {
     private static final long NOW = 60_000;
-    private static final String TEST = "GARAGE_V1:TEST";
-    private static final String OPEN = "GARAGE_V1:OPEN_CONFIRMATION";
+    private static final String TEST = "GALAXY_V1:TEST";
+    private static final String OPEN = "GALAXY_V1:OPEN_CONFIRMATION";
     private final OppoVoiceAdapter adapter = new OppoVoiceAdapter();
     private final VoiceIngress ingress = new VoiceIngress();
 
@@ -37,6 +37,15 @@ public final class OppoVoiceAdapterTest {
         for (BrandConfig brand : BrandConfig.options()) {
             assertNotNull(adapter.parse(brand, notice("own", NOW, brand.namespace + ":TEST", null, null)));
         }
+    }
+
+    @Test public void galaxyAliasesPreserveOnlyTestAndConfirmationPage() {
+        VoiceAdapter.Proposal page = adapter.parse(BrandConfig.GALAXY,
+                notice("legacy", NOW, "GARAGE_V1:OPEN_CONFIRMATION", OPEN, null));
+        assertEquals("GALAXY_V1", page.namespace());
+        assertEquals(VoiceAdapter.Kind.OPEN_CONFIRMATION, page.kind());
+        assertNull(adapter.parse(BrandConfig.GALAXY, notice("conflict", NOW, "GARAGE_V1:TEST", OPEN, null)));
+        assertNull(adapter.parse(BrandConfig.GALAXY, notice("control", NOW, "GARAGE_V1:UNLOCK", null, null)));
     }
 
     @Test public void notificationSourceAndCurrentBrandMustBothBeAllowed() {

@@ -529,8 +529,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void schedulePoll() {
         main.removeCallbacks(pollTask);
         if (!visible || pending != null || !confirmTitle.isEmpty() || !compatibilityNotice.isEmpty()) return;
+        boolean functionPending = controlStates != null
+                && mapped.stream().anyMatch(action -> "loading".equals(controlStates.optString(action)));
         long delay = phoneConfirmation ? PHONE_CONFIRM_INTERVAL_MS
-                : controlPending ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS;
+                : (controlPending || functionPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS;
         main.postDelayed(pollTask, delay);
     }
 

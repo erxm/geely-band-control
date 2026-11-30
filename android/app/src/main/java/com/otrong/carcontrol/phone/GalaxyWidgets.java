@@ -26,15 +26,18 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 class GalaxyWidgets implements BrandAdapter {
     static final int BIND_REQUEST = 71;
     static final int CONFIGURE_REQUEST = 72;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
+    private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     private static final Control WAITING_FOR_WIDGET = new Control(null, "等待官方卡片更新");
 
     record Binding(String slot, String fingerprint, String action, String lockState, LynkMark mark) {
@@ -506,7 +509,18 @@ class GalaxyWidgets implements BrandAdapter {
             result.put(action, control);
         }
         card.lastMapped = mapped;
+        blockLoadingFunctions(result);
         return result;
+    }
+
+    private static void blockLoadingFunctions(Map<CarAction, Control> controls) {
+        Set<String> loading = new HashSet<>();
+        controls.forEach((action, control) -> {
+            if ("loading".equals(control.slotState())) loading.add(ControlDispatches.function(action, control));
+        });
+        if (loading.isEmpty()) return;
+        controls.replaceAll((action, control) -> control.ready() && loading.contains(ControlDispatches.function(action, control))
+                ? new Control(control.target(), "同一功能正在处理中", "loading", control.slotLabel()) : control);
     }
 
     private Map<CarAction, Control> lynkControls(Card card, List<WidgetTree.LynkSlotScan> scans, boolean update) {
@@ -574,6 +588,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastMapped = mapped;
             if (marksChanged) persist();
         }
+        blockLoadingFunctions(result);
         return result;
     }
 
@@ -589,6 +604,49 @@ class GalaxyWidgets implements BrandAdapter {
                     && target.fingerprint().equals(button.fingerprint())) return button;
         }
         return null;
+    }
+
+    record PhoneLockCheck(Target target, String reason, boolean needsRefresh) {
+        PhoneLockCheck(Target target, String reason) { this(target, reason, false); }
+    }
+
+    String galaxyKeyCardSignature() {
+        if (config != BrandConfig.GALAXY) return "";
+        CarImage.Packaged image = carImage();
+        return image == null ? "" : providerVersion() + ":" + image.hash();
+    }
+
+    PhoneLockCheck checkGalaxyPhoneLock(long now) {
+        Card card = primary();
+        if (config != BrandConfig.GALAXY || card == null) {
+            return new PhoneLockCheck(null, "请先绑定银河官方小组件");
+        }
+        long age = now - card.latest.updatedAt();
+        if (!hasValidReading(card.id) || age < 0 || age > PHONE_KEY_LOCK_MAX_AGE_MS) {
+            return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
+        }
+        if (!"已驻车".equals(card.latest.motion())) {
+            return new PhoneLockCheck(null, "请在银河 App 核对车辆已驻车");
+        }
+        Control control = resolve().get(CarAction.LOCK);
+        if (control == null || !control.ready() || control.target() == null) {
+            return new PhoneLockCheck(null, "官方卡片的车锁按钮当前不可用");
+        }
+        Target target = control.target();
+        WidgetTree.Button button = null;
+        for (WidgetTree.Button candidate : buttons(card)) {
+            if (!candidate.role().isEmpty() || candidate.match() == null
+                    || candidate.match().action() != CarAction.LOCK) continue;
+            if (button != null) return new PhoneLockCheck(null, "官方卡片有多个车锁按钮，请核对");
+            button = candidate;
+        }
+        if (button == null) return new PhoneLockCheck(null, "官方卡片车锁图标未证实，需核对");
+        ControlDirection liveDirection = ControlDirection.forLockState(button.match().lockState());
+        if (liveDirection == null || liveDirection != target.direction()
+                || !button.slot().equals(target.slot()) || !button.fingerprint().equals(target.fingerprint())) {
+            return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
+        }
+        return new PhoneLockCheck(target, "");
     }
 
     boolean clickAuthorizedControl(CarAction action, Target authorized) {

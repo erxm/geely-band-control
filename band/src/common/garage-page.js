@@ -770,12 +770,13 @@ export function createGaragePage(options = {}) {
     this.pollTimer = null
     if (!this.visible || this.pending || this.confirmTitle || this.openTimer !== null || this.reconnectTimer !== null
         || this.compatibilityNotice) return
+    const functionPending = this.mapped.some(action => this.controlStates[action] === 'loading')
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null
       this.syncStatus()
     }, !this.handshakeComplete ? CONNECT_WAIT_INTERVAL_MS
       : this.phoneConfirmation ? PHONE_CONFIRM_INTERVAL_MS
-      : this.controlPending ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS)
+      : (this.controlPending || functionPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS)
   },
 
   cancelReconnect() {

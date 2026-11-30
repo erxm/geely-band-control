@@ -62,14 +62,30 @@ public final class MiHomeVoiceTest {
 
     @Test public void everyCarActionHasAnExactVoiceCode() {
         EnumSet<CarAction> mapped = EnumSet.noneOf(CarAction.class);
-        for (MiHomeVoice.Command command : MiHomeVoice.commands("GARAGE_V1")) {
+        for (MiHomeVoice.Command command : MiHomeVoice.commands("GALAXY_V1")) {
             assertEquals(command, MiHomeVoice.match(command.code, null, null).command());
             if (command.action != null) mapped.add(command.action);
         }
         EnumSet<CarAction> galaxy = EnumSet.allOf(CarAction.class);
         galaxy.removeIf(action -> action.id.startsWith("lynk_"));
         assertEquals(galaxy, mapped);
-        assertEquals(13, MiHomeVoice.commands("GARAGE_V1").length);
+        assertEquals(13, MiHomeVoice.commands("GALAXY_V1").length);
+    }
+
+    @Test public void oldAndNewGalaxyCodesShareOneAuthorizedNamespaceAndRepeatWindow() {
+        String legacyFind = "GARAGE_V1:FIND";
+        assertEquals(FIND, MiHomeVoice.match("GALAXY_V1", legacyFind, FIND.code, null).command());
+        assertNull(MiHomeVoice.match("GALAXY_V1", legacyFind, "GALAXY_V1:LOCK", null));
+        assertNull(MiHomeVoice.match("GEELY_V1", "GEELY_V1:FIND", legacyFind, null));
+        assertNull(MiHomeVoice.match("LYNKCO_V1", FIND.code, "LYNKCO_V1:TEST", null));
+
+        VoiceIngress ingress = new VoiceIngress();
+        long now = 60_000;
+        VoiceIngress.Accepted accepted = ingress.receive(BrandConfig.GALAXY,
+                new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, "legacy", now, legacyFind, null, null),
+                (source, brand) -> true, now, 0);
+        assertEquals("GALAXY_V1", accepted.proposal().namespace());
+        assertNull(receive(ingress, "new-code", now + 1, now + 1, 1, FIND));
     }
 
     @Test public void lockAndUnlockOnlyUseTheCorrectButtonDirection() {

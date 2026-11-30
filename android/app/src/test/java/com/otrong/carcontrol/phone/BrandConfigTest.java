@@ -47,7 +47,7 @@ public final class BrandConfigTest {
         assertSame(BrandConfig.GALAXY, BrandConfig.fromId("unknown"));
         assertEquals("widgetCards", BrandConfig.GALAXY.cardsKey);
         assertEquals(0x4742, BrandConfig.GALAXY.hostId);
-        assertEquals("GARAGE_V1", BrandConfig.GALAXY.namespace);
+        assertEquals("GALAXY_V1", BrandConfig.GALAXY.namespace);
         assertEquals(175, BrandConfig.GALAXY.heightDp);
     }
     @Test public void configurableLynkMappingIsIsolatedAndDoesNotGuessIcons() {

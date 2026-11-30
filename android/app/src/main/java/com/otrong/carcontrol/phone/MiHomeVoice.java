@@ -35,7 +35,7 @@ final class MiHomeVoice implements VoiceAdapter {
         }
 
         Command(CarAction action, String label, ControlDirection requiredDirection) {
-            this.code = "GARAGE_V1:" + name();
+            this.code = BrandConfig.GALAXY_NAMESPACE + ":" + name();
             this.action = action;
             this.label = label;
             this.requiredDirection = requiredDirection;
@@ -44,13 +44,6 @@ final class MiHomeVoice implements VoiceAdapter {
         String directionBlock(ControlDirection direction) {
             return requiredDirection == null || requiredDirection == direction
                     ? "" : "当前卡片没有「" + label + "」方向的按钮";
-        }
-
-        static Command fromText(CharSequence text) {
-            for (Command command : values()) {
-                if (text != null && command.code.contentEquals(text)) return command;
-            }
-            return null;
         }
     }
 
@@ -64,7 +57,7 @@ final class MiHomeVoice implements VoiceAdapter {
             case TEST, LOCK_TOGGLE, WINDOW_TOGGLE, TRUNK_TOGGLE -> true;
             default -> false;
         };
-        return "GARAGE_V1".equals(namespace) && command != Command.WINDOW_CLOSE
+        return BrandConfig.GALAXY_NAMESPACE.equals(BrandConfig.canonicalVoiceNamespace(namespace)) && command != Command.WINDOW_CLOSE
                 && command != Command.WINDOW_TOGGLE && command != Command.LOCK_TOGGLE && command != Command.TRUNK_TOGGLE
                 && command != Command.ENGINE && command != Command.SUNROOF;
     }
@@ -83,10 +76,11 @@ final class MiHomeVoice implements VoiceAdapter {
     static boolean isSource(String packageName) { return PACKAGE.equals(packageName); }
 
     static Match match(CharSequence text, CharSequence bigText, CharSequence title) {
-        return match("GARAGE_V1", text, bigText, title);
+        return match(BrandConfig.GALAXY_NAMESPACE, text, bigText, title);
     }
 
     static Match match(String namespace, CharSequence text, CharSequence bigText, CharSequence title) {
+        String activeNamespace = BrandConfig.canonicalVoiceNamespace(namespace);
         CharSequence[] values = {text, bigText, title};
         Match match = null;
         for (int index = 0; index < values.length; index++) {
@@ -95,7 +89,7 @@ final class MiHomeVoice implements VoiceAdapter {
             String textField = value.toString();
             int separator = textField.indexOf(':');
             if (separator < 0) continue;
-            String fieldNamespace = textField.substring(0, separator);
+            String fieldNamespace = BrandConfig.canonicalVoiceNamespace(textField.substring(0, separator));
             String action = textField.substring(separator + 1);
             Command command = null;
             for (Command candidate : Command.values()) {
@@ -105,11 +99,11 @@ final class MiHomeVoice implements VoiceAdapter {
                 }
             }
             if (command == null) continue;
-            if (!namespace.equals(fieldNamespace)) {
+            if (!fieldNamespace.equals(activeNamespace)) {
                 if (BrandConfig.options().stream().anyMatch(brand -> brand.namespace.equals(fieldNamespace))) return null;
                 continue;
             }
-            if (!enabled(namespace, command)) return null;
+            if (!enabled(activeNamespace, command)) return null;
             if (match == null) match = new Match(command, FIELDS[index]);
             else if (match.command() != command) return null;
         }

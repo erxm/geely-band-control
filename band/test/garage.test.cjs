@@ -397,6 +397,44 @@ test('a compact execution acknowledgment shows the result while a separate reque
   }
 })
 
+test('Galaxy allows another confirmed command while related controls are still processing', () => {
+  const link = start()
+  link.hello({ brand: 'GALAXY', features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack'] })
+  const ready = {
+    mapped: ['climate', 'heat', 'find'], available: ['climate', 'heat', 'find'],
+    controlDirections: { climate: 'open', heat: 'open' }
+  }
+  const processing = {
+    ...ready, available: ['find'], controlStates: { climate: 'loading', heat: 'loading' }
+  }
+  link.reply(ready)
+  link.page.select('climate')
+  link.reply({ ...ready, ...CLIMATE_CONFIRMATION })
+  link.page.execute()
+  link.receive({ v: 1, type: 'execute_ack', id: link.sent.at(-1).data.id, status: 'dispatched' })
+  link.reply(processing)
+
+  assert.equal(link.page.controlPending, false)
+  assert.deepEqual(Array.from(link.page.available), ['find'])
+  const requests = link.sent.length
+  link.page.select('heat')
+  assert.equal(link.sent.length, requests)
+  link.advance(1499)
+  assert.equal(link.sent.length, requests)
+  link.advance(1)
+  assert.equal(link.sent.at(-1).data.type, 'status')
+  link.reply(processing)
+
+  link.page.select('find')
+  assert.equal(link.sent.at(-1).data.action, 'find')
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+  link.reply({ ...processing, status: 'confirm', action: 'find', token: 'b'.repeat(36), message: '寻车' })
+  assert.equal(link.page.confirmTitle, '寻车')
+  link.page.execute()
+  assert.equal(link.sent.at(-1).data.type, 'execute')
+  assert.equal(link.sent.at(-1).data.action, 'find')
+})
+
 test('disconnect reconnects immediately, backs off, and clears the old confirmation', () => {
   const link = start()
   link.hello()

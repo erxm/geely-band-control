@@ -1,0 +1,68 @@
+package com.otrong.carcontrol.phone;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Tracks commands on the phone main thread while waiting for the official widget to update. */
+final class ControlDispatches<T> {
+    enum Block { NONE, FUNCTION, ALL }
+
+    private record Active<T>(T command, boolean exclusive) {}
+
+    private final Map<String, Active<T>> active = new LinkedHashMap<>();
+
+    Block block(String function, boolean exclusive) {
+        if (active.isEmpty()) return Block.NONE;
+        if (exclusive || active.values().stream().anyMatch(Active::exclusive)) return Block.ALL;
+        return active.containsKey(function) ? Block.FUNCTION : Block.NONE;
+    }
+
+    void add(String function, T command, boolean exclusive) {
+        if (block(function, exclusive) != Block.NONE) throw new IllegalStateException("Control already in flight");
+        active.put(function, new Active<>(command, exclusive));
+    }
+
+    boolean remove(String function, T command) {
+        Active<T> entry = active.get(function);
+        if (entry == null || entry.command() != command) return false;
+        active.remove(function);
+        return true;
+    }
+
+    List<T> snapshot() {
+        List<T> result = new ArrayList<>(active.size());
+        for (Active<T> entry : active.values()) result.add(entry.command());
+        return result;
+    }
+
+    void clear() { active.clear(); }
+
+    static String function(CarAction action) {
+        if (action.isWindow()) return CarAction.WINDOW_OPEN.id;
+        return switch (action) {
+            case HEAT, COOL -> CarAction.CLIMATE.id;
+            default -> action.id;
+        };
+    }
+
+    static String function(CarAction action, BrandAdapter.Control control) {
+        if (control == null) return function(action);
+        return function(action, control.target(), control.slotLabel());
+    }
+
+    static String function(CarAction action, BrandAdapter.Target target, String slotLabel) {
+        if (!action.id.startsWith("lynk_")) return function(action);
+        String category = target == null ? slotLabel : target.lynkCategory();
+        return switch (category) {
+            case "锁", "车锁", "上锁", "解锁" -> CarAction.LOCK.id;
+            case "车窗", "车窗微开", "车窗全开", "窗微开", "窗全开", "关窗" -> CarAction.WINDOW_OPEN.id;
+            case "快速升温", "快速降温", "快升温", "快降温" -> CarAction.CLIMATE.id;
+            case "寻车" -> CarAction.FIND.id;
+            case "后备箱" -> CarAction.TRUNK.id;
+            case "" -> action.id;
+            default -> category;
+        };
+    }
+}
