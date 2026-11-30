@@ -432,7 +432,7 @@ final class ActionRouter {
                                               BooleanSupplier stillInRange) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !proximity.hasConnectedKey(selected.address())) {
-            return new DispatchResult("blocked", "系统未能复核同一已配对钥匙连接");
+            return new DispatchResult("blocked", "系统未能复核已绑定车机的蓝牙连接");
         }
         GalaxyWidgets.PhoneLockCheck check = checkGalaxyProximityLock(selected, direction);
         if (check.target() == null) return new DispatchResult("blocked", check.reason());

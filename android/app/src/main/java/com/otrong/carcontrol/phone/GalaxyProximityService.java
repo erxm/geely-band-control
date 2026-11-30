@@ -285,7 +285,7 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         if (!proximity.hasConnectedKey(selected.address())) {
-            waitFor(direction, "等待系统复核同一已配对钥匙连接");
+            waitFor(direction, "等待系统复核已绑定车机的蓝牙连接");
             return;
         }
         GalaxyWidgets.PhoneLockCheck check = app.actions.checkGalaxyProximityLock(selected, direction);

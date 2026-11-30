@@ -1592,42 +1592,34 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!hasGalaxyProximityPermissions(() -> checkGalaxyKeyBinding(review))) return;
-        GalaxyProximity.KeyConnections connections = review.proximity().keyConnections();
-        List<GalaxyProximity.PairedKey> keys = connections.keys();
-        if (keys.isEmpty()) {
-            AlertDialog.Builder help = dialogs.builder().setTitle("未检测到可绑定的钥匙")
-                    .setMessage(connections.state().detail)
-                    .setNegativeButton("返回", null)
-                    .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
-            if (connections.canOpenGalaxy()) {
-                help.setNeutralButton("打开银河 App", (dialog, which) -> {
-                    if (isCurrentGalaxyKeyReview(review) && openGalaxyApp()) {
-                        pendingGalaxyKeyReturn = new GalaxyKeyBindingReturn(review,
-                                SystemClock.elapsedRealtime() + GALAXY_KEY_RETURN_TIMEOUT_MS);
-                    }
-                });
-            }
-            help.show();
+        GalaxyProximity.KeyCandidate candidate = review.proximity().findKeyCandidate();
+        if (candidate.peer() != null) {
+            confirmGalaxyKeyBinding(review, candidate.peer());
             return;
         }
-        if (keys.size() == 1) {
-            confirmGalaxyKeyBinding(review, keys.get(0));
-            return;
+        AlertDialog.Builder help = dialogs.builder().setTitle("暂无法绑定钥匙")
+                .setMessage(candidate.state().detail)
+                .setNegativeButton("返回", null)
+                .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
+        if (candidate.state().canOpenGalaxy()) {
+            help.setNeutralButton("打开银河 App", (dialog, which) -> {
+                if (isCurrentGalaxyKeyReview(review) && openGalaxyApp()) {
+                    pendingGalaxyKeyReturn = new GalaxyKeyBindingReturn(review,
+                            SystemClock.elapsedRealtime() + GALAXY_KEY_RETURN_TIMEOUT_MS);
+                }
+            });
         }
-        String[] devices = keys.stream().map(GalaxyProximity.PairedKey::label).toArray(String[]::new);
-        dialogs.builder().setTitle("选择已在银河 App 核对的钥匙")
-                .setItems(devices, (dialog, index) -> confirmGalaxyKeyBinding(review, keys.get(index)))
-                .setNegativeButton("返回", null).show();
+        help.show();
     }
 
-    private void confirmGalaxyKeyBinding(GalaxyKeyBindingReview review, GalaxyProximity.PairedKey key) {
+    private void confirmGalaxyKeyBinding(GalaxyKeyBindingReview review, GalaxyKeyPeer key) {
         dialogs.builder().setTitle("确认是同一辆车")
-                .setMessage("请确认「" + key.label() + "」是当前银河小组件里那辆车的钥匙。"
+                .setMessage("请确认「" + key.label() + "」对应当前银河小组件里的车辆。"
                         + "无法确认设备归属时请取消。试测期间请保持当前账号下的单车配置。"
                         + (review.previousBinding() != null ? "重新绑定后需要重新开启自动动作。" : ""))
                 .setNegativeButton("取消", null).setPositiveButton("确认绑定", (dialog, which) -> {
                     if (isCurrentGalaxyKeyReview(review)) {
-                        Toast.makeText(this, review.proximity().bind(key, review.cardId(), review.signature()),
+                        Toast.makeText(this, review.proximity().bind(key.address(), review.cardId(), review.signature()),
                                 Toast.LENGTH_LONG).show();
                     } else {
                         toast("车辆卡片或授权已变化，请重新核对绑定");

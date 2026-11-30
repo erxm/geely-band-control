@@ -13,7 +13,7 @@ import android.os.Build;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Owner-selected card and paired device for the single-car trial, with no automatic restarts. */
+/** Owner-confirmed card and vehicle address for the single-car trial, with no automatic restarts. */
 final class GalaxyProximity {
     private static final String CARD = "galaxyProximity.card";
     private static final String SIGNATURE = "galaxyProximity.signature";
@@ -23,7 +23,6 @@ final class GalaxyProximity {
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
-    record PairedKey(String address, String label) {}
 
     enum KeyConnectionState {
         READY(""),
@@ -31,21 +30,25 @@ final class GalaxyProximity {
         BLUETOOTH_OFF("手机蓝牙已关闭。开启后重新检测。"),
         UNAVAILABLE("暂时无法读取 Android 蓝牙连接。请重新检测。"),
         NO_GATT_CONNECTION("Android 暂未报告已连接的蓝牙设备。如果银河已显示钥匙连接，请重新检测。"),
-        NOT_PAIRED("Android 看到了蓝牙连接，但没有可用的系统已配对设备。请核对目标车钥匙与系统配对状态。"),
-        NO_USABLE_ADDRESS("Android 看到了已配对的蓝牙连接，但没有可用的设备地址。请重新检测。");
+        NO_RECOGNIZED_VEHICLE("Android 有蓝牙连接，但暂未识别到吉利车机。请核对目标车钥匙连接后重新检测。"),
+        MULTIPLE_VEHICLES("检测到多台吉利车机，请仅连接目标车钥匙后重新检测。"),
+        NO_USABLE_ADDRESS("Android 有蓝牙连接，但未提供可用的设备地址。请重新检测。");
 
         final String detail;
 
         KeyConnectionState(String detail) { this.detail = detail; }
-    }
-
-    record KeyConnections(KeyConnectionState state, List<PairedKey> keys) {
-        KeyConnections(KeyConnectionState state) { this(state, List.of()); }
 
         boolean canOpenGalaxy() {
-            return state == KeyConnectionState.NO_GATT_CONNECTION || state == KeyConnectionState.NOT_PAIRED
-                    || state == KeyConnectionState.NO_USABLE_ADDRESS;
+            return this == NO_GATT_CONNECTION || this == NO_RECOGNIZED_VEHICLE || this == NO_USABLE_ADDRESS;
         }
+    }
+
+    record KeyCandidate(KeyConnectionState state, GalaxyKeyPeer peer) {
+        KeyCandidate(KeyConnectionState state) { this(state, null); }
+    }
+
+    private record KeyConnections(KeyConnectionState state, List<GalaxyKeyPeer> peers) {
+        KeyConnections(KeyConnectionState state) { this(state, List.of()); }
     }
 
     private final GarageApp app;
@@ -101,7 +104,7 @@ final class GalaxyProximity {
 
     void onOtherLockAction() { revision++; }
 
-    String bind(PairedKey key, int reviewedCardId, String reviewedSignature) {
+    String bind(String reviewedAddress, int reviewedCardId, String reviewedSignature) {
         if (!app.phoneVisible() || app.brand != BrandConfig.GALAXY || !app.isArmed()) {
             return "请在手机确认目标车辆并开启允许车控";
         }
@@ -109,13 +112,16 @@ final class GalaxyProximity {
         String signature = app.widgets.galaxyKeyCardSignature();
         if (card == null || signature.isEmpty()) return "请刷新能显示车辆图的银河官方卡片";
         if (card.id != reviewedCardId || !signature.equals(reviewedSignature)) return "车辆卡片已变化，请重新核对绑定";
-        if (!hasConnectedKey(key.address())) return "系统当前无法复核所选钥匙，请返回后重新检测";
+        KeyCandidate candidate = findKeyCandidate();
+        if (candidate.peer() == null) return candidate.state().detail;
+        String address = candidate.peer().address();
+        if (!address.equals(reviewedAddress)) return "车机连接已变化，请重新核对绑定";
         stop();
-        binding = new Binding(card.id, signature, key.address());
-        prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, key.address())
+        binding = new Binding(card.id, signature, address);
+        prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).apply();
         revision++;
-        app.note("银河自动车锁已绑定", "本地单车小组件与系统已配对钥匙已关联", false);
+        app.note("银河自动车锁已绑定", "已关联官方卡片与用户核对的车机蓝牙地址", false);
         return "绑定完成，选择要试用的自动动作";
     }
 
@@ -180,8 +186,19 @@ final class GalaxyProximity {
         }
     }
 
+    KeyCandidate findKeyCandidate() {
+        KeyConnections connections = readKeyConnections();
+        if (connections.state() != KeyConnectionState.READY) return new KeyCandidate(connections.state());
+        List<GalaxyKeyPeer> vehicles = GalaxyKeyPeer.vehicleCandidates(connections.peers());
+        return switch (vehicles.size()) {
+            case 0 -> new KeyCandidate(KeyConnectionState.NO_RECOGNIZED_VEHICLE);
+            case 1 -> new KeyCandidate(KeyConnectionState.READY, vehicles.get(0));
+            default -> new KeyCandidate(KeyConnectionState.MULTIPLE_VEHICLES);
+        };
+    }
+
     @SuppressLint("MissingPermission")
-    KeyConnections keyConnections() {
+    private KeyConnections readKeyConnections() {
         if (!supported()) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
         if (GalaxyKeyScan.missingPermissions(app).length != 0) {
             return new KeyConnections(KeyConnectionState.PERMISSION_REQUIRED);
@@ -192,21 +209,17 @@ final class GalaxyProximity {
             BluetoothAdapter adapter = manager.getAdapter();
             if (adapter == null) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
             if (!adapter.isEnabled()) return new KeyConnections(KeyConnectionState.BLUETOOTH_OFF);
-            List<BluetoothDevice> connected = manager.getConnectedDevices(BluetoothProfile.GATT);
+            List<BluetoothDevice> connected = new ArrayList<>(manager.getConnectedDevices(BluetoothProfile.GATT));
+            connected.addAll(manager.getConnectedDevices(BluetoothProfile.GATT_SERVER));
             if (connected.isEmpty()) return new KeyConnections(KeyConnectionState.NO_GATT_CONNECTION);
-            List<PairedKey> result = new ArrayList<>();
-            boolean hasBondedDevice = false;
+            List<GalaxyKeyPeer> peers = new ArrayList<>();
             for (BluetoothDevice device : connected) {
-                if (device.getBondState() != BluetoothDevice.BOND_BONDED) continue;
-                hasBondedDevice = true;
                 String address = device.getAddress();
                 if (!BluetoothAdapter.checkBluetoothAddress(address)) continue;
-                String name = device.getName();
-                String label = name == null || name.trim().isEmpty() ? "未命名的已配对设备" : name;
-                result.add(new PairedKey(address, label + " · 尾号 " + address.substring(address.length() - 5)));
+                peers.add(new GalaxyKeyPeer(address, device.getName(), device.getType() == BluetoothDevice.DEVICE_TYPE_LE));
             }
-            if (!result.isEmpty()) return new KeyConnections(KeyConnectionState.READY, List.copyOf(result));
-            return new KeyConnections(hasBondedDevice ? KeyConnectionState.NO_USABLE_ADDRESS : KeyConnectionState.NOT_PAIRED);
+            return peers.isEmpty() ? new KeyConnections(KeyConnectionState.NO_USABLE_ADDRESS)
+                    : new KeyConnections(KeyConnectionState.READY, peers);
         } catch (SecurityException denied) {
             return new KeyConnections(KeyConnectionState.PERMISSION_REQUIRED);
         } catch (IllegalStateException unavailable) {
@@ -215,6 +228,6 @@ final class GalaxyProximity {
     }
 
     boolean hasConnectedKey(String address) {
-        return keyConnections().keys().stream().anyMatch(key -> key.address().equals(address));
+        return GalaxyKeyPeer.hasConnectedAddress(readKeyConnections().peers(), address);
     }
 }
