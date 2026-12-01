@@ -113,6 +113,7 @@ test('square single screen renders the larger car, number-only range and every m
   }
   const link = start(fixture)
   const square = () => shellElements(link, 'flatSingleShell')
+  const lockTile = () => square().find(node => node.classes.includes('square-tile'))
   const theme = { themeId: 'coast', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
   const status = { vehicleName: '银河星耀 8',
     vehicle: { totalKm: 682, electricKm: 114, fuelKm: 568, electricPercent: 72, fuelPercent: 63,
@@ -162,8 +163,21 @@ test('square single screen renders the larger car, number-only range and every m
   square().find(node => node.classes.includes('square-refresh')).events.click({})
   link.reply({ ...status, theme, mapped, available: mapped })
   assert.deepEqual(labels(), Array(4).fill('#152c3c'))
-  link.page.receiveTheme({ ...theme, variant: 'night' })
+  assert.ok(square().some(node => node.text === '解锁'))
+  assert.ok(!lockTile().classes.includes('square-key-day'))
+  const night = { ...theme, variant: 'night' }
+  link.page.receiveTheme(night)
   assert.deepEqual(labels(), Array(4).fill('#f2f7fa'))
+  assert.ok(!lockTile().classes.includes('square-key'))
+  square().find(node => node.classes.includes('square-refresh')).events.click({})
+  link.reply({
+    ...status, theme: night, mapped, available: mapped,
+    controlDirections: { ...status.controlDirections, lock: 'lock' }
+  })
+  assert.ok(square().some(node => node.text === '上锁'))
+  assert.ok(lockTile().classes.includes('square-key'))
+  link.page.receiveTheme(theme)
+  assert.ok(lockTile().classes.includes('square-key-day'))
   square().find(node => node.classes.includes('square-settings')).events.click({})
   assert.equal(link.page.settingsOpen, true)
   assert.ok(shellElements(link, 'settingsScroll').some(node =>
