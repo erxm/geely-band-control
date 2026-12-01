@@ -125,6 +125,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private LinearLayout startupScreen;
     private TextView startupMessage;
     private TextView startupRetry;
+    private TextView startupSettings;
     private boolean vehicleReady;
     private boolean vehicleReceived;
     private boolean vehicleWaitExpired;
@@ -1590,6 +1591,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     : linked ? "暂无车况"
                     : !connectionError.isEmpty() ? connectionError : "未收到手机车况");
             startupRetry.setVisibility(unavailable && compatibilityNotice.isEmpty() ? View.VISIBLE : View.GONE);
+            startupSettings.setVisibility(unavailable || !compatibilityNotice.isEmpty() ? View.VISIBLE : View.GONE);
         }
         if (showConfirm) {
             confirmTitleView.setText(confirmTitle);
@@ -1886,6 +1888,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         classicRootBackground = root.getBackground();
 
         homeShell = new FrameLayout(this);
+        homeShell.setVisibility(View.GONE);
         themeBackdrop = new ImageView(this);
         themeBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
         themeBackdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -2103,11 +2106,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         startupScreen.addView(startupMessage, new LinearLayout.LayoutParams(-1, -2));
 
         startupRetry = actionButton("重试", META, INK, false, view -> retryVehicle());
-        TextView settings = actionButton("设置", META, INK, false, view -> {
+        startupSettings = actionButton("设置", META, INK, false, view -> {
             settingsOpen = true;
             renderScreens();
         });
-        for (TextView button : List.of(startupRetry, settings)) {
+        for (TextView button : List.of(startupRetry, startupSettings)) {
+            button.setVisibility(View.GONE);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(u(112, 104), u(38, 40));
             params.topMargin = r(8);
             startupScreen.addView(button, params);
