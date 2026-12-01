@@ -3,7 +3,7 @@
     <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
       <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '正在载入' : homeStatusMessage }}</text>
       <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
-      <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
     </div>
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">

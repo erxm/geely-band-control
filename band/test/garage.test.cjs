@@ -102,6 +102,7 @@ function walk(nodes) {
 function assertStartup(link) {
   const nodes = walk([link.render()])
   assert.ok(nodes.some(node => node.text === '正在载入'))
+  assert.ok(nodes.every(node => node.text !== '设置' && node.text !== '重试'))
   assert.ok(nodes.every(node => !['homeScroll', 'watchSwiper', 'flatSingleShell', 'circleSingleShell'].includes(node.id)))
   assert.ok(nodes.every(node => !node.classes.some(name => name.includes('skeleton'))))
 }
@@ -1064,8 +1065,10 @@ test('round RPK restores single-page mode on reopen even when storage responds a
   }
   const reopened = start(fixture)
   reopened.advance(400)
-  assert.equal(reopened.page.homeLayoutReady, true)
+  assert.equal(reopened.page.homeLayoutReady, false)
+  assertStartup(reopened)
   restoreDisplay()
+  assert.equal(reopened.page.homeLayoutReady, true)
   assert.equal(reopened.page.useTwoPageShell, false)
   assert.equal(reopened.page.twoPageChecked, false)
   reopened.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 5 } })
@@ -1173,6 +1176,78 @@ test('startup waits for the saved tall-screen mode before exposing the home layo
   assert.equal(link.page.total, '298')
   assert.equal(link.page.useTwoPageShell, true)
   assert.match(link.page.displayRows[0].first.watchCellStyle, /watch-cell-rect-short/)
+})
+
+test('a late screen profile and saved mode never reveal a provisional home layout', () => {
+  const values = new Map([
+    ['vehicle-snapshot', JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 })],
+    ['rect-two-page', JSON.stringify({ twoPage: false, revision: 3, pending: false })]
+  ])
+  const fixture = hapticsFixture(values)
+  let resolveDevice
+  let resolveDisplay
+  fixture.native['@app-module/system.device'] = { getInfo: ({ success }) => { resolveDevice = success } }
+  const storage = fixture.native['@app-module/system.storage']
+  const load = storage.get
+  storage.get = request => {
+    if (request.key === 'rect-two-page') resolveDisplay = () => load(request)
+    else load(request)
+  }
+
+  const link = start(fixture)
+  link.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 4 } })
+  link.advance(500)
+  assertStartup(link)
+  resolveDevice({ screenWidth: 336, screenHeight: 480, screenShape: 'rect' })
+  link.advance(500)
+  assertStartup(link)
+  resolveDisplay()
+
+  assert.equal(link.page.homePhase, 'ready')
+  assert.equal(link.page.watchPage, 0)
+  assert.ok(shellElements(link, 'watchSwiper').some(node => node.text === '320'))
+  assert.ok(walk([link.render()]).every(node => node.id !== 'flatSingleShell'))
+})
+
+test('cached vehicle waits for phone layout on entry and falls back to the saved mode offline', () => {
+  const fixture = hapticsFixture(new Map([
+    ['vehicle-snapshot', JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 })],
+    ['rect-two-page', JSON.stringify({ twoPage: false, revision: 2, pending: false })]
+  ]))
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }) }
+  }
+  const link = start(fixture)
+  link.advance(700)
+  assertStartup(link)
+  link.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 3 } })
+  assert.ok(shellElements(link, 'watchSwiper').length)
+  assert.equal(JSON.parse(fixture.values.get('rect-two-page')).twoPage, true)
+
+  link.page.onHide()
+  fixture.alreadyOpen = false
+  link.page.onShow()
+  link.advance(100)
+  assertStartup(link)
+  link.advance(3200)
+  assert.ok(shellElements(link, 'watchSwiper').length)
+  assert.ok(walk([link.render()]).every(node => node.id !== 'flatSingleShell'))
+})
+
+test('a connected band keeps waiting when its first status still carries the layout', () => {
+  const fixture = hapticsFixture(new Map([
+    ['vehicle-snapshot', JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 })],
+    ['rect-two-page', JSON.stringify({ twoPage: false, revision: 2, pending: false })]
+  ]))
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }) }
+  }
+  const link = start(fixture)
+  link.hello({ features: ['band_display'] })
+  link.advance(4500)
+  assertStartup(link)
+  link.reply({ bandDisplay: { twoPage: true, revision: 3 }, vehicle: { totalKm: 321 } })
+  assert.ok(shellElements(link, 'watchSwiper').some(node => node.text === '321'))
 })
 
 test('phone and rectangular band synchronize display choices without replacing a newer phone change', () => {

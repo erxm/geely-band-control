@@ -113,6 +113,18 @@ test('Lite waits for vehicle data and accepts a zero reading after retry', () =>
   assert.equal(link.page.homePhase, 'ready')
 })
 
+test('Lite waits for the phone layout before showing cached data', () => {
+  const link = startLite({ stored: {
+    'vehicle-snapshot': JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 }),
+    'rect-two-page': JSON.stringify({ twoPage: false, revision: 2, pending: false })
+  } })
+  link.advance(700)
+  assert.equal(link.page.homePhase, 'loading')
+  link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+  assert.equal(link.page.homePhase, 'ready')
+  assert.equal(link.page.useTwoPageShell, true)
+})
+
 test('Lite acknowledges the applied palette without requesting theme images', () => {
   const link = startLite()
   const token = '00000000-0000-0000-0000-000000000001'

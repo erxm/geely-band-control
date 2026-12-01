@@ -53,8 +53,14 @@ const STATUS_WAIT_MS = 11000
 const REFRESH_WAIT_MS = 14000
 const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
+const STARTUP_ASSET_WAIT_MS = 450
+const STARTUP_DISPLAY_WAIT_MS = 3200
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
+function validBandDisplay(value) {
+  return value && typeof value.twoPage === 'boolean' && isNonNegativeInt(value.revision)
+}
+
 function assetRequest(type) {
   return type === 'car_image' || type === 'control_icon' || type === THEME_ASSET
 }
@@ -310,6 +316,7 @@ export function createGaragePage(options = {}) {
     watchControlsUi: watchControlsClasses(INITIAL_LAYOUT),
     watchPage: 0,
     homeLayoutReady: false,
+    startupBandDisplayReady: false,
     circleTwoPageLoaded: false,
     carImageChecked: false,
     vehicleReady: false,
@@ -394,8 +401,10 @@ export function createGaragePage(options = {}) {
     homePhase() {
       if (this.compatibilityNotice) return 'unavailable'
       if (this.vehicleReady) {
-        const imageReady = !this.showRoundSingle || this.carImageChecked || this.hasRealCarImage || this.vehicleWaitExpired
-        return this.homeLayoutReady && imageReady ? 'ready' : 'loading'
+        const roundSingle = this.layoutProfile === 'circle' && !this.circleTwoPage
+        const imageReady = !roundSingle || this.carImageChecked || this.hasRealCarImage || this.vehicleWaitExpired
+        const displayReady = !this.canSyncBandDisplay() || this.startupBandDisplayReady
+        return this.homeLayoutReady && imageReady && displayReady ? 'ready' : 'loading'
       }
       return this.vehicleReceived || this.vehicleWaitExpired ? 'unavailable' : 'loading'
     },
@@ -557,6 +566,7 @@ export function createGaragePage(options = {}) {
     this.autoExitTimer = null
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
+    this.startupDisplayTimer = null
     this.circleDisplayLoading = false
     this.displayRevision = 0
     this.displayPending = false
@@ -585,10 +595,11 @@ export function createGaragePage(options = {}) {
     this.layoutDetected = false
     this.layoutResolved = false
     this.shortRect = false
-    this.layoutReadyTimer = LITE ? null : setTimeout(() => {
-      this.homeLayoutReady = true
-      this.scheduleFocusActive()
-    }, 450)
+    this.layoutAssetsExpired = false
+    this.layoutReadyTimer = setTimeout(() => {
+      this.layoutAssetsExpired = true
+      this.updateHomeLayoutReady()
+    }, STARTUP_ASSET_WAIT_MS)
     this.localTheme = CLASSIC_THEME
     this.phoneTheme = CLASSIC_THEME
     this.themeSync = null
@@ -724,8 +735,8 @@ export function createGaragePage(options = {}) {
     this.layoutDetected = true
     detectDeviceProfile((profile, watchHomeSize, shortRect) => {
       if (this.destroyed) return
-      this.applyLayoutProfile(profile, watchHomeSize, shortRect)
       this.layoutResolved = true
+      this.applyLayoutProfile(profile, watchHomeSize, shortRect)
       this.updateHomeLayoutReady()
     })
   },
@@ -765,7 +776,7 @@ export function createGaragePage(options = {}) {
   },
 
   updateHomeLayoutReady() {
-    if (!this.layoutResolved || !this.snapshotChecked || !this.carImageChecked) return
+    if (!this.layoutResolved || (!(this.snapshotChecked && this.carImageChecked) && !this.layoutAssetsExpired)) return
     if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) return
     if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) return
     clearTimeout(this.layoutReadyTimer)
@@ -827,6 +838,15 @@ export function createGaragePage(options = {}) {
     }
     this.clearAutoExit()
     this.visible = true
+    this.startupBandDisplayReady = false
+    clearTimeout(this.startupDisplayTimer)
+    this.startupDisplayTimer = setTimeout(() => {
+      if (this.linkOpenState === 1 && this.pending) {
+        this.startupDisplayTimer = setTimeout(() => this.finishStartupDisplay(), STATUS_WAIT_MS - STARTUP_DISPLAY_WAIT_MS)
+      } else {
+        this.finishStartupDisplay()
+      }
+    }, STARTUP_DISPLAY_WAIT_MS)
     if (!this.compatibilityNotice && (!this.vehicleReady || this.homePhase === 'loading')) {
       this.vehicleReceived = false
       this.waitForVehicle()
@@ -856,7 +876,6 @@ export function createGaragePage(options = {}) {
       if (!LITE) this.loadEventLog()
       this.loadHapticsSetting()
       this.loadAutoExitSetting()
-      this.loadRectTwoPageSetting()
       this.syncStatus()
     }, 100)
   },
@@ -1378,7 +1397,7 @@ export function createGaragePage(options = {}) {
       if (deferred) this.receiveBandDisplay(deferred)
       this.updateHomeLayoutReady()
     }
-    this.rectDisplayTimer = setTimeout(() => loaded(''), 300)
+    this.rectDisplayTimer = setTimeout(() => loaded(''), STARTUP_DISPLAY_WAIT_MS)
     try {
       const storage = this.eventStorage || require('@system.storage')
       storage.get({ key: RECT_TWO_PAGE_KEY, success: loaded, fail: () => loaded('') })
@@ -1404,7 +1423,6 @@ export function createGaragePage(options = {}) {
   loadCircleTwoPageSetting() {
     if (this.circleTwoPageLoaded || this.circleDisplayLoading) return
     this.circleDisplayLoading = true
-    // The home layout timeout only affects rendering. A late read can still restore the choice.
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
       this.applyCircleTwoPage(value !== 'off')
@@ -1466,10 +1484,18 @@ export function createGaragePage(options = {}) {
     this.storeTheme(RECT_TWO_PAGE_KEY, { twoPage: this.rectTwoPage, revision: this.displayRevision, pending: this.displayPending })
   },
 
+  finishStartupDisplay() {
+    clearTimeout(this.startupDisplayTimer)
+    this.startupDisplayTimer = null
+    if (this.startupBandDisplayReady) return
+    const previousHomePhase = this.homePhase
+    this.startupBandDisplayReady = true
+    if (this.homePhase !== previousHomePhase) this.scheduleFocusActive()
+  },
+
   receiveBandDisplay(value, sent) {
-    if ((!LITE && !this.canSyncBandDisplay())
-        || !value || typeof value.twoPage !== 'boolean' || !isNonNegativeInt(value.revision)) return
-    if (!this.rectTwoPageLoaded) {
+    if (!validBandDisplay(value) || (this.layoutResolved && !this.canSyncBandDisplay())) return
+    if (!this.layoutResolved || !this.rectTwoPageLoaded) {
       this.deferredDisplay = value
       return
     }
@@ -1543,6 +1569,8 @@ export function createGaragePage(options = {}) {
   stopSession() {
     this.clearControlsPull()
     this.clearVehicleWait()
+    clearTimeout(this.startupDisplayTimer)
+    this.startupDisplayTimer = null
     clearTimeout(this.focusTimer)
     this.focusTimer = null
     clearTimeout(this.themeTimer)
@@ -1722,6 +1750,8 @@ export function createGaragePage(options = {}) {
         this.showToast(this.compatibilityNotice)
         return
       }
+      this.receiveBandDisplay(reply.bandDisplay)
+      if (validBandDisplay(reply.bandDisplay) || !this.features.includes(BAND_DISPLAY_FEATURE)) this.finishStartupDisplay()
       this.receiveTheme(reply.theme)
       this.receiveHaptics(reply.haptics)
     }
@@ -2099,7 +2129,6 @@ export function createGaragePage(options = {}) {
       if (reply.type === 'hello-reply' && typeof reply.v === 'number' && typeof reply.protocol === 'number') {
         this.recordEvent('recv', request, 'hello-reply')
         this.applyBrand(reply.brand)
-        this.receiveBandDisplay(reply.bandDisplay)
         this.finishHello(reply)
       }
       return
@@ -2238,7 +2267,8 @@ export function createGaragePage(options = {}) {
     const previousHomePhase = this.homePhase
     this.showVehicle(vehicle)
     this.vehicleReceived = true
-    if (this.homePhase !== 'loading') this.clearVehicleWait()
+    this.finishStartupDisplay()
+    if (this.homePhase === 'ready') this.clearVehicleWait()
     if (this.homePhase !== previousHomePhase) this.scheduleFocusActive()
     if (this.mode === 'live') {
       const snapshot = vehicle.updatedAt > 0
