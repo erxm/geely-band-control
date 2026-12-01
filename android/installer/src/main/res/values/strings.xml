@@ -119,6 +119,10 @@
     <string name="watch_port">无线调试首页连接端口</string>
     <string name="stop">停止当前操作</string>
     <string name="open_health">打开小米运动健康</string>
+    <string name="health_unavailable">手机上未找到小米运动健康。</string>
+    <string name="wearable_install_complete">穿戴应用安装成功</string>
+    <string name="wearable_install_connection_guide">请打开小米运动健康，确认刚安装应用的设备已连接。连接后，在穿戴设备上打开腕上车控并刷新车况。</string>
+    <string name="wearable_open_health_later">稍后</string>
     <string name="open_companion">打开口袋车控</string>
     <string name="asset_error">内置安装包清单不可用，请重新安装助手。</string>
     <string name="band_confirmed">手环已确认安装。打开小米运动健康恢复连接，再在手环上打开腕上车控并刷新车况。</string>

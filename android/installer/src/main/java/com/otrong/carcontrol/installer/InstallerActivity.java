@@ -1192,7 +1192,18 @@ public final class InstallerActivity extends Activity {
     }
 
     private void openMiFitness() {
-        launch(HEALTH_PACKAGES, "手机上未找到小米运动健康。");
+        launch(HEALTH_PACKAGES, getString(R.string.health_unavailable));
+    }
+
+    private void showWearableInstallComplete(String statusMessage) {
+        setStatus(statusMessage);
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle(R.string.wearable_install_complete)
+                .setMessage(R.string.wearable_install_connection_guide)
+                .setPositiveButton(R.string.open_health, (dialog, which) -> launch(HEALTH_PACKAGES,
+                        statusMessage + "\n" + getString(R.string.health_unavailable)))
+                .setNegativeButton(R.string.wearable_open_health_later, null)
+                .show();
     }
 
     private void installBand(InstallPackages.Selected selected, boolean oneTap) {
@@ -1228,13 +1239,19 @@ public final class InstallerActivity extends Activity {
                             .putString("bandVersionName:" + session.address, selected.version());
                 }
                 settings.apply();
-                return getString(packageLabel(target)) + " · " + selected.label() + "\n"
-                        + getString(result == BandProtocol.Result.CONFIRMED ? R.string.band_confirmed : R.string.band_sent);
+                return result;
             } catch (Exception failure) {
                 session.trace.failure("install.operation_failed", failure);
                 throw failure;
             }
-        }, this::setStatus, ignored -> {}, failure -> {
+        }, result -> {
+            String label = getString(packageLabel(target)) + " · " + selected.label() + "\n";
+            if (result == BandProtocol.Result.CONFIRMED) {
+                showWearableInstallComplete(label + getString(R.string.band_confirmed));
+            } else {
+                setStatus(label + getString(R.string.band_sent));
+            }
+        }, ignored -> {}, failure -> {
             if (failure instanceof BandProtocol.InstallRejected) {
                 showBandInstallRejected(failureMessage(failure, "手环拒绝安装。"));
             } else {
@@ -1659,7 +1676,7 @@ public final class InstallerActivity extends Activity {
                         }
                     }, outcome -> {
                         acceptWatchVersion(endpoint, outcome.version() != null, outcome.version());
-                        setStatus(outcome.message());
+                        showWearableInstallComplete(outcome.message());
                     }, ignored -> {}, failure -> {
                         watchSettings.setVisibility(View.VISIBLE);
                         setStatus(failureMessage(failure,
