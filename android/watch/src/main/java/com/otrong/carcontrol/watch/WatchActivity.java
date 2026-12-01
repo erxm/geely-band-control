@@ -42,6 +42,7 @@ import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeEditor;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.appearance.WearThemeSync;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -171,6 +172,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private ThemeConfig localTheme = ThemeConfig.CLASSIC;
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC;
     private final WatchThemeTransfer onlineThemeTransfer = new WatchThemeTransfer(this);
+    private OnlineTheme offeredOnlineTheme;
+    private String offeredThemeToken = "";
     private int themeChunksSinceStatus;
     private static final String THEME_ASSET = WatchThemeTransfer.REQUEST;
     private ThemeConfig.Variant themeVariant;
@@ -600,6 +603,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if ("status".equals(type) && supportsRequest("control_icon")) {
                 request.put("themeDay", themeStyles.isDay());
             }
+            if ("status".equals(type) && features != null && features.contains(WearThemeSync.FEATURE)) {
+                request.put(WearThemeSync.FIELD, themeSyncReport().json());
+            }
             if ("prepare".equals(type)) request.put("brand", brand);
             if ("execute".equals(type) && features != null && features.contains(WatchProtocol.COMPACT_EXECUTE_ACK)) {
                 request.put("compactAck", true);
@@ -609,7 +615,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if (pending != req) return;
                 recordEvent("send_failed", req, "");
                 if ("hello".equals(type)) finishHello(null);
-                else if (assetRequest(type)) {
+                else if (THEME_ASSET.equals(type)) {
+                    retryThemeChunk();
+                } else if (assetRequest(type)) {
                     failAssetSync(type);
                 } else disconnect("发送失败，请检查蓝牙连接", "send_failed", req);
             });
@@ -624,6 +632,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         recordEvent("timeout", req, "");
         if ("hello".equals(req.type())) {
             finishHello(null);
+        } else if (THEME_ASSET.equals(req.type())) {
+            retryThemeChunk();
         } else if (assetRequest(req.type())) {
             failAssetSync(req.type());
         } else {
@@ -678,6 +688,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if (completed != null) {
                     onlineThemeTransfer.clear();
                     savePhoneTheme(completed);
+                    reportThemeSoon();
+                    return;
                 }
                 if (++themeChunksSinceStatus >= 12) syncStatus();
                 else continueAssetSync();
@@ -770,6 +782,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         recordEvent("recv", request, "");
         reconnectAttempt = 0;
         applyBrand(reply.optString("brand"));
+        WearThemeSync.Report previousThemeReport = themeSyncReport();
         receiveTheme(reply);
         boolean firstReply = !linked || !mode.equals(replyMode);
         clearPending();
@@ -902,6 +915,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         syncActionIconMetadata(reply.optJSONObject("actionIcons"));
         boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type());
         if (statusReply && !controlPending && confirmTitle.isEmpty()) {
+            var report = themeSyncReport();
+            if (features != null && features.contains(WearThemeSync.FEATURE)
+                    && report.phase() != WearThemeSync.Phase.SYNCING && !report.equals(previousThemeReport)) {
+                syncStatus();
+                return;
+            }
             themeChunksSinceStatus = 0;
             String imgHash = reply.optString("carImageHash");
             int imgChunks = reply.optInt("carImageChunks", 0);
@@ -1112,9 +1131,24 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void failAssetSync(String type) {
         clearPending();
         if ("car_image".equals(type)) resetImageSync();
-        else if (THEME_ASSET.equals(type)) onlineThemeTransfer.clear();
+        else if (THEME_ASSET.equals(type)) {
+            onlineThemeTransfer.fail();
+            reportThemeSoon();
+            return;
+        }
         else resetIconSync();
         continueAssetSync();
+    }
+
+    private void retryThemeChunk() {
+        clearPending();
+        if (onlineThemeTransfer.retryChunk()) syncStatus();
+        else reportThemeSoon();
+    }
+
+    private void reportThemeSoon() {
+        if (features != null && features.contains(WearThemeSync.FEATURE)) syncStatus();
+        else continueAssetSync();
     }
 
     private void loadCachedControlIcons() {
@@ -2306,17 +2340,34 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         ThemeConfig received = ThemeConfig.fromJson(value);
         if (received == null) return;
         String followToken = value.optString(ThemeConfig.FOLLOW_TOKEN);
+        String retryToken = value.optString(WearThemeSync.RETRY_TOKEN);
+        offeredThemeToken = WearThemeSync.validToken(retryToken) ? retryToken : followToken;
+        offeredOnlineTheme = received.online();
+        boolean ready = received.online() == null || onlineThemeTransfer.ready(received.online());
         if (followToken.length() == 36 && !followToken.equals(prefs.getString(THEME_FOLLOW_TOKEN_KEY, ""))) {
+            if (!followPhoneTheme && !ready) savePhoneTheme(localTheme);
             followPhoneTheme = true;
             prefs.edit().putString(THEME_FOLLOW_TOKEN_KEY, followToken).putBoolean(FOLLOW_THEME_KEY, true).apply();
             themeClock.refresh();
         }
-        if (received.online() != null && !onlineThemeTransfer.ready(received.online())) {
-            if (followPhoneTheme) onlineThemeTransfer.offer(received);
+        if (!ready) {
+            if (followPhoneTheme) onlineThemeTransfer.offer(received, offeredThemeToken);
             return;
         }
         onlineThemeTransfer.clear();
         savePhoneTheme(received);
+    }
+
+    private WearThemeSync.Report themeSyncReport() {
+        WearThemeSync.Phase phase = null;
+        if (offeredOnlineTheme != null && WearThemeSync.validToken(offeredThemeToken)) {
+            if (!followPhoneTheme) phase = WearThemeSync.Phase.LOCAL;
+            else if (onlineThemeTransfer.failedFor(offeredOnlineTheme, offeredThemeToken)) phase = WearThemeSync.Phase.FAILED;
+            else if (onlineThemeTransfer.pending() || !offeredOnlineTheme.equals(phoneTheme.online())) {
+                phase = WearThemeSync.Phase.SYNCING;
+            } else phase = WearThemeSync.Phase.APPLIED;
+        }
+        return new WearThemeSync.Report(offeredThemeToken, phase);
     }
 
     private void savePhoneTheme(ThemeConfig received) {
@@ -2354,6 +2405,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             followPhoneTheme = follow;
             prefs.edit().putString(LOCAL_THEME_KEY, choice.encode()).putBoolean(FOLLOW_THEME_KEY, follow).apply();
             themeClock.refresh();
+            if (pending == null) syncStatus();
         });
     }
 

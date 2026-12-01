@@ -55,12 +55,14 @@ final class GalaxyProximity {
 
     private final GarageApp app;
     private final SharedPreferences prefs;
+    private final CarTransport transport = new BleCarTransport();
     private GalaxyUnlockProfiles unlockProfiles;
     private Binding binding;
     private long session;
     private long revision;
     private String status = "";
     private String monitoringDetails = "";
+    private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
 
     GalaxyProximity(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -88,6 +90,11 @@ final class GalaxyProximity {
     long revision() { return revision; }
     String status() { return status; }
     String monitoringDetails() { return monitoringDetails; }
+    List<CarProximityEngine.TransitionEntry> recentTransitions() { return recentTransitions; }
+
+    void updateTransitions(long id, List<CarProximityEngine.TransitionEntry> transitions) {
+        if (current(id)) recentTransitions = transitions;
+    }
 
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs);
@@ -258,32 +265,7 @@ final class GalaxyProximity {
         }
     }
 
-    @SuppressLint("MissingPermission")
     boolean hasConnectedKey(String address) {
-        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
-        if (manager == null || !BluetoothAdapter.checkBluetoothAddress(address)) return false;
-        try {
-            BluetoothAdapter adapter = manager.getAdapter();
-            if (adapter == null || !adapter.isEnabled()) return false;
-            BluetoothDevice device = adapter.getRemoteDevice(address);
-            return profileConnected(manager, device, BluetoothProfile.GATT)
-                    || profileConnected(manager, device, BluetoothProfile.GATT_SERVER);
-        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
-            return false;
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private static boolean profileConnected(BluetoothManager manager, BluetoothDevice device, int profile) {
-        try {
-            if (manager.getConnectionState(device, profile) == BluetoothProfile.STATE_CONNECTED) return true;
-        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
-            // Some devices expose one profile query while rejecting another.
-        }
-        try {
-            return manager.getConnectedDevices(profile).contains(device);
-        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
-            return false;
-        }
+        return transport.isConnected(app, address);
     }
 }

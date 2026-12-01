@@ -1,4 +1,7 @@
-param([switch]$IncludeVelaIconVariants)
+param(
+    [switch]$IncludeVelaIconVariants,
+    [switch]$FailOnSizeBudget
+)
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -49,3 +52,30 @@ if ($IncludeVelaIconVariants) {
     if ($LASTEXITCODE -ne 0) { throw 'Vela icon variant builds failed.' }
 }
 Get-ChildItem -LiteralPath $artifacts -File | Select-Object Name,Length
+
+# Artifact size budget monitoring (bytes). Warn when packages grow beyond expected thresholds.
+$sizeBudgets = [ordered]@{
+    'pocket-car-control.apk'       = 6MB
+    'wrist-car-control-watch.apk'  = 4MB
+    'wrist-car-control.rpk'        = 1536KB
+    'wrist-car-control-lite.rpk'   = 512KB
+}
+$overBudget = @()
+foreach ($name in $sizeBudgets.Keys) {
+    $file = Join-Path $artifacts $name
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    $bytes = (Get-Item -LiteralPath $file).Length
+    $limit = $sizeBudgets[$name]
+    $kb = [math]::Round($bytes / 1KB, 1)
+    $limitKb = [math]::Round($limit / 1KB, 1)
+    if ($bytes -gt $limit) {
+        $msg = "Size budget exceeded: $name is ${kb} KB (limit ${limitKb} KB)"
+        Write-Warning $msg
+        $overBudget += $msg
+    } else {
+        Write-Host ("Size budget OK: {0} = {1} KB (limit {2} KB)" -f $name, $kb, $limitKb)
+    }
+}
+if ($FailOnSizeBudget -and $overBudget.Count -gt 0) {
+    throw ("Build artifact size budget exceeded:`n" + ($overBudget -join "`n"))
+}

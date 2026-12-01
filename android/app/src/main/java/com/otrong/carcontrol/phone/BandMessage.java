@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import com.otrong.carcontrol.appearance.OnlineTheme.Asset;
 import com.otrong.carcontrol.appearance.ThemeConfig;
+import com.otrong.carcontrol.appearance.WearThemeSync;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -13,13 +14,13 @@ import java.util.regex.Pattern;
 
 record BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                    String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
-                   Boolean themeDay, ThemeAssetRequest themeAsset) {
+                   Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
                 Boolean themeDay) {
-        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null);
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null, null);
     }
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -62,7 +63,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             case "hello", "refresh": return new BandMessage(id, type, null, "", null);
             case "status": return new BandMessage(id, type, null, "", null, "", -1, "",
                     BandDisplay.parse(input.optJSONObject("bandDisplay")), false,
-                    input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null);
+                    input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null, null,
+                    WearThemeSync.parse(input.optJSONArray(WearThemeSync.FIELD)));
             case "prepare":
                 if (action == null) return null;
                 String desired = input.optString("controlDirection");
@@ -93,7 +95,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 Asset role = Asset.fromKey(input.optString("role"));
                 if (!THEME_ID.matcher(themeId).matches() || revision < 1 || role == null || chunk < 0 || chunk >= 250) return null;
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null,
-                        new ThemeAssetRequest(themeId, revision, role, chunk));
+                        new ThemeAssetRequest(themeId, revision, role, chunk), null);
             case "car_image", "control_icon":
                 String hash = input.optString("hash");
                 int index = input.optInt("index", -1);

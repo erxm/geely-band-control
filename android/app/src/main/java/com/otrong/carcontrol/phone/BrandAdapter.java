@@ -33,6 +33,26 @@ interface BrandAdapter {
             return lynkIcon == LynkWidgetIcons.Kind.TRUNK;
         }
 
+        boolean isLynkFind() {
+            return "寻车".equals(lynkCategory());
+        }
+
+        boolean isLynkEngine() {
+            return "发动机".equals(lynkCategory());
+        }
+
+        boolean isLynkSunroof() {
+            return "天窗".equals(lynkCategory());
+        }
+
+        boolean isLynkHeat() {
+            return "快速升温".equals(lynkCategory());
+        }
+
+        boolean isLynkCool() {
+            return "快速降温".equals(lynkCategory());
+        }
+
         String lynkShortLabel() {
             return lynkShortLabel(lynkCategory(), direction);
         }

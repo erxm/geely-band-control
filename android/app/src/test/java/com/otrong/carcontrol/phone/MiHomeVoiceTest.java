@@ -26,17 +26,26 @@ public final class MiHomeVoiceTest {
         }
     }
 
-    @Test public void lynkListsOnlyTestAndToggleCommands() {
-        assertEquals(4, MiHomeVoice.commands("LYNKCO_V1").length);
+    @Test public void lynkListsSupportedCommands() {
+        assertEquals(9, MiHomeVoice.commands("LYNKCO_V1").length);
         for (MiHomeVoice.Command command : MiHomeVoice.commands("LYNKCO_V1")) {
             assertEquals(command, MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null).command());
             assertNull(MiHomeVoice.action("LYNKCO_V1", command));
+        }
+        MiHomeVoice voice = new MiHomeVoice();
+        for (String code : new String[]{"LYNKCO_V1:FIND", "LYNKCO_V1:ENGINE", "LYNKCO_V1:SUNROOF",
+                "LYNKCO_V1:HEAT", "LYNKCO_V1:COOL"}) {
+            VoiceAdapter.Proposal proposal = voice.parse(BrandConfig.LYNKCO,
+                    new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, code, 60_000, code, null, null));
+            assertNotNull(proposal);
+            assertEquals(VoiceAdapter.Kind.CONTROL, proposal.kind());
+            assertNotNull(proposal.toggle());
         }
         for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{LOCK, UNLOCK, WINDOW_OPEN, WINDOW_VENT, MiHomeVoice.Command.WINDOW_CLOSE}) {
             assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
         }
         assertNull(MiHomeVoice.match("UNKNOWN", "UNKNOWN:TEST", null, null));
-        assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:LOCK", "LYNKCO_V1:ENGINE", null));
+        assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:LOCK", "LYNKCO_V1:TEST", null));
     }
 
     @Test public void acceptsOnlyTheOfficialPackage() {

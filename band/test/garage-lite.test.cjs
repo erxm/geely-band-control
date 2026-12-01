@@ -99,6 +99,17 @@ function startLite(options = {}) {
   return { page, sent, stored, pulses, advance, receive, hello, reply }
 }
 
+test('Lite acknowledges the applied palette without requesting theme images', () => {
+  const link = startLite()
+  const token = '00000000-0000-0000-0000-000000000001'
+  const theme = { themeId: 'classic', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080,
+    followToken: token, online: { id: 'preview-asset', version: 1, title: 'Preview asset' } }
+  link.hello({ features: ['refresh', 'theme_asset', 'theme_sync_status'], theme })
+  assert.deepEqual(Array.from(link.sent.at(-1).data.themeSync), [token, 'palette'])
+  assert.equal(link.page.themeNight, true)
+  assert.equal(link.sent.some(request => request.data.type === 'theme_asset'), false)
+})
+
 test('lite targets rect and capsule layouts and clamps watch shapes to rect', () => {
   const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480 } })
   assert.equal(rect.page.layoutProfile, 'rect')

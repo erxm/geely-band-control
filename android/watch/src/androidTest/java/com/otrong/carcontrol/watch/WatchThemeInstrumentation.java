@@ -35,11 +35,27 @@ public final class WatchThemeInstrumentation extends Instrumentation {
             var transfer = new WatchThemeTransfer(context);
             if (selected == null || selected.online() == null) throw new AssertionError("No online theme");
             if (transfer.ready(selected.online())) throw new AssertionError("Expected this theme to be new");
-            transfer.offer(selected);
+            String selection = "00000000-0000-0000-0000-000000000001";
+            String retry = "00000000-0000-0000-0000-000000000002";
+            transfer.offer(selected, selection);
             ThemeConfig applied = null;
             for (Asset role : new Asset[]{Asset.WATCH_DAY, Asset.WATCH_NIGHT}) {
                 var frames = fixture.getJSONObject("assets").getJSONArray(role.key());
                 for (int index = 0; index < frames.length(); index++) {
+                    if (role == Asset.WATCH_DAY && index == 1) {
+                        if (!transfer.retryChunk()) throw new AssertionError("Transient failure exhausted retries");
+                        transfer.offer(selected, selection);
+                    }
+                    if (role == Asset.WATCH_NIGHT && index == 0) {
+                        if (!transfer.retryChunk() || !transfer.retryChunk() || transfer.retryChunk()) {
+                            throw new AssertionError("Unexpected chunk retry budget");
+                        }
+                        transfer.offer(selected, selection);
+                        if (transfer.pending() || !transfer.failedFor(selected.online(), selection)) {
+                            throw new AssertionError("Same selection restarted after terminal failure");
+                        }
+                        transfer.offer(selected, retry);
+                    }
                     JSONObject request = transfer.request("qa_test");
                     if (!request.getString("role").equals(role.key()) || request.getInt("index") != index) {
                         throw new AssertionError("Watch requested the wrong asset");
@@ -60,7 +76,8 @@ public final class WatchThemeInstrumentation extends Instrumentation {
             });
             runOnMainSync(render);
             if (!render.get()) throw new AssertionError("Watch did not render the cached day/night images");
-            result.putString("stream", "\nPASS Watch transfer, persistent cache and day/night rendering for " + selected.online().id() + "\n");
+            result.putString("stream", "\nPASS Watch resume, bounded retries, persistent cache and day/night rendering for "
+                    + selected.online().id() + "\n");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", "\nFAIL " + failure + "\n");

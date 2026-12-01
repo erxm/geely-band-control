@@ -22,8 +22,8 @@ final class MiHomeVoice implements VoiceAdapter {
         DEFROST(CarAction.DEFROST),
         SENTRY(CarAction.SENTRY),
         WINDOW_CLOSE(CarAction.WINDOW_OPEN, "关窗", ControlDirection.CLOSE),
-        ENGINE(null, "发动机（待验证）", null),
-        SUNROOF(null, "天窗（待验证）", null);
+        ENGINE(null, "发动机", null),
+        SUNROOF(null, "天窗", null);
 
         final String code;
         final CarAction action;
@@ -54,7 +54,8 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         if ("LYNKCO_V1".equals(namespace)) return switch (command) {
-            case TEST, LOCK_TOGGLE, WINDOW_TOGGLE, TRUNK_TOGGLE -> true;
+            case TEST, LOCK_TOGGLE, WINDOW_TOGGLE, TRUNK_TOGGLE,
+                    FIND, ENGINE, SUNROOF, HEAT, COOL -> true;
             default -> false;
         };
         return BrandConfig.GALAXY_NAMESPACE.equals(BrandConfig.canonicalVoiceNamespace(namespace)) && command != Command.WINDOW_CLOSE
@@ -115,6 +116,11 @@ final class MiHomeVoice implements VoiceAdapter {
             case WINDOW_TOGGLE -> LynkConfirmation.WINDOW_TOGGLE;
             case LOCK_TOGGLE -> LynkConfirmation.LOCK_TOGGLE;
             case TRUNK_TOGGLE -> LynkConfirmation.TRUNK_TOGGLE;
+            case FIND -> LynkConfirmation.FIND;
+            case ENGINE -> LynkConfirmation.ENGINE;
+            case SUNROOF -> LynkConfirmation.SUNROOF;
+            case HEAT -> LynkConfirmation.HEAT;
+            case COOL -> LynkConfirmation.COOL;
             default -> null;
         };
     }
