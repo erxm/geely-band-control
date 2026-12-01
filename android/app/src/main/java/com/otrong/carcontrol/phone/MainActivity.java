@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
     private static final long GALAXY_KEY_RECHECK_DELAY_MS = 800;
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
+    private static final String GALAXY_KEY_INFO_COLLAPSED = "galaxyKeyInfoCollapsed";
     private static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
     private static final int EXPORT_DIAGNOSTICS_REQUEST = 4021;
@@ -1527,9 +1528,13 @@ public final class MainActivity extends Activity {
             return card;
         }
         LinearLayout header = row();
-        header.addView(text("蓝牙钥匙", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView title = text("蓝牙钥匙", 18, INK, true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         TextView state = text("", 12, MUTED, true);
         state.setGravity(Gravity.CENTER);
+        state.setSingleLine(true);
         state.setPadding(dp(9), dp(4), dp(9), dp(4));
         themeStyles.bind(state, (view, palette) -> {
             GradientDrawable badge = rounded(surfaceColor(CONTROL, palette), 12);
@@ -1542,15 +1547,36 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams stateBounds = new LinearLayout.LayoutParams(-2, -2);
         stateBounds.setMarginStart(dp(8));
         header.addView(state, stateBounds);
+
+        ScrollView information = new ScrollView(this);
+        information.setNestedScrollingEnabled(true);
+        information.setScrollbarFadingEnabled(false);
+        information.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        Button disclosure = button("", () -> {
+            boolean collapsed = homeDisplay.getBoolean(GALAXY_KEY_INFO_COLLAPSED, false);
+            homeDisplay.edit().putBoolean(GALAXY_KEY_INFO_COLLAPSED, !collapsed).apply();
+            information.scrollTo(0, 0);
+            galaxyKeyStatusObserver.run();
+        }, true);
+        disclosure.setSingleLine(true);
+        disclosure.setMinWidth(dp(48));
+        LinearLayout.LayoutParams disclosureBounds = new LinearLayout.LayoutParams(-2, dp(48));
+        disclosureBounds.setMarginStart(dp(4));
+        header.addView(disclosure, disclosureBounds);
         add(card, header, 0);
 
+        LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setMaxLines(2);
         keyIdentity.setEllipsize(TextUtils.TruncateAt.END);
-        add(card, keyIdentity, 6);
+        add(informationContent, keyIdentity, 0);
         TextView status = text("", 14, MUTED, false);
         status.setLineSpacing(dp(4), 1f);
-        add(card, status, 6);
+        add(informationContent, status, 6);
+        information.addView(informationContent, new ScrollView.LayoutParams(-1, -2));
+        add(card, information, 4);
+        LinearLayout.LayoutParams informationBounds = (LinearLayout.LayoutParams) information.getLayoutParams();
+        int expandedHeight = keyIdentity.getLineHeight() + status.getLineHeight() * 4 + dp(12);
 
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
@@ -1591,6 +1617,16 @@ public final class MainActivity extends Activity {
             GalaxyProximity.ScanState scan = proximity.scanState();
             state.setActivated(scan == GalaxyProximity.ScanState.BALANCED || scan == GalaxyProximity.ScanState.FAST);
             updateGalaxyText(state, bound ? scan.label : step.title);
+            boolean collapsed = bound && homeDisplay.getBoolean(GALAXY_KEY_INFO_COLLAPSED, false);
+            disclosure.setVisibility(bound ? View.VISIBLE : View.GONE);
+            updateGalaxyText(disclosure, collapsed ? "展开" : "收起");
+            disclosure.setContentDescription(collapsed ? "展开蓝牙钥匙信息" : "收起蓝牙钥匙信息");
+            int height = bound ? expandedHeight : LinearLayout.LayoutParams.WRAP_CONTENT;
+            if (informationBounds.height != height) {
+                informationBounds.height = height;
+                information.setLayoutParams(informationBounds);
+            }
+            information.setVisibility(!collapsed && (bound || !detail.isEmpty()) ? View.VISIBLE : View.GONE);
             keyIdentity.setVisibility(bound ? View.VISIBLE : View.GONE);
             if (bound) updateGalaxyText(keyIdentity, proximity.savedKeyLabel());
             updateGalaxyText(status, detail);
