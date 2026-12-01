@@ -95,8 +95,18 @@ function start(options = {}) {
     types: () => sent.map(item => item.data.type), render: () => page.template(page) }
 }
 
+function walk(nodes) {
+  return nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
+}
+
+function assertStartup(link) {
+  const nodes = walk([link.render()])
+  assert.ok(nodes.some(node => node.text === '正在载入'))
+  assert.ok(nodes.every(node => !['homeScroll', 'watchSwiper', 'flatSingleShell', 'circleSingleShell'].includes(node.id)))
+  assert.ok(nodes.every(node => !node.classes.some(name => name.includes('skeleton'))))
+}
+
 function shellElements(link, id) {
-  const walk = nodes => nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
   const shell = walk([link.render()]).find(node => node.id === id)
   assert.ok(shell, id + ' is visible')
   return walk(shell.children)
@@ -120,7 +130,7 @@ test('square single screen renders the larger car, number-only range and every m
       motion: '已驻车', updatedLabel: '10:28' },
     controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' } }
 
-  assert.equal(square().find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
+  assertStartup(link)
   link.hello({ features: ['confirm', 'cancel', 'refresh', 'theme_v1'], theme })
   for (const mapped of [
     ['lock', 'climate', 'window_vent', 'trunk'],
@@ -130,6 +140,7 @@ test('square single screen renders the larger car, number-only range and every m
     if (!link.page.pending) link.page.syncStatus()
     link.reply(reply)
     const home = square()
+    assert.equal(home.find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
     assert.ok(home.some(node => node.classes.includes('square-dot-online')))
     assert.ok(home.every(node => !['油', '电', '总续航'].includes(node.text)))
     for (const label of ['银河星耀 8', '已驻车', '682', '\u00a0km', '114\u00a0km', '568\u00a0km', '10:28']) {
@@ -197,8 +208,7 @@ test('non-square rectangular single screens use the flat dashboard and preserve 
     assert.equal(link.page.showFlatSingle, true)
     assert.equal(link.page.flatSingleTall, height === 480)
     const home = () => shellElements(link, 'flatSingleShell')
-    assert.equal(home().find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
-    assert.ok(home().some(node => node.classes.includes('flat-hero-rect')))
+    assertStartup(link)
 
     const theme = { themeId: 'coast', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
     link.hello({ features: ['confirm', 'cancel', 'refresh', 'theme_v1'], theme })
@@ -212,6 +222,8 @@ test('non-square rectangular single screens use the flat dashboard and preserve 
       if (!link.page.pending) link.page.syncStatus()
       link.reply(fixtureStatus)
       const nodes = home()
+      assert.equal(nodes.find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
+      assert.ok(nodes.some(node => node.classes.includes('flat-hero-rect')))
       assert.equal(nodes.find(node => node.classes.includes('square-model')).text, fixtureStatus.vehicleName)
       assert.ok(nodes.some(node => node.text === '698'))
       assert.ok(nodes.some(node => node.classes.includes('vehicle-motion-dot')))
@@ -245,17 +257,16 @@ function roundSingleFixture() {
   return fixture
 }
 
-test('round single screen renders an inert skeleton, then every mapped tile in the original order', () => {
+test('round single screen shows a loading message, then every mapped tile in the original order', () => {
   const vehicle = { totalKm: 641, electricKm: 124, fuelPercent: 70, motion: '已驻车', updatedLabel: '11/30 20:01' }
   for (const mapped of [
     ['lock', 'climate', 'window_vent', 'trunk'],
     ['climate', 'find', 'trunk']
   ]) {
     const link = start(roundSingleFixture())
-    const skeleton = roundElements(link)
-    assert.equal(skeleton.filter(node => node.classes.includes('round-skeleton')).length, 9)
-    assert.ok(skeleton.every(node => !node.src && !node.events?.click))
+    assertStartup(link)
     link.hello()
+    assertStartup(link)
     const status = { mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' },
       vehicleName: '吉利银河 L7', vehicle }
     link.reply(status)
@@ -290,13 +301,13 @@ test('round single screen waits for its cached image, recovers from timeout and 
   const link = start(fixture)
   link.hello()
   link.reply()
-  assert.equal(link.page.roundSinglePhase, 'unavailable')
-  assert.ok(roundElements(link).some(node => node.text === '暂无车况'))
-  roundElements(link).find(node => node.classes.includes('round-refresh')).events.click({})
+  assert.equal(link.page.homePhase, 'unavailable')
+  assert.ok(shellElements(link, 'startupScreen').some(node => node.text === '暂无车况'))
+  shellElements(link, 'startupScreen').find(node => node.text === '重试').events.click({})
   assert.equal(link.types().at(-1), 'refresh')
-  assert.equal(link.page.roundSinglePhase, 'loading')
+  assert.equal(link.page.homePhase, 'loading')
   link.reply({ vehicle: { updatedAt: 1700000000000, electricKm: 190 }, vehicleName: '吉利银河 E8' })
-  assert.equal(link.page.roundSinglePhase, 'loading')
+  assert.equal(link.page.homePhase, 'loading')
   loadImage()
   const car = roundElements(link).find(node => node.classes.includes('round-car'))
   assert.equal(car.src, uri)
@@ -305,10 +316,27 @@ test('round single screen waits for its cached image, recovers from timeout and 
 
   const unresponsive = start(roundSingleFixture())
   unresponsive.advance(12000)
-  assert.equal(unresponsive.page.roundSinglePhase, 'unavailable')
-  assert.ok(roundElements(unresponsive).some(node => node.text === '未收到手机车况'))
-  assert.ok(roundElements(unresponsive).some(node => node.text === '重试车况'))
-  assert.ok(roundElements(unresponsive).every(node => !node.classes.includes('round-car')))
+  assert.equal(unresponsive.page.homePhase, 'unavailable')
+  assert.ok(shellElements(unresponsive, 'startupScreen').some(node => node.text === '未收到手机车况'))
+  assert.ok(shellElements(unresponsive, 'startupScreen').some(node => node.text === '重试'))
+  assert.ok(shellElements(unresponsive, 'startupScreen').every(node => !node.classes.includes('round-car')))
+})
+
+test('capsule and two-page layouts reveal a dashboard only after usable data', () => {
+  for (const [info, storageKey, shellId] of [
+    [{ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }, 'rect-two-page', 'homeScroll'],
+    [{ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }, 'circle-two-page', 'watchSwiper']
+  ]) {
+    const fixture = hapticsFixture(new Map([[storageKey, shellId === 'watchSwiper' ? 'on' : 'off']]))
+    fixture.native['@app-module/system.device'] = { getInfo: ({ success }) => success(info) }
+    const link = start(fixture)
+    assertStartup(link)
+    link.hello()
+    assertStartup(link)
+    link.reply({ vehicle: { fuelKm: 0 } })
+    assert.equal(link.page.homePhase, 'ready')
+    assert.ok(shellElements(link, shellId).length)
+  }
 })
 
 test('a ready link negotiates before the first read and records the advertised capabilities', () => {
@@ -1072,7 +1100,7 @@ test('rect profile can toggle 2-page watch mode in Settings and persists across 
   }
   const sourceUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
   assert.match(sourceUx, /if="\{\{ canChangeDisplay \}\}">[\s\S]*双屏显示/)
-  assert.match(sourceUx, /if="\{\{ homeLayoutReady && !settingsOpen && useTwoPageShell \}\}"/)
+  assert.match(sourceUx, /if="\{\{ homePhase === 'ready' && !settingsOpen && useTwoPageShell \}\}"/)
   assert.match(sourceUx, /class="confirm-overlay" if="\{\{ confirmTitle \}\}"/)
   assert.match(sourceUx, /@click="execute">确认<\/text>\s*<text[^>]+@click="cancel">取消<\/text>/)
 
@@ -1243,7 +1271,7 @@ test('capsule uses phone themes without a local editor and keeps the theme behin
   assert.match(link.page.themeArt, /capsule\/alpine-night\.jpg$/)
   assert.equal(link.page.themeDay, false)
   const source = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
-  assert.match(source, /<stack class="page">\s*<stack class="theme-layer">[\s\S]*?<\/stack>\s*<div class="home-layout-pending"/)
+  assert.match(source, /<stack class="page">\s*<stack class="theme-layer">[\s\S]*?<\/stack>\s*<div id="startupScreen"/)
   assert.doesNotMatch(source, /theme-scrim|theme-active-(day|night)/)
 })
 
@@ -1803,6 +1831,10 @@ test('crown focus follows homeLayoutReady, settings, confirmation, and two-page 
   rect.page.homeLayoutReady = false
   rect.page.rectTwoPageLoaded = true
   rect.page.updateHomeLayoutReady()
+  assert.deepEqual(focused, [['startupScreen', true]])
+  focused.length = 0
+  rect.hello()
+  rect.reply({ vehicle: { totalKm: 100 } })
   assert.deepEqual(focused, [['flatSingleShell', true]])
   rect.advance(60)
   assert.deepEqual(focused, [['flatSingleShell', true], ['flatSingleShell', true]])

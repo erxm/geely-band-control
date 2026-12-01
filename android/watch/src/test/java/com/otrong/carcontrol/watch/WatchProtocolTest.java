@@ -155,6 +155,15 @@ public final class WatchProtocolTest {
         assertEquals(-0.8f, staleTick.nextAccum(), 0.001f);
     }
 
+    @Test public void startupRequiresUsableVehicleData() throws Exception {
+        assertFalse(WatchProtocol.hasVehicleData(null));
+        assertFalse(WatchProtocol.hasVehicleData(new JSONObject().put("motion", "等待车况")
+                .put("fuelKm", -1).put("electricPercent", 101)));
+        assertTrue(WatchProtocol.hasVehicleData(new JSONObject().put("fuelKm", 0)));
+        assertTrue(WatchProtocol.hasVehicleData(new JSONObject().put("updatedAt", 1)));
+        assertTrue(WatchProtocol.hasVehicleData(new JSONObject().put("motion", "已驻车")));
+    }
+
     @Test public void fallsBackToPercentageWhenKilometersAreUnavailable() throws Exception {
         JSONObject hybrid = new JSONObject()
                 .put("totalKm", 643)

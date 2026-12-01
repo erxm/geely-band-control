@@ -3,8 +3,12 @@
     <stack class="theme-layer">
       <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
-    <div class="home-layout-pending" if="{{ !homeLayoutReady && !showRoundSingle }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
-    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
+    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" focusable="true" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
+      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '正在载入' : homeStatusMessage }}</text>
+      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
+      <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+    </div>
+    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -89,33 +93,13 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle }}">
-      <div class="round-dial" if="{{ roundSinglePhase === 'loading' }}">
-        <div class="{{ 'round-skeleton round-skeleton-name' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-        <div class="{{ 'round-skeleton round-skeleton-car' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-        <div class="{{ 'round-skeleton round-skeleton-status' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-        <div class="{{ 'round-skeleton round-skeleton-energy' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-        <div class="{{ 'round-skeleton round-skeleton-meta' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-        <div class="round-grid">
-          <div class="round-row">
-            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-          </div>
-          <div class="round-row round-row-lower">
-            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
-          </div>
-        </div>
-      </div>
-      <div class="round-dial round-dial-reveal" else>
+    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}">
+      <div class="round-dial round-dial-reveal">
         <text class="{{ 'round-name' + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
-        <image class="round-car" if="{{ roundSinglePhase === 'ready' }}" src="{{ roundCarImage }}" @error="onCarImageError"></image>
-        <div class="round-car-message" else>
-          <text class="{{ 'round-message' + (themeDay ? ' round-ink-day' : '') }}">{{ roundStatusMessage }}</text>
-        </div>
+        <image class="round-car" src="{{ roundCarImage }}" @error="onCarImageError"></image>
         <div class="round-summary">
           <text class="{{ 'round-total' + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-          <div class="round-motion-group" if="{{ motion && roundSinglePhase === 'ready' }}">
+          <div class="round-motion-group" if="{{ motion }}">
             <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
             <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}">{{ motion }}</text>
           </div>
@@ -132,13 +116,9 @@
           </div>
         </div>
         <div class="round-meta">
-          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" if="{{ roundSinglePhase === 'ready' }}" @click="refresh">
+          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" @click="refresh">
             <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">{{ refreshText }}</text>
-          </div>
-          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" elif="{{ !compatibilityNotice }}" @click="retryRoundVehicle">
-            <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
-            <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">重试车况</text>
           </div>
           <text class="{{ 'round-meta-text round-mode' + (themeDay ? ' round-ink-day' : '') }}">{{ modeLabel }}</text>
         </div>
@@ -160,7 +140,7 @@
     </div>
     <div id="flatSingleShell"
          class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
-         focusable="true" if="{{ showFlatSingle }}">
+         focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
@@ -221,7 +201,7 @@
         <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
       </div>
     </div>
-    <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homeLayoutReady && !settingsOpen && useTwoPageShell }}">
+    <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (themeArt ? '' : ' watch-mileage-page-classic') }}">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
@@ -395,7 +375,7 @@ export default createGaragePage({ lite: false })
   height: 100%;
   background-color: #10161b;
 }
-.home-layout-pending,
+.startup-screen,
 .confirm-overlay {
   width: 100%;
   height: 100%;
@@ -403,9 +383,22 @@ export default createGaragePage({ lite: false })
   align-items: center;
   justify-content: center;
 }
-.home-layout-pending-text {
+.startup-screen {
+  padding: 0 10px;
+}
+.startup-text {
   color: #ebf2fc;
   font-size: 20px;
+  text-align: center;
+}
+.startup-button {
+  color: #ebf2fc;
+  font-size: 16px;
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 4px 14px;
+  border-radius: 12px;
+  background-color: #293744;
   text-align: center;
 }
 .confirm-overlay {
@@ -2472,8 +2465,7 @@ export default createGaragePage({ lite: false })
   font-size: 15px;
   font-weight: bold;
 }
-.round-car,
-.round-car-message {
+.round-car {
   width: 212px;
   height: 72px;
   flex-shrink: 0;
@@ -2486,7 +2478,6 @@ export default createGaragePage({ lite: false })
   object-fit: contain;
 }
 .round-name,
-.round-message,
 .round-total,
 .round-motion,
 .round-energy-value,
@@ -2496,11 +2487,6 @@ export default createGaragePage({ lite: false })
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
-}
-.round-message {
-  width: 198px;
-  font-size: 15px;
-  lines: 2;
 }
 .round-summary,
 .round-energy,
@@ -2641,39 +2627,5 @@ export default createGaragePage({ lite: false })
 }
 .round-surface-day {
   background-color: rgba(243, 248, 252, 0.84);
-}
-.round-skeleton {
-  flex-shrink: 0;
-  border-radius: 8px;
-  background-color: #3b444e;
-}
-.round-skeleton-name {
-  width: 86px;
-  height: 12px;
-  margin: 4px 0 5px;
-}
-.round-skeleton-car {
-  width: 174px;
-  height: 56px;
-  margin: 8px 0;
-  border-radius: 15px;
-}
-.round-skeleton-status {
-  width: 120px;
-  height: 15px;
-  margin: 5px 0;
-}
-.round-skeleton-energy {
-  width: 157px;
-  height: 9px;
-  margin: 7px 0;
-}
-.round-skeleton-meta {
-  width: 108px;
-  height: 10px;
-  margin: 8px 0;
-}
-.round-skeleton-day {
-  background-color: #9daab4;
 }
 </style>
