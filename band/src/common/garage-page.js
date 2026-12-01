@@ -1,5 +1,6 @@
 import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
+import { THEME_ASSET, acceptThemeChunk, createThemeTransfer, sameOnlineTheme, saveThemeImage, themeRequest } from './online-theme.js'
 import { DEFAULT_CAR_IMAGE, readCachedCarImage, saveCarImage } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
@@ -44,6 +45,10 @@ const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
+function assetRequest(type) {
+  return type === 'car_image' || type === 'control_icon' || type === THEME_ASSET
+}
+
 const REQUEST_FEATURES = {
   refresh: 'refresh', prepare: 'confirm', execute: 'confirm', cancel: 'cancel', car_image: 'car_image',
   control_icon: 'control_icons'
@@ -517,6 +522,8 @@ export function createGaragePage(options = {}) {
     }, 450)
     this.localTheme = CLASSIC_THEME
     this.phoneTheme = CLASSIC_THEME
+    this.themeSync = null
+    this.themeChunksSinceStatus = 0
     this.followPhoneTheme = true
     this.themeTimer = null
     this.failedThemeArt = ''
@@ -943,6 +950,17 @@ export function createGaragePage(options = {}) {
   receiveTheme(value) {
     const next = readTheme(value)
     if (!next) return
+    if (!LITE && next.online && !sameOnlineTheme(next.online, this.phoneTheme.online)) {
+      if (!this.followPhoneTheme && this.canEditTheme) return
+      if (this.themeSync && sameOnlineTheme(next.online, this.themeSync.config.online)) this.themeSync.config = next
+      else this.themeSync = createThemeTransfer(next)
+      return
+    }
+    this.themeSync = null
+    this.applyPhoneTheme(next)
+  },
+
+  applyPhoneTheme(next) {
     const changed = !this.phoneThemeReceived || JSON.stringify(next) !== JSON.stringify(this.phoneTheme)
     this.phoneThemeReceived = true
     if (!changed) return
@@ -959,17 +977,17 @@ export function createGaragePage(options = {}) {
     const variant = themeVariant(config, now)
     if (LITE) {
       this.themeArt = ''
-      this.solidTheme = config.themeId !== 'classic'
+      this.solidTheme = !!config.online || config.themeId !== 'classic'
     } else {
       const asset = themeImage(config, variant, this.layoutProfile)
       this.themeArt = asset === this.failedThemeArt ? '' : asset
     }
     this.themeNight = variant === 'night'
     this.updateRows()
-    const name = THEME_NAMES[THEME_IDS.indexOf(config.themeId)]
-    const detail = config.themeId === 'classic' ? name : name + ' · ' + (this.themeNight ? '夜景' : '日景')
+    const name = config.online ? config.online.title : THEME_NAMES[THEME_IDS.indexOf(config.themeId)]
+    const detail = config.themeId === 'classic' && !config.online ? name : name + ' · ' + (this.themeNight ? '夜景' : '日景')
     this.themeSummary = (followsPhone ? '跟随手机 · ' : '') + detail
-    const phoneName = THEME_NAMES[THEME_IDS.indexOf(this.phoneTheme.themeId)]
+    const phoneName = this.phoneTheme.online ? this.phoneTheme.online.title : THEME_NAMES[THEME_IDS.indexOf(this.phoneTheme.themeId)]
     this.themePhoneSummary = '手机主题 · ' + phoneName
     const wait = themeDelay(config, now, variant)
     if (this.visible && wait > 0) this.themeTimer = setTimeout(() => this.refreshTheme(), wait)
@@ -1644,8 +1662,8 @@ export function createGaragePage(options = {}) {
       if (type === 'prepare' || type === 'execute') this.vibrateFailure()
       return
     }
-    if (this.pending && ((this.pending.type !== 'status' && this.pending.type !== 'car_image' && this.pending.type !== 'control_icon')
-        || type === 'status' || type === 'car_image' || type === 'control_icon')) return
+    if (this.pending && ((this.pending.type !== 'status' && !assetRequest(this.pending.type))
+        || type === 'status' || assetRequest(type))) return
     if (this.pending) {
       if (this.pending.type === 'control_icon') this.iconSync = null
       this.clearRequest()
@@ -1674,6 +1692,7 @@ export function createGaragePage(options = {}) {
       request.hash = this.iconSync.hash
       request.index = this.iconSync.chunks.length
     }
+    if (type === THEME_ASSET) Object.assign(request, themeRequest(this.themeSync))
     if (action) request.action = action
     if (token) request.token = token
     if (type === 'execute' && this.features && this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
@@ -1683,13 +1702,13 @@ export function createGaragePage(options = {}) {
     }
     this.pending = request
     this.pendingCommand = command
-    this.busy = type !== 'status' && type !== 'car_image' && type !== 'control_icon'
+    this.busy = type !== 'status' && !assetRequest(type)
     this.refreshing = type === 'refresh'
     this.requestTimer = setTimeout(() => {
       if (this.pending !== request) return
       this.recordEvent('timeout', request)
       if (type === 'hello') this.finishHello()
-      else if (type === 'car_image' || type === 'control_icon') this.failAssetSync(type)
+      else if (assetRequest(type)) this.failAssetSync(type)
       else this.disconnect('手机回复超时，请检查连接', 'timeout')
     }, type === 'hello' ? HELLO_TIMEOUT_MS : type === 'refresh' ? 13000 : 8000)
     this.sendRequest(request)
@@ -1707,7 +1726,7 @@ export function createGaragePage(options = {}) {
       if (request.type === 'hello') {
         if (this.linkOpenState === 1) this.finishHello()
         else this.disconnect('', 'connect_wait', request)
-      } else if (request.type === 'car_image' || request.type === 'control_icon') {
+      } else if (assetRequest(request.type)) {
         this.failAssetSync(request.type)
       } else if (!retried && (request.type === 'status' || request.type === 'refresh')) {
         this.retryTimer = setTimeout(() => {
@@ -1792,6 +1811,10 @@ export function createGaragePage(options = {}) {
       return
     }
     if (!reply || reply.id !== request.id) return
+    if (request.type === THEME_ASSET) {
+      this.receiveThemeAsset(reply)
+      return
+    }
     if (reply.v === PROTOCOL && reply.type === 'reply' && typeof reply.error === 'string' && reply.error) {
       const error = reply.error
       const detail = error === 'too_large' || error === 'internal' ? error : 'unknown_error'
@@ -2003,6 +2026,7 @@ export function createGaragePage(options = {}) {
       if (!this.controlPending || this.phoneConfirmation) this.showToast(this.controlNotice)
     }
     if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending && !this.confirmTitle) {
+      this.themeChunksSinceStatus = 0
       const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
       const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
       if (this.supportsRequest('car_image') && imageHash && imageChunks > 0
@@ -2019,15 +2043,49 @@ export function createGaragePage(options = {}) {
     this.scheduleStatus()
   },
 
+  receiveThemeAsset(reply) {
+    this.clearRequest()
+    const transfer = this.themeSync
+    try {
+      if (!transfer || reply.v !== PROTOCOL || reply.type !== 'theme_asset_reply') throw new Error('Unexpected theme reply')
+      const image = acceptThemeChunk(transfer, reply)
+      if (!image) {
+        if (++this.themeChunksSinceStatus >= 12) this.scheduleStatus()
+        else this.continueAssetSync()
+        return
+      }
+      transfer.saving = true
+      saveThemeImage(transfer, image, () => {
+        if (this.destroyed || this.themeSync !== transfer) return
+        if (transfer.phase === 'day') this.themeSync = createThemeTransfer(transfer.config, 'night')
+        else {
+          this.themeSync = null
+          this.failedThemeArt = ''
+          this.applyPhoneTheme(transfer.config)
+        }
+        if (!this.pending && !this.controlPending && !this.confirmTitle) this.continueAssetSync()
+      }, () => {
+        if (this.themeSync !== transfer) return
+        this.themeSync = null
+        this.scheduleStatus()
+      })
+    } catch (_) {
+      this.failAssetSync(THEME_ASSET)
+    }
+  },
+
   continueAssetSync() {
     if (this.startNextControlIconSync()) return
     if (this.imageSync) this.request('car_image')
+    else if (!LITE && this.themeSync && !this.themeSync.saving && this.supportsRequest(THEME_ASSET)
+        && (this.followPhoneTheme || !this.canEditTheme)) this.request(THEME_ASSET)
     else this.scheduleStatus()
   },
 
   failAssetSync(type) {
     this.clearRequest()
     if (type === 'car_image') this.imageSync = null
+    else if (type === THEME_ASSET) this.themeSync = null
     else this.iconSync = null
     this.continueAssetSync()
   },

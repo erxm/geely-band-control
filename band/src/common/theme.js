@@ -1,3 +1,5 @@
+import { onlineThemeFile, readOnlineTheme } from './online-theme.js'
+
 const SCENES = [
   ['classic', '经典'], ['sky', '蓝天与星空'], ['ridge', '山脊营地'], ['city', '城市天际线'],
   ['coast', '海岸灯塔'], ['alpine', '雪山映湖']
@@ -17,7 +19,13 @@ export function readTheme(value) {
       || !validMinute(value.dayStartMinute) || !validMinute(value.nightStartMinute)
       || (value.mode === 'schedule' && value.dayStartMinute === value.nightStartMinute)) return null
   const { themeId, mode, variant, dayStartMinute, nightStartMinute } = value
-  return { themeId, mode, variant, dayStartMinute, nightStartMinute }
+  const config = { themeId, mode, variant, dayStartMinute, nightStartMinute }
+  if (value.online !== undefined) {
+    const online = readOnlineTheme(value.online)
+    if (!online || themeId !== 'classic') return null
+    config.online = online
+  }
+  return config
 }
 
 export function parseThemeStorage(value) {
@@ -32,13 +40,14 @@ export function themeVariant(config, now) {
 }
 
 export function themeDelay(config, now, variant) {
-  if (config.themeId === 'classic' || config.mode === 'fixed') return 0
+  if ((config.themeId === 'classic' && !config.online) || config.mode === 'fixed') return 0
   const next = variant === 'day' ? config.nightStartMinute : config.dayStartMinute
   const minutes = (next - localMinute(now) + MINUTES_PER_DAY) % MINUTES_PER_DAY
   return Math.max(1, minutes * 60000 - now.getSeconds() * 1000 - now.getMilliseconds())
 }
 
 export function themeImage(config, variant, profile) {
+  if (config.online) return onlineThemeFile(config.online, variant)
   if (config.themeId === 'classic') return ''
   const shape = profile === 'circle' || profile === 'square' ? 'square' : profile
   return '/common/themes/' + shape + '/' + config.themeId + '-' + variant + '.jpg'

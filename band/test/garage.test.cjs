@@ -1890,3 +1890,65 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
   reopened.page.onOverlaySwipe({ direction: 'right' })
   assert.equal(reopened.page.settingsOpen, false)
 })
+
+const { createHash } = require('node:crypto')
+const onlineFixtureFile = process.env.ONLINE_THEME_WIRE_FILE
+
+test('downloaded themes commit both images, survive page reopen, and use the local day/night files', () => {
+  const values = {}
+  const files = {}
+  const native = {
+    '@app-module/system.storage': {
+      get({ key, success }) { success(values[key]) },
+      set({ key, value, success }) { values[key] = value; success?.() }
+    },
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success }) { files[uri] = Buffer.from(buffer); success() }
+    }
+  }
+  const link = start({ native, now: new Date(2026, 11, 1, 12).getTime() })
+  const preset = { themeId: 'ridge', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  link.hello({ features: ['refresh', 'theme_asset'], theme: preset })
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9G0AAAAASUVORK5CYII=', 'base64')
+  const offlineFixture = {
+    theme: { ...preset, themeId: 'classic', online: { id: 'preview-asset', version: 1, title: 'Preview asset' } },
+    assets: Object.fromEntries(['vela-day', 'vela-night'].map(role => [role, [{
+      v: 1, type: 'theme_asset_reply', index: 0, total: 1, bytes: png.length,
+      sha256: createHash('sha256').update(png).digest('hex'), data: png.toString('base64')
+    }]]))
+  }
+  const fixture = onlineFixtureFile ? JSON.parse(readFileSync(onlineFixtureFile, 'utf8')) : offlineFixture
+  link.reply({ theme: fixture.theme })
+  assert.match(link.page.themeArt, /ridge-day\.jpg$/)
+
+  let frameCount = 0
+  for (let step = 0; step < 300; step++) {
+    const request = link.page.pending
+    if (!request) {
+      if (Object.keys(files).length === 2) break
+      link.advance(5000)
+      continue
+    }
+    if (request.type === 'status') {
+      link.reply({ theme: fixture.theme })
+      continue
+    }
+    assert.equal(request.type, 'theme_asset')
+    assert.equal(request.themeId, fixture.theme.online.id)
+    assert(++frameCount < 110, 'theme transfer did not complete')
+    link.receive({ ...fixture.assets[request.role][request.index], id: request.id })
+    if (request.role === 'vela-day') assert.match(link.page.themeArt, /ridge-day\.jpg$/)
+  }
+  const base = 'internal://files/theme_' + fixture.theme.online.id + '_v' + fixture.theme.online.version
+  const active = fixture.theme.mode === 'fixed' ? fixture.theme.variant : 'day'
+  assert.equal(link.page.themeArt, base + '_' + active + '.png')
+  for (const phase of ['day', 'night']) {
+    assert.equal(createHash('sha256').update(files[base + '_' + phase + '.png']).digest('hex'),
+      fixture.assets['vela-' + phase][0].sha256)
+  }
+  const reopened = start({ native })
+  assert.ok(reopened.page.themeArt.startsWith(base))
+  reopened.page.receiveTheme({ ...fixture.theme, mode: 'fixed', variant: 'night' })
+  assert.equal(reopened.page.themeArt, base + '_night.png')
+  assert.equal(reopened.types().filter(type => type === 'theme_asset').length, 0)
+})

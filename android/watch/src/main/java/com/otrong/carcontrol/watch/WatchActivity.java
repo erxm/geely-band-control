@@ -33,7 +33,9 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.otrong.carcontrol.appearance.OnlineTheme;
 import com.otrong.carcontrol.appearance.ThemeArtwork;
+import com.otrong.carcontrol.appearance.ThemeFiles;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeConfig;
@@ -166,6 +168,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private ThemeClock themeClock;
     private ThemeConfig localTheme = ThemeConfig.CLASSIC;
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC;
+    private final WatchThemeTransfer onlineThemeTransfer = new WatchThemeTransfer(this);
+    private int themeChunksSinceStatus;
+    private static final String THEME_ASSET = WatchThemeTransfer.REQUEST;
     private ThemeConfig.Variant themeVariant;
     private boolean followPhoneTheme;
     private int controlColumns;
@@ -536,10 +541,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         main.postDelayed(pollTask, delay);
     }
 
+    private static boolean assetRequest(String type) {
+        return "car_image".equals(type) || "control_icon".equals(type) || THEME_ASSET.equals(type);
+    }
+
     private boolean isBusy() {
-        return pending != null && !"status".equals(pending.type())
-                && !"car_image".equals(pending.type())
-                && !"control_icon".equals(pending.type());
+        return pending != null && !"status".equals(pending.type()) && !assetRequest(pending.type());
     }
 
     private void triggerRefresh() {
@@ -569,9 +576,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if ("prepare".equals(type) || "execute".equals(type)) vibrateFailure();
             return;
         }
-        if (pending != null && ((!"status".equals(pending.type()) && !"car_image".equals(pending.type())
-                && !"control_icon".equals(pending.type()))
-                || "status".equals(type) || "car_image".equals(type) || "control_icon".equals(type))) return;
+        if (pending != null && (isBusy() || "status".equals(type) || assetRequest(type))) return;
         if (pending != null && "control_icon".equals(pending.type())) resetIconSync();
         clearPending();
         main.removeCallbacks(pollTask);
@@ -588,6 +593,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     ? WatchProtocol.buildCarImageRequest(id, imageSyncHash, imageSyncChunks.size())
                     : "control_icon".equals(type)
                     ? WatchProtocol.buildControlIconRequest(id, iconSyncHash, iconSyncChunks.size())
+                    : THEME_ASSET.equals(type) ? onlineThemeTransfer.request(id)
                     : WatchProtocol.buildRequest(id, type, action, token, direction, BuildConfig.VERSION_NAME);
             if ("status".equals(type) && supportsRequest("control_icon")) {
                 request.put("themeDay", themeStyles.isDay());
@@ -601,7 +607,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if (pending != req) return;
                 recordEvent("send_failed", req, "");
                 if ("hello".equals(type)) finishHello(null);
-                else if ("car_image".equals(type) || "control_icon".equals(type)) {
+                else if (assetRequest(type)) {
                     failAssetSync(type);
                 } else disconnect("发送失败，请检查蓝牙连接", "send_failed", req);
             });
@@ -616,7 +622,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         recordEvent("timeout", req, "");
         if ("hello".equals(req.type())) {
             finishHello(null);
-        } else if ("car_image".equals(req.type()) || "control_icon".equals(req.type())) {
+        } else if (assetRequest(req.type())) {
             failAssetSync(req.type());
         } else {
             disconnect("手机回复超时，请检查连接", "timeout", req);
@@ -663,6 +669,21 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void handleReply(PendingRequest request, JSONObject reply) {
+        if (THEME_ASSET.equals(request.type())) {
+            clearPending();
+            try {
+                ThemeConfig completed = onlineThemeTransfer.accept(reply);
+                if (completed != null) {
+                    onlineThemeTransfer.clear();
+                    savePhoneTheme(completed);
+                }
+                if (++themeChunksSinceStatus >= 12) schedulePoll();
+                else continueAssetSync();
+            } catch (java.io.IOException | IllegalArgumentException invalid) {
+                failAssetSync(request.type());
+            }
+            return;
+        }
         String err = reply.optString("error");
         if (reply.optInt("v") == WatchProtocol.PROTOCOL && "reply".equals(reply.optString("type")) && !err.isEmpty()) {
             String message = "too_large".equals(err) ? "手机回复超过 2048 B"
@@ -879,6 +900,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         syncActionIconMetadata(reply.optJSONObject("actionIcons"));
         boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type());
         if (statusReply && !controlPending && confirmTitle.isEmpty()) {
+            themeChunksSinceStatus = 0;
             String imgHash = reply.optString("carImageHash");
             int imgChunks = reply.optInt("carImageChunks", 0);
             if (supportsRequest("car_image") && !imgHash.isEmpty() && imgChunks > 0
@@ -1080,12 +1102,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void continueAssetSync() {
         if (startNextControlIconSync()) return;
         if (!imageSyncHash.isEmpty()) sendRequest("car_image", null, null, null);
-        else schedulePoll();
+        else if (followPhoneTheme && onlineThemeTransfer.pending() && supportsRequest(THEME_ASSET)) {
+            sendRequest(THEME_ASSET, null, null, null);
+        } else schedulePoll();
     }
 
     private void failAssetSync(String type) {
         clearPending();
         if ("car_image".equals(type)) resetImageSync();
+        else if (THEME_ASSET.equals(type)) onlineThemeTransfer.clear();
         else resetIconSync();
         continueAssetSync();
     }
@@ -2270,7 +2295,17 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void receiveTheme(JSONObject reply) {
         ThemeConfig received = ThemeConfig.fromJson(reply.optJSONObject("theme"));
-        if (received == null || received.equals(phoneTheme)) return;
+        if (received == null) return;
+        if (received.online() != null && !onlineThemeTransfer.ready(received.online())) {
+            if (followPhoneTheme) onlineThemeTransfer.offer(received);
+            return;
+        }
+        onlineThemeTransfer.clear();
+        savePhoneTheme(received);
+    }
+
+    private void savePhoneTheme(ThemeConfig received) {
+        if (received.equals(phoneTheme)) return;
         phoneTheme = received;
         prefs.edit().putString(PHONE_THEME_KEY, phoneTheme.encode()).apply();
         if (followPhoneTheme) themeClock.refresh();
@@ -2288,8 +2323,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void renderTheme(ZonedDateTime now) {
         ThemeConfig active = activeTheme();
         ThemeConfig.Variant variant = active.activeVariant(now, ThemeStyles.systemVariant(this));
-        boolean hasArtwork = ThemeArtwork.show(themeBackdrop, active.wearableAsset(variant),
-                variant == ThemeConfig.Variant.DAY ? 0x1fe7eff4 : 0x1a0d1626);
+        int shade = variant == ThemeConfig.Variant.DAY ? 0x1fe7eff4 : 0x1a0d1626;
+        boolean hasArtwork = active.online() == null
+                ? ThemeArtwork.show(themeBackdrop, active.wearableAsset(variant), shade)
+                : ThemeArtwork.show(themeBackdrop, ThemeFiles.asset(this, active.online(), OnlineTheme.Asset.watch(variant)), shade, 2);
         ThemeConfig.Variant next = hasArtwork ? variant : null;
         ThemeStyles.Palette palette = ThemeStyles.forVariant(next);
         if (palette == null) watchRoot.setBackground(classicRootBackground);

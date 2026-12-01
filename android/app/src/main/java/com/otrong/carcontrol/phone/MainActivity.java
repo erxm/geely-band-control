@@ -53,7 +53,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Switch;
 import android.widget.Toast;
+import com.otrong.carcontrol.appearance.OnlineTheme;
 import com.otrong.carcontrol.appearance.ThemeArtwork;
+import com.otrong.carcontrol.appearance.ThemeFiles;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeConfig;
@@ -693,7 +695,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openPhoneTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.phoneTheme(), "手机主题", false, theme -> {
+        ThemeEditor.showOnPhone(this, themeStyles, app.phoneTheme(), "手机主题", false, () -> openOnlineThemes(false), theme -> {
             app.setPhoneTheme(theme);
             themeClock.refresh();
         });
@@ -706,8 +708,16 @@ public final class MainActivity extends Activity {
     }
 
     private void openWearableTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.wearableTheme(), "穿戴主题", true, theme -> {
+        ThemeEditor.showOnPhone(this, themeStyles, app.wearableTheme(), "穿戴主题", true, () -> openOnlineThemes(true), theme -> {
             app.setWearableTheme(theme);
+            themeClock.refresh();
+        });
+    }
+
+    private void openOnlineThemes(boolean wearable) {
+        new OnlineThemePicker(this, dialogs).open(wearable, selection -> {
+            if (wearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
+            else app.setPhoneTheme(app.phoneTheme().withOnline(selection));
             themeClock.refresh();
         });
     }
@@ -731,9 +741,11 @@ public final class MainActivity extends Activity {
     private ThemeStyles.Palette renderPhoneTheme(ZonedDateTime now, ThemeConfig.Variant system) {
         ThemeConfig config = app.phoneTheme();
         ThemeConfig.Variant active = config.activeVariant(now, system);
-        String asset = config.asset(active);
         boolean day = active == ThemeConfig.Variant.DAY;
-        boolean themed = ThemeArtwork.show(homeBackdrop, asset, day ? 0x00000000 : 0x180d1626, 1);
+        int shade = day ? 0x00000000 : 0x180d1626;
+        boolean themed = config.online() == null
+                ? ThemeArtwork.show(homeBackdrop, config.asset(active), shade, 1)
+                : ThemeArtwork.show(homeBackdrop, ThemeFiles.asset(this, config.online(), OnlineTheme.Asset.phone(active)), shade, 1);
         ThemeStyles.Palette palette = themed ? ThemeStyles.forVariant(active) : null;
         themeStyles.apply(palette);
         homeRoot.setBackgroundColor(themed ? palette.background() : BG);
@@ -756,9 +768,10 @@ public final class MainActivity extends Activity {
     private void renderWearableThemePreview(ZonedDateTime now, ThemeConfig.Variant system, ThemeStyles.Palette phonePalette) {
         ThemeConfig config = app.wearableTheme();
         ThemeConfig.Variant active = config.activeVariant(now, system);
-        String asset = config.wearableAsset(active);
-        boolean previewHasArtwork = ThemeArtwork.show(themeImage, asset, 0);
-        boolean classic = config.scene() == ThemeConfig.Scene.CLASSIC;
+        boolean previewHasArtwork = config.online() == null
+                ? ThemeArtwork.show(themeImage, config.wearableAsset(active), 0)
+                : ThemeArtwork.show(themeImage, ThemeFiles.asset(this, config.online(), OnlineTheme.Asset.watch(active)), 0, 2);
+        boolean classic = config.isClassic();
         ThemeStyles.Palette previewPalette = classic ? ThemeStyles.forVariant(active) : phonePalette;
         themePreviewBackground.setColor(classic ? previewPalette.background() : surfaceColor(CONTROL, previewPalette));
         themePreviewShade.setBackground(previewHasArtwork

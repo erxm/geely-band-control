@@ -20,6 +20,7 @@ android {
         targetSdk 35
         versionCode 65
         versionName '0.4.4'
+        testInstrumentationRunner 'com.otrong.carcontrol.watch.WatchThemeInstrumentation'
     }
 
     signingConfigs {

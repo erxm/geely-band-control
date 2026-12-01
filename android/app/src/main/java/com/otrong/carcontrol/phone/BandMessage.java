@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.appearance.OnlineTheme.Asset;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 
 import org.json.JSONArray;
@@ -12,7 +13,15 @@ import java.util.regex.Pattern;
 
 record BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                    String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
-                   Boolean themeDay) {
+                   Boolean themeDay, ThemeAssetRequest themeAsset) {
+    record ThemeAssetRequest(String id, int version, Asset role, int index) {}
+
+    BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
+                String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
+                Boolean themeDay) {
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null);
+    }
+
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck) {
         this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, null);
@@ -30,6 +39,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static final int MAX_BYTES = 2048;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
+    static final String THEME_ASSET_FEATURE = "theme_asset";
+    private static final Pattern THEME_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{6,48}");
     private static final Pattern HASH = Pattern.compile("[a-zA-Z0-9_-]{6,32}");
     private static final int VERSION = 1;
@@ -75,6 +86,14 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                         : new BandMessage(id, type, action, token, null, "", -1, "", null,
                         Boolean.TRUE.equals(input.opt("compactAck")));
             case "cancel": return token.length() != 36 ? null : new BandMessage(id, type, null, token, null);
+            case THEME_ASSET_FEATURE:
+                String themeId = input.optString("themeId");
+                int revision = input.optInt("version", -1);
+                int chunk = input.optInt("index", -1);
+                Asset role = Asset.fromKey(input.optString("role"));
+                if (!THEME_ID.matcher(themeId).matches() || revision < 1 || role == null || chunk < 0 || chunk >= 250) return null;
+                return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null,
+                        new ThemeAssetRequest(themeId, revision, role, chunk));
             case "car_image", "control_icon":
                 String hash = input.optString("hash");
                 int index = input.optInt("index", -1);
@@ -100,6 +119,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 .put("hash", hash).put("index", index).put("total", total).put("data", data);
     }
 
+    static JSONObject themeAssetReply(String id, String sha256, int bytes, int index, int total, String data) throws JSONException {
+        return envelope(id, "theme_asset_reply").put("sha256", sha256).put("bytes", bytes)
+                .put("index", index).put("total", total).put("data", data);
+    }
+
     static JSONObject executeAck(String id, String status, String message) throws JSONException {
         return envelope(id, "execute_ack").put("status", status).put("message", message);
     }
@@ -107,7 +131,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static JSONObject helloReply(String id, String phoneApp) throws JSONException {
         return envelope(id, "hello-reply").put("phoneApp", phoneApp).put("protocol", VERSION)
                 .put("features", new JSONArray().put("confirm").put("cancel").put("refresh").put("car_image")
-                        .put(ThemeConfig.FEATURE).put(BandDisplay.FEATURE).put(CONTROL_ICONS_FEATURE));
+                        .put(ThemeConfig.FEATURE).put(BandDisplay.FEATURE).put(CONTROL_ICONS_FEATURE).put(THEME_ASSET_FEATURE));
     }
 
     static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
