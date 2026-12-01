@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
     private static final Pattern VEHICLE_NAME = Pattern.compile("Geely_?Auto|GeelyVehicle[A-Z0-9]{2,3}",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern SPECIFIC_NAME = Pattern.compile("GeelyVehicle[A-Z0-9]{2,3}", Pattern.CASE_INSENSITIVE);
 
     GalaxyKeyPeer {
         address = address.toUpperCase(Locale.ROOT);
@@ -20,10 +21,19 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
         Map<String, GalaxyKeyPeer> vehicles = new LinkedHashMap<>();
         for (GalaxyKeyPeer peer : connected) {
             if (peer.lowEnergy() && VEHICLE_NAME.matcher(peer.name()).matches()) {
-                vehicles.putIfAbsent(peer.address(), peer);
+                GalaxyKeyPeer previous = vehicles.putIfAbsent(peer.address(), peer);
+                if (previous != null && namesConflict(previous.name(), peer.name())) return List.of(previous, peer);
+                if (previous != null && peer.hasVehicleSuffix()) vehicles.put(peer.address(), peer);
             }
         }
         return List.copyOf(vehicles.values());
+    }
+
+    boolean hasVehicleSuffix() { return SPECIFIC_NAME.matcher(name).matches(); }
+
+    static boolean namesConflict(String saved, String observed) {
+        return observed != null && !observed.isEmpty() && !saved.equalsIgnoreCase(observed)
+                && SPECIFIC_NAME.matcher(saved).matches() && SPECIFIC_NAME.matcher(observed).matches();
     }
 
     String label() {

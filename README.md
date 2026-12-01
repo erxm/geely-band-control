@@ -15,17 +15,17 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机、Watch 5、Vela 完整版和 Lite 为 **v0.5.11**（构建号 98），独立安装助手为 **v0.4.21**（构建号 82）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端为 **v0.5.12**（构建号 99），Watch 5、Vela 完整版和 Lite 为 **v0.5.11**（构建号 98），独立安装助手为 **v0.4.21**（构建号 82）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/pocket-car-control.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.12/pocket-car-control.apk) |
 | 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/wrist-car-control.rpk) |
 | 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/wrist-car-control-lite.rpk) |
 | 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/wrist-car-control-watch.apk) |
 | Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.21 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.21/wrist-car-control-installer.apk) |
 
-[发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/v0.5.11) · [下载镜像](https://car.otrong.com/) · [SHA-256 校验文件](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.12) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/v0.5.11) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.12/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/v0.5.11/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端和 Watch 5 都可从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -130,13 +130,15 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 选择「吉利银河」后，查看手机首页的「银河蓝牙钥匙」。核对官方卡片、允许车控并绑定蓝牙钥匙后，本机保存钥匙档案。停止监测会保留档案与自动动作设置，点「启用监测」即可继续。
 
 - 「手动车锁」内可以刷新车况并核对目标车辆。卡片更新时间及实时车锁图标可核对时，页面提供对应的「上锁」或「解锁」。确认后点按一次官方按钮，运行日志分别记录点按和后续卡片锁态，实车结果以车锁实际变化为准。
-- 蓝牙钥匙卡片显示扫描模式。展开信息区可查看当前匹配的解锁方案、最近的信号及测距或取位状态，长内容可在区内滚动。「钥匙设置」可以直接切换车控方式和重新绑定钥匙。重新绑定时须核对小组件和车机是同一辆车。Android 12 及以上通过「附近设备」授权。 [Android 蓝牙扫描权限](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
+- 蓝牙钥匙卡片显示扫描模式。展开信息区可查看当前匹配的解锁方案、最近的信号及测距或取位状态，长内容可在区内滚动。车机地址变化时，可在「钥匙设置 → 核对车机」确认同车并沿用原有开关和方案。下次连接此前核实的地址时会自动恢复。Android 12 及以上通过「附近设备」授权。 [Android 蓝牙扫描权限](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 
 ### 靠近自动解锁与离开自动上锁
 
 星耀 8 单车试用入口位于「银河蓝牙钥匙」主面板，两个自动动作默认关闭。选择「优先官方通知」时，核对同车连接后使用就绪通知中明确方向的按钮。按钮不可用时由官方小组件复核车况和锁态。后台蓝牙监测服务提供系统状态通知和停止入口。选择「官方小组件」时，测距使用同一绑定地址的 BLE 广播或系统复核过的蓝牙连接，无需授予「通知使用权」。选择「优先官方通知」时，连接态测距也会参考官方钥匙通知。 [安卓后台蓝牙](https://developer.android.com/develop/connectivity/bluetooth/ble/background)
 
 1. 在银河 App 确认当前只有这一辆试验车，并连上它的官方蓝牙钥匙。按面板引导核对同一张官方卡片、开启「允许车控」，再点「绑定蓝牙钥匙」。手机从系统可见的已连接设备中检测唯一的吉利 LE 车机，由用户确认同车后保存。卡片没有宿主可读的唯一车号，试用期间保持这一辆车和同一个账号。
+
+   车机换址后，手机先核对 Android 的实际蓝牙连接。同车最近核实的四个地址可以自动切换。Android 16 及以上发现唯一车机时，还可以通过原配对设备重新建立加密连接测距。若选择了官方通知，近期已连接通知明确附带该设备地址且车机专属名称与档案相符时，也可自动更新。其余新地址可在「核对车机」里确认同车，多辆车机同时连接时等待连接唯一。
 2. 单独开启一个动作，点「启用监测」后可锁屏。默认解锁阈值为 `−75 dBm`，可按地点和时段设置。解锁须先确认 `8 秒`连续远场，再确认稳定靠近。离开上锁使用近场 `−75 dBm`、远场 `−85 dBm`，须已经到过近场，距最后近场至少 `6 秒`，并持续收到至少 `3 个`远场样本满 `2 秒`。信号断档、折返或权限撤回会取消等待中的动作。
 3. 到达触发条件后，手机复核同车连接和授权。小组件通道要求车况新鲜且车锁按钮方向明确。确认刷新回传后，从本机收到结果的时间计算 45 秒有效期，官方显示的更新时间保持原样。卡片读数过旧时，此次动作最多请求一次刷新。通知通道按官方按钮的明确方向交付，提示交付结果。点按结果未知时停止本次监测，先核对实车。
 4. 测试时关闭银河原生的被动解锁和离车上锁功能以便归因，保留官方蓝牙钥匙连接。关掉两个开关、点击「停止监测」或关闭「允许车控」可结束监测。更换卡片或撤销车控授权后须重新绑定。进程结束后由用户重新开始监测。
