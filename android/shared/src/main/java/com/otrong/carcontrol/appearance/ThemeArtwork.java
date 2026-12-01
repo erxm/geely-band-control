@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.PorterDuff;
 import android.widget.ImageView;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -22,6 +23,18 @@ public final class ThemeArtwork {
             if (bitmap == null) view.setImageDrawable(null);
             else view.setImageBitmap(bitmap);
             view.setTag(asset);
+        }
+        view.setColorFilter(shade, PorterDuff.Mode.SRC_ATOP);
+        return view.getDrawable() != null;
+    }
+
+    public static boolean show(ImageView view, File file, int shade, int sampleSize) {
+        if (!file.equals(view.getTag())) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sampleSize;
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            view.setImageBitmap(bitmap);
+            view.setTag(bitmap == null ? null : file);
         }
         view.setColorFilter(shade, PorterDuff.Mode.SRC_ATOP);
         return view.getDrawable() != null;

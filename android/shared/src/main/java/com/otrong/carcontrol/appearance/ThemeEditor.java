@@ -45,6 +45,7 @@ public final class ThemeEditor {
     private final ThemeDialogs phoneDialogs;
     private final ThemeConfig initial;
     private Scene scene;
+    private OnlineTheme online;
     private Mode mode;
     private Variant variant;
     private int day;
@@ -60,6 +61,7 @@ public final class ThemeEditor {
     private Preview nightPreview;
     private boolean sceneWheelIdle = true;
     private Scene previewScene;
+    private OnlineTheme previewOnline;
     private Variant previewVariant;
     private ExecutorService previewLoader;
     private Future<?> previewLoad;
@@ -80,6 +82,7 @@ public final class ThemeEditor {
         this.initial = initial;
         this.followPhone = followPhone;
         scene = initial.scene();
+        online = initial.online();
         mode = initial.mode();
         variant = initial.variant();
         day = initial.dayStartMinute();
@@ -88,16 +91,17 @@ public final class ThemeEditor {
 
     public static void showOnWatch(Activity activity, ThemeStyles styles, ThemeConfig initial, boolean followPhone,
                                    BiConsumer<ThemeConfig, Boolean> save) {
-        new ThemeEditor(activity, styles, initial, true, followPhone, false).open("外观主题", save);
+        new ThemeEditor(activity, styles, initial, true, followPhone, false).open("外观主题", save, null);
     }
 
     public static void showOnPhone(Activity activity, ThemeStyles styles, ThemeConfig initial,
-                                   String title, boolean syncToWearables, Consumer<ThemeConfig> save) {
+                                   String title, boolean syncToWearables, Runnable openOnline,
+                                   Consumer<ThemeConfig> save) {
         new ThemeEditor(activity, styles, initial, false, false, syncToWearables)
-                .open(title, (choice, ignored) -> save.accept(choice));
+                .open(title, (choice, ignored) -> save.accept(choice), openOnline);
     }
 
-    private void open(String title, BiConsumer<ThemeConfig, Boolean> save) {
+    private void open(String title, BiConsumer<ThemeConfig, Boolean> save, Runnable openOnline) {
         ScrollView scroll = new ScrollView(context);
         if (wearable) {
             scroll.setFocusable(true);
@@ -126,8 +130,10 @@ public final class ThemeEditor {
         nightButton = addButton(fields, () -> pickTime("夜景开始", night, value -> { night = value; updateFields(); }));
         updateFields();
 
-        AlertDialog dialog = builder().setTitle(title).setView(scroll)
-                .setNegativeButton("取消", null).setPositiveButton("保存", null).show();
+        AlertDialog.Builder builder = builder().setTitle(title).setView(scroll)
+                .setNegativeButton("取消", null).setPositiveButton("保存", null);
+        if (openOnline != null) builder.setNeutralButton("在线主题", (dialog, which) -> openOnline.run());
+        AlertDialog dialog = builder.show();
         if (syncToWearables) dialog.setOnDismissListener(ignored -> previewLoader.shutdownNow());
         if (wearable) ThemeDialogs.bindRotaryScroll(dialog, scroll);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
@@ -146,12 +152,19 @@ public final class ThemeEditor {
         NumberPicker wheel = new NumberPicker(context);
         wheel.setMinValue(0);
         wheel.setMaxValue(scenes.length - 1);
-        wheel.setDisplayedValues(Arrays.stream(scenes).map(item -> item.title).toArray(String[]::new));
-        wheel.setValue(scene.ordinal());
+        String[] sceneNames = Arrays.stream(scenes).map(item -> item.title).toArray(String[]::new);
+        if (online != null) {
+            sceneNames = Arrays.copyOf(sceneNames, scenes.length + 1);
+            sceneNames[scenes.length] = online.title();
+            wheel.setMaxValue(scenes.length);
+        }
+        wheel.setDisplayedValues(sceneNames);
+        wheel.setValue(online != null ? scenes.length : scene.ordinal());
         wheel.setWrapSelectorWheel(true);
         wheel.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         wheel.setOnValueChangedListener((picker, previous, index) -> {
-            scene = scenes[index];
+            online = index == scenes.length ? initial.online() : null;
+            scene = index == scenes.length ? Scene.CLASSIC : scenes[index];
             if (sceneWheelIdle) updatePreviews();
         });
         wheel.setOnScrollListener((picker, state) -> {
@@ -164,7 +177,11 @@ public final class ThemeEditor {
     private void chooseScene() {
         String[] titles = Arrays.stream(Scene.values()).map(item -> item.title).toArray(String[]::new);
         if (!wearable) {
-            choose("场景", titles, scene.ordinal(), index -> { scene = Scene.values()[index]; updateFields(); });
+            choose("场景", titles, online == null ? scene.ordinal() : -1, index -> {
+                online = null;
+                scene = Scene.values()[index];
+                updateFields();
+            });
             return;
         }
         String[] choices = new String[titles.length + 1];
@@ -192,11 +209,11 @@ public final class ThemeEditor {
     }
 
     private void updateFields() {
-        if (sceneButton != null) sceneButton.setText(followPhone ? "跟随手机" : scene.title);
+        if (sceneButton != null) sceneButton.setText(followPhone ? "跟随手机" : online == null ? scene.title : online.title());
         modeButton.setText(modes[modeIndex()]);
         dayButton.setText("日景 " + ThemeConfig.timeLabel(day));
         nightButton.setText("夜景 " + ThemeConfig.timeLabel(night));
-        boolean showOptions = !followPhone && (syncToWearables || scene != Scene.CLASSIC);
+        boolean showOptions = !followPhone && (syncToWearables || scene != Scene.CLASSIC || online != null);
         show(modeButton, showOptions);
         boolean scheduled = showOptions && mode == Mode.SCHEDULE;
         timesButton.setText(showTimes ? "收起时间设置"
@@ -209,9 +226,9 @@ public final class ThemeEditor {
 
     private ThemeConfig draft() {
         if (followPhone) return initial;
-        if (scene == Scene.CLASSIC && !syncToWearables) return ThemeConfig.CLASSIC;
+        if (scene == Scene.CLASSIC && !syncToWearables && online == null) return ThemeConfig.CLASSIC;
         if (mode == Mode.SCHEDULE && day == night) return null;
-        return new ThemeConfig(scene, mode, variant, day, night);
+        return new ThemeConfig(scene, mode, variant, day, night, online);
     }
 
     private Preview addPreview(LinearLayout row, Variant variant, int margin) {
@@ -251,9 +268,18 @@ public final class ThemeEditor {
             dayPreview.label().setText(previewLabel(Variant.DAY, active));
             nightPreview.label().setText(previewLabel(Variant.NIGHT, active));
         }
-        if (!sceneWheelIdle || scene == previewScene || previewLoader.isShutdown()) return;
+        if (!sceneWheelIdle || previewLoader.isShutdown()
+                || (scene == previewScene && java.util.Objects.equals(online, previewOnline))) return;
         previewScene = scene;
+        previewOnline = online;
         if (previewLoad != null) previewLoad.cancel(false);
+        if (online != null) {
+            ThemeArtwork.show(dayPreview.image(), ThemeFiles.asset(context, online, OnlineTheme.Asset.WATCH_DAY), 0, 2);
+            ThemeArtwork.show(nightPreview.image(), ThemeFiles.asset(context, online, OnlineTheme.Asset.WATCH_NIGHT), 0, 2);
+            return;
+        }
+        dayPreview.image().setTag(null);
+        nightPreview.image().setTag(null);
         if (scene == Scene.CLASSIC) {
             showPreviewArtwork(new PreviewArtwork(null, null));
             return;
@@ -273,7 +299,7 @@ public final class ThemeEditor {
             activity.runOnUiThread(() -> {
                 if (previewLoader.isShutdown()) return;
                 previewCache.put(artworkConfig.scene(), artwork);
-                if (previewScene == artworkConfig.scene()) showPreviewArtwork(artwork);
+                if (previewOnline == null && previewScene == artworkConfig.scene()) showPreviewArtwork(artwork);
             });
         });
     }

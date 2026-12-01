@@ -56,6 +56,7 @@ public final class GarageApp extends Application {
     private String vehicleName = DEFAULT_VEHICLE_NAME;
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC;
     private ThemeConfig wearableTheme = ThemeConfig.CLASSIC;
+    private ThemeAssetReplies themeAssetReplies;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -563,6 +564,7 @@ public final class GarageApp extends Application {
                 case "cancel" -> actions.confirmations.cancel(session, request.token());
                 case "car_image" -> sendCarImageChunk(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
+                case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
             }
         } catch (JSONException invalid) {
             Log.w(TAG, "Invalid band message");
@@ -581,6 +583,15 @@ public final class GarageApp extends Application {
         } else {
             send(session, request.id(), () -> BandMessage.reply(request.id(), state, note));
         }
+    }
+
+    private void sendThemeAssetChunk(WearTransport.Session session, BandMessage request) {
+        if (themeAssetReplies == null) themeAssetReplies = new ThemeAssetReplies(this);
+        boolean vela = session.transport() == ModuleRegistry.Wear.VELA;
+        String text = BandMessage.encodeReply(request.id(),
+                () -> themeAssetReplies.reply(request, wearableTheme.online(), vela),
+                error -> Log.e(TAG, "event=theme_asset_reply_failed", error));
+        link.send(session, text, failure -> Log.i(TAG, "event=theme_asset_send_failed"));
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
