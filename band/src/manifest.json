@@ -1,8 +1,8 @@
 {
   "package": "com.otrong.carcontrol.phone",
   "name": "腕上车控",
-  "versionName": "0.4.20",
-  "versionCode": 81,
+  "versionName": "0.4.21",
+  "versionCode": 82,
   "minPlatformVersion": 1000,
   "minAPILevel": 1,
   "icon": "/common/icon.png",
