@@ -552,7 +552,9 @@ public final class MainActivity extends Activity {
             });
         }
 
-        LinearLayout vehicle = addSettingsGroup(fields, "车辆", 0);
+        add(fields, text(getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE), 13, MUTED, false), 0);
+        LinearLayout vehicle = addSettingsGroup(fields, "车辆", 12);
         brandSetting = addSettingsRow(vehicle, "车辆品牌", app.brand.name, this::chooseBrand);
         vehicleNameSetting = addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
 

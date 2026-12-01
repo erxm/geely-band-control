@@ -672,7 +672,7 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   link.page.cancel()
 
   link.page.onCarImageError()
-  assert.equal(link.page.carImageSrc, '/common/images/starshine-8.png')
+  assert.equal(link.page.carImageSrc, '/common/images/default-car.png')
 })
 
 test('vehicle name defaults to generic label, syncs from phone, persists in snapshot, and circular orbs adapt to count and active state', () => {

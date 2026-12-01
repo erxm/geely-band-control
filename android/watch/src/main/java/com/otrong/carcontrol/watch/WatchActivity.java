@@ -143,7 +143,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private View connectionDot;
     private TextView connectionLabel;
     private View vehicleMotionGroup;
-    private ImageView vehicleParkedIcon;
+    private View vehicleMotionDot;
     private TextView vehicleMotionView;
     private ImageView carImageView;
     private TextView controlsRefreshView;
@@ -1536,7 +1536,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         connectionLabel.setText(modeLabel);
         vehicleMotionView.setText(motionLabel);
         vehicleMotionGroup.setVisibility(motionLabel.isEmpty() ? View.GONE : View.VISIBLE);
-        vehicleParkedIcon.setVisibility("已驻车".equals(motionLabel) ? View.VISIBLE : View.GONE);
+        updateMotionDot(vehicleMotionDot, themeVariant == ThemeConfig.Variant.DAY);
         String pullText = homePager.pullRefreshText();
         controlsRefreshView.setText(pullText.isEmpty() ? refreshText : pullText);
         if (singleRefreshView != null) {
@@ -1860,6 +1860,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         settingsScroll.addView(settingsContent, new ScrollView.LayoutParams(-1, -2));
 
         settingsContent.addView(text("设置", 21, 18, INK, true));
+        settingsContent.addView(text(getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE), 12, 11, MUTED, false));
         LinearLayout themeBox = new LinearLayout(this);
         themeBox.setOrientation(LinearLayout.VERTICAL);
         bindSurface(themeBox, META, 12);
@@ -2044,7 +2046,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         carImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (roundScreen) carImageView.setPadding(r(8), 0, r(8), 0);
         LinearLayout.LayoutParams carParams = new LinearLayout.LayoutParams(-1, 0, 1);
-        carParams.topMargin = u(4, 4);
+        carParams.topMargin = r(roundScreen ? 15 : 4);
         page.addView(carImageView, carParams);
         LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, u(25, 24));
         motionParams.bottomMargin = r(6);
@@ -2089,17 +2091,21 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private View buildHomeMotion() {
         LinearLayout motion = new LinearLayout(this);
         motion.setGravity(Gravity.CENTER);
-        vehicleParkedIcon = new ImageView(this);
-        vehicleParkedIcon.setImageBitmap(assetBitmap("parking-status.png"));
-        vehicleParkedIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        vehicleParkedIcon.setVisibility(View.GONE);
-        LinearLayout.LayoutParams iconBounds = new LinearLayout.LayoutParams(r(17), r(17));
-        iconBounds.setMarginEnd(r(5));
-        motion.addView(vehicleParkedIcon, iconBounds);
+        vehicleMotionDot = new View(this);
+        vehicleMotionDot.setBackground(rounded(VehicleMotionColor.of(motionLabel, false), 3));
+        vehicleMotionDot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(vehicleMotionDot, (view, palette) -> updateMotionDot(view, palette == ThemeStyles.DAY));
+        LinearLayout.LayoutParams dotBounds = new LinearLayout.LayoutParams(r(5), r(5));
+        dotBounds.setMarginEnd(r(4));
+        motion.addView(vehicleMotionDot, dotBounds);
         vehicleMotionView = homeStatusText("");
         vehicleMotionView.setMaxWidth(u(120, narrowScreen ? 56 : 120));
         motion.addView(vehicleMotionView);
         return motion;
+    }
+
+    private void updateMotionDot(View dot, boolean daylight) {
+        ((GradientDrawable) dot.getBackground()).setColor(VehicleMotionColor.of(motionLabel, daylight));
     }
 
     private TextView homeStatusText(String label) {

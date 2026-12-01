@@ -35,7 +35,7 @@ jobs:
           }
           $refs = gh api "repos/$repo/git/matching-refs/tags/installer-v" --jq '.[].ref'
           if ($LASTEXITCODE -ne 0) { throw 'Unable to read installer release tags.' }
-          $installerTag = 'v0.3.9'
+          $installerTag = $null
           $tags = $refs | Where-Object { $_ -match '^refs/tags/installer-v\d{1,6}\.\d{1,6}\.\d{1,6}$' } |
             ForEach-Object { $_.Substring('refs/tags/'.Length) } |
             Sort-Object { [version]$_.Substring('installer-v'.Length) } -Descending
@@ -49,11 +49,12 @@ jobs:
               break
             }
           }
+          if (!$installerTag) { throw 'No stable installer release has the required assets.' }
           $stableTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name'
           if ($LASTEXITCODE -ne 0) { throw 'Unable to read archived releases.' }
           $archiveTags = @($stableTags | Where-Object {
-            $_ -match '^(installer|phone|wear)-v\d{1,6}\.\d{1,6}\.\d{1,6}$' -or
-              ($_ -match '^v\d{1,6}\.\d{1,6}\.\d{1,6}$' -and [version]$_.Substring(1) -ge [version]'0.3.5')
+            $_ -match '^(?:(?:installer|phone|wear)-)?v(\d{1,6}\.\d{1,6}\.\d{1,6})$' -and
+              [version]$Matches[1] -ge [version]'0.4.0'
           })
           foreach ($tag in (@($companionTag, $installerTag) + $archiveTags | Select-Object -Unique)) {
             $dir = "artifacts/$tag"

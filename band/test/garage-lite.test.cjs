@@ -141,7 +141,7 @@ test('lite uses phone-controlled solid day/night themes without image assets', (
   assert.equal(link.page.themeDay, false)
 })
 
-test('lite disables local settings and syncs haptics and two-page display from phone', () => {
+test('lite settings show the installed version and sync other preferences from the phone', () => {
   const link = startLite({
     stored: {
       'rect-two-page': JSON.stringify({ twoPage: false, revision: 1, pending: true }),
@@ -151,9 +151,12 @@ test('lite disables local settings and syncs haptics and two-page display from p
   assert.equal(link.page.displayPending, false)
   link.page.openSettings()
   link.page.openThemeEditor()
-  assert.equal(link.page.settingsOpen, false)
+  assert.equal(link.page.settingsOpen, true)
   assert.equal(link.page.themeEditorOpen, false)
-  assert.equal(link.page.onBackPress(), false)
+  const manifest = require('../src/manifest.json')
+  assert.equal(link.page.appVersionText, '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）')
+  assert.equal(link.page.onBackPress(), true)
+  assert.equal(link.page.settingsOpen, false)
 
   link.hello({ haptics: false, bandDisplay: { twoPage: true, revision: 2 } })
   assert.equal(link.page.hapticsEnabled, false)
@@ -180,4 +183,15 @@ test('lite disables local settings and syncs haptics and two-page display from p
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:/.test(liteSource), false)
   const { package: appPackage, versionName } = require('../src/manifest.json')
   assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
+})
+
+test('wearable motion dots distinguish parked, driving, charging, warning and unknown states', () => {
+  const link = startLite()
+  for (const [motion, color] of [
+    ['已驻车', '#53b9f5'], ['行驶中', '#55d8c8'], ['正在充电', '#c7a7ff'],
+    ['已驻车 · 车窗未关', '#ffb16a'], ['状态未知', '#8999a6']
+  ]) {
+    link.page.showVehicle({ motion })
+    assert.equal(link.page.motionDotColor, color)
+  }
 })
