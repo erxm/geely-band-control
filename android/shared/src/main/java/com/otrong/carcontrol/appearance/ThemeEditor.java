@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.content.Context;
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,7 +23,11 @@ import android.widget.Toast;
 
 import java.time.ZonedDateTime;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -52,8 +58,15 @@ public final class ThemeEditor {
     private Button timesButton;
     private Preview dayPreview;
     private Preview nightPreview;
+    private boolean sceneWheelIdle = true;
+    private Scene previewScene;
+    private Variant previewVariant;
+    private ExecutorService previewLoader;
+    private Future<?> previewLoad;
+    private final EnumMap<Scene, PreviewArtwork> previewCache = new EnumMap<>(Scene.class);
 
-    private record Preview(FrameLayout frame, ImageView image, TextView label) {}
+    private record Preview(ImageView image, TextView label) {}
+    private record PreviewArtwork(Bitmap day, Bitmap night) {}
 
     private ThemeEditor(Activity activity, ThemeStyles styles, ThemeConfig initial, boolean wearable,
                         boolean followPhone, boolean syncToWearables) {
@@ -95,9 +108,10 @@ public final class ThemeEditor {
         fields.setPadding(dp(wearable ? 8 : 20), dp(4), dp(wearable ? 8 : 20), dp(8));
         scroll.addView(fields);
         if (syncToWearables) {
+            previewLoader = Executors.newSingleThreadExecutor();
             LinearLayout previews = new LinearLayout(context);
-            dayPreview = addPreview(previews, 0);
-            nightPreview = addPreview(previews, 8);
+            dayPreview = addPreview(previews, Variant.DAY, 0);
+            nightPreview = addPreview(previews, Variant.NIGHT, 8);
             fields.addView(previews);
             addSceneWheel(fields);
         } else {
@@ -114,6 +128,7 @@ public final class ThemeEditor {
 
         AlertDialog dialog = builder().setTitle(title).setView(scroll)
                 .setNegativeButton("取消", null).setPositiveButton("保存", null).show();
+        if (syncToWearables) dialog.setOnDismissListener(ignored -> previewLoader.shutdownNow());
         if (wearable) ThemeDialogs.bindRotaryScroll(dialog, scroll);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             ThemeConfig value = draft();
@@ -137,7 +152,11 @@ public final class ThemeEditor {
         wheel.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         wheel.setOnValueChangedListener((picker, previous, index) -> {
             scene = scenes[index];
-            updateFields();
+            if (sceneWheelIdle) updatePreviews();
+        });
+        wheel.setOnScrollListener((picker, state) -> {
+            sceneWheelIdle = state == NumberPicker.OnScrollListener.SCROLL_STATE_IDLE;
+            if (sceneWheelIdle) updatePreviews();
         });
         fields.addView(wheel, new LinearLayout.LayoutParams(-1, dp(132)));
     }
@@ -177,7 +196,7 @@ public final class ThemeEditor {
         modeButton.setText(modes[modeIndex()]);
         dayButton.setText("日景 " + ThemeConfig.timeLabel(day));
         nightButton.setText("夜景 " + ThemeConfig.timeLabel(night));
-        boolean showOptions = !followPhone && scene != Scene.CLASSIC;
+        boolean showOptions = !followPhone && (syncToWearables || scene != Scene.CLASSIC);
         show(modeButton, showOptions);
         boolean scheduled = showOptions && mode == Mode.SCHEDULE;
         timesButton.setText(showTimes ? "收起时间设置"
@@ -190,13 +209,17 @@ public final class ThemeEditor {
 
     private ThemeConfig draft() {
         if (followPhone) return initial;
-        if (scene == Scene.CLASSIC) return ThemeConfig.CLASSIC;
+        if (scene == Scene.CLASSIC && !syncToWearables) return ThemeConfig.CLASSIC;
         if (mode == Mode.SCHEDULE && day == night) return null;
         return new ThemeConfig(scene, mode, variant, day, night);
     }
 
-    private Preview addPreview(LinearLayout row, int margin) {
+    private Preview addPreview(LinearLayout row, Variant variant, int margin) {
         FrameLayout frame = new FrameLayout(context);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(ThemeStyles.forVariant(variant).background());
+        background.setCornerRadius(dp(12));
+        frame.setBackground(background);
         frame.setClipToOutline(true);
         ImageView image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -207,6 +230,7 @@ public final class ThemeEditor {
         label.setTextSize(13);
         label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         label.setTextColor(Color.WHITE);
+        label.setText(variant.title);
         label.setPadding(dp(10), dp(9), dp(10), dp(8));
         label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x000d1626, 0xe60d1626}));
@@ -215,30 +239,52 @@ public final class ThemeEditor {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(0, dp(112), 1);
         bounds.setMarginStart(dp(margin));
         row.addView(frame, bounds);
-        return new Preview(frame, image, label);
+        return new Preview(image, label);
     }
 
     private void updatePreviews() {
         ThemeConfig config = draft();
         Variant active = config == null ? null
                 : config.activeVariant(ZonedDateTime.now(), ThemeStyles.systemVariant(context));
-        // An invalid schedule still has two valid images to preview.
-        if (config == null) config = new ThemeConfig(scene, Mode.FIXED, variant, day, night);
-        show(nightPreview.frame(), scene != Scene.CLASSIC);
-        renderPreview(dayPreview, config, Variant.DAY, active);
-        if (scene != Scene.CLASSIC) renderPreview(nightPreview, config, Variant.NIGHT, active);
-        else ThemeArtwork.show(nightPreview.image(), "", 0);
+        if (active != previewVariant) {
+            previewVariant = active;
+            dayPreview.label().setText(previewLabel(Variant.DAY, active));
+            nightPreview.label().setText(previewLabel(Variant.NIGHT, active));
+        }
+        if (!sceneWheelIdle || scene == previewScene || previewLoader.isShutdown()) return;
+        previewScene = scene;
+        if (previewLoad != null) previewLoad.cancel(false);
+        if (scene == Scene.CLASSIC) {
+            showPreviewArtwork(new PreviewArtwork(null, null));
+            return;
+        }
+        PreviewArtwork cached = previewCache.get(scene);
+        if (cached != null) {
+            showPreviewArtwork(cached);
+            return;
+        }
+        // A schedule with equal times still has valid artwork for both variants.
+        ThemeConfig artworkConfig = config == null ? new ThemeConfig(scene, Mode.FIXED, variant, day, night) : config;
+        AssetManager assets = context.getAssets();
+        previewLoad = previewLoader.submit(() -> {
+            PreviewArtwork artwork = new PreviewArtwork(
+                    ThemeArtwork.decode(assets, artworkConfig.wearableAsset(Variant.DAY), 2),
+                    ThemeArtwork.decode(assets, artworkConfig.wearableAsset(Variant.NIGHT), 2));
+            activity.runOnUiThread(() -> {
+                if (previewLoader.isShutdown()) return;
+                previewCache.put(artworkConfig.scene(), artwork);
+                if (previewScene == artworkConfig.scene()) showPreviewArtwork(artwork);
+            });
+        });
     }
 
-    private void renderPreview(Preview preview, ThemeConfig config, Variant variant, Variant active) {
-        boolean classic = config.scene() == Scene.CLASSIC;
-        ThemeStyles.Palette palette = ThemeStyles.forVariant(variant);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(classic ? 0xff141f30 : palette.background());
-        background.setCornerRadius(dp(12));
-        preview.frame().setBackground(background);
-        ThemeArtwork.show(preview.image(), config.wearableAsset(variant), 0);
-        preview.label().setText(classic ? "经典预览" : variant.title + (variant == active ? " · 当前效果" : ""));
+    private void showPreviewArtwork(PreviewArtwork artwork) {
+        dayPreview.image().setImageBitmap(artwork.day());
+        nightPreview.image().setImageBitmap(artwork.night());
+    }
+
+    private static String previewLabel(Variant variant, Variant active) {
+        return variant.title + (variant == active ? " · 当前效果" : "");
     }
 
     private int modeIndex() {

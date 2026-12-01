@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
     private View homeFade;
     private View navigationShade;
     private FrameLayout themePreview;
+    private GradientDrawable themePreviewBackground;
     private ImageView themeImage;
     private View themePreviewShade;
     private TextView themeTitle;
@@ -666,7 +667,8 @@ public final class MainActivity extends Activity {
 
     private View buildWearableThemePreview() {
         themePreview = new FrameLayout(this);
-        bindSurface(themePreview, CONTROL, 14);
+        themePreviewBackground = rounded(CONTROL, 14);
+        themePreview.setBackground(themePreviewBackground);
         themePreview.setClipToOutline(true);
         themeImage = new ImageView(this);
         themeImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -681,6 +683,8 @@ public final class MainActivity extends Activity {
         themeTitle = text("穿戴主题", 16, INK, true);
         copy.addView(themeTitle);
         themeSummary = text("经典", 13, MUTED, false);
+        themeSummary.setMaxLines(1);
+        themeSummary.setEllipsize(TextUtils.TruncateAt.END);
         add(copy, themeSummary, 3);
         themePreview.addView(copy, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
         themePreview.setMinimumHeight(dp(92));
@@ -754,12 +758,15 @@ public final class MainActivity extends Activity {
         ThemeConfig.Variant active = config.activeVariant(now, system);
         String asset = config.wearableAsset(active);
         boolean previewHasArtwork = ThemeArtwork.show(themeImage, asset, 0);
+        boolean classic = config.scene() == ThemeConfig.Scene.CLASSIC;
+        ThemeStyles.Palette previewPalette = classic ? ThemeStyles.forVariant(active) : phonePalette;
+        themePreviewBackground.setColor(classic ? previewPalette.background() : surfaceColor(CONTROL, previewPalette));
         themePreviewShade.setBackground(previewHasArtwork
                 ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xc40d1724, 0x880d1724, 0x1a0d1724})
                 : null);
-        themeTitle.setTextColor(previewHasArtwork ? 0xfff3f8fc : foreground(INK, phonePalette));
-        themeSummary.setTextColor(previewHasArtwork ? 0xfff3f8fc : foreground(MUTED, phonePalette));
-        String summary = config.summary(active, ThemeConfig.PHONE_SYSTEM_LABEL);
+        themeTitle.setTextColor(previewHasArtwork ? 0xfff3f8fc : foreground(INK, previewPalette));
+        themeSummary.setTextColor(previewHasArtwork ? 0xfff3f8fc : foreground(MUTED, previewPalette));
+        String summary = config.wearableSummary(active);
         themeSummary.setText(summary);
         themePreview.setContentDescription("穿戴主题，" + summary);
     }

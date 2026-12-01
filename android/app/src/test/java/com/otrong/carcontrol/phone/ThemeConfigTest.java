@@ -37,6 +37,19 @@ public class ThemeConfigTest {
         assertEquals(0L, fixed.nextChangeMillis(ZonedDateTime.now()));
     }
 
+    @Test public void classicWearableScheduleKeepsCustomTimesAndPreviewChangesAtTheBoundary() {
+        ThemeConfig classic = new ThemeConfig(Scene.CLASSIC, Mode.SCHEDULE, Variant.DAY, 435, 1155);
+        assertEquals(classic, ThemeConfig.parse(classic.encode()));
+        assertEquals(classic, classic.forWearableSync(Variant.NIGHT));
+        assertEquals(Variant.NIGHT, classic.activeVariant(434, Variant.DAY));
+        assertEquals(Variant.DAY, classic.activeVariant(435, Variant.NIGHT));
+        assertEquals(Variant.DAY, classic.activeVariant(1154, Variant.NIGHT));
+        assertEquals(Variant.NIGHT, classic.activeVariant(1155, Variant.DAY));
+        assertEquals(500L, classic.nextChangeMillis(ZonedDateTime.parse("2026-12-01T19:14:59.500+08:00[Asia/Shanghai]")));
+        assertEquals("经典 · 夜景 · 定时", classic.wearableSummary(Variant.NIGHT));
+        assertEquals("", classic.wearableAsset(Variant.NIGHT));
+    }
+
     @Test public void systemModePersistsAndFollowsTheDeviceInsteadOfTheClock() {
         ThemeConfig system = new ThemeConfig(Scene.COAST, Mode.SYSTEM, Variant.NIGHT, 360, 1080);
         assertEquals(system, ThemeConfig.parse(system.encode()));

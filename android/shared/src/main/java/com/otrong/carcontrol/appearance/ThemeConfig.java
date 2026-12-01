@@ -102,7 +102,7 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
     }
 
     public long nextChangeMillis(ZonedDateTime now) {
-        if (scene == Scene.CLASSIC || mode != Mode.SCHEDULE) return 0;
+        if (mode != Mode.SCHEDULE) return 0;
         int next = scheduledVariant(minuteOfDay(now)) == Variant.DAY ? nightStartMinute : dayStartMinute;
         long until = Math.floorMod(next - minuteOfDay(now), MINUTES_PER_DAY) * 60_000L
                 - now.getSecond() * 1000L - now.getNano() / 1_000_000L;
@@ -124,6 +124,14 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
 
     public String summary(Variant active, String systemLabel) {
         if (scene == Scene.CLASSIC) return scene.title;
+        return variantSummary(active, systemLabel);
+    }
+
+    public String wearableSummary(Variant active) {
+        return variantSummary(active, PHONE_SYSTEM_LABEL);
+    }
+
+    private String variantSummary(Variant active, String systemLabel) {
         String source = switch (mode) {
             case SCHEDULE -> "定时";
             case FIXED -> "固定";
