@@ -4,6 +4,8 @@
 
 打开助手时会自动检查线上稳定版，点击顶部状态栏或更新卡片可查看更新说明。手机版直接读取系统中的已装版本。手环版使用按蓝牙地址保存的上次安装确认记录。手表版可使用上次成功连接的无线调试地址读取当前版本，也可在「无线调试设置」中点「读取手表版本」。读取不到手表版本或没有手环安装确认记录时，界面显示可用安装包版本。
 
+需要使用手机里的腕上车控安装包时，在「穿戴」中先选设备型号，再点「选择本地 RPK」或「选择本地手表 APK」。助手会检查包名、设备类型和版本，读取成功后显示文件名和版本。随后按对应设备的流程点「安装或更新」。可随时点「恢复自动选包」，重新使用线上或内置包。重启助手后也会恢复自动选包。选了本地 RPK 时，「保存 RPK 到手机」保存同一份文件，可用于 AstroBox 对照。
+
 ## Android 手机
 
 在「手机」页点「安装或更新」。首次使用时，安卓会要求允许此助手安装应用。开启后回到助手，按系统提示确认。安装完成后点「打开口袋车控」，可继续配置车况和腕上设备。
@@ -59,6 +61,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps
 
 `-PackageDirectory` 可指定要内置的手机和穿戴安装包目录。脚本验证四个包的版本、目标包名和 SHA-256，然后按 `android/installer/build.gradle` 中的安装助手版本输出 `artifacts/installer-v<版本>/wrist-car-control-installer.apk` 和 `SHA256SUMS.txt`。覆盖安装要求包名和签名匹配。蓝牙及无线安装流程需用对应真机核验。
 
-手机和穿戴端使用 `v<版本>` 发布。安装助手有改动时再更新自身的 `versionName` 和 `versionCode`，用 `installer-v<版本>` 单独发布 APK 和校验文件。在 GitHub 发布安装助手时使用 `--latest=false`，仓库默认稳定版继续指向手机和穿戴端。安装助手通过镜像的 `/installer/latest.json` 检查自身更新，镜像不可用时查询 GitHub 的安装助手标签。从旧包名迁移时需先手动安装新助手，再使用它的内置包。
+配套版使用 `v<版本>`。单独更新手机端时用 `phone-v<版本>`，单独更新穿戴端时用 `wear-v<版本>`，只上传本次更新的设备安装包及校验文件。助手从镜像的 `/updates/latest.json` 分别查找手机、Watch 5、Vela 完整版和 Lite 的稳定包。更新索引不可用时读取配套版与 GitHub 的分端发布。
+
+安装助手本身有改动时更新它的 `versionName` 和 `versionCode`，用 `installer-v<版本>` 发布 APK 和校验文件。独立发布使用 `--latest=false`，配套版继续供旧助手读取。助手从镜像的 `/installer/latest.json` 检查自身更新，镜像不可用时查询 GitHub 的安装助手标签。从旧包名迁移时需先手动安装新助手，再使用它的内置包。
 
 手环路径参考 [minstall v0.2.0](https://github.com/HyperionD/minstall/tree/v0.2.0)。手表路径使用 [libadb-android-bc 3.5.1](https://github.com/osservatorionessuno/libadb-android-bc/tree/3.5.1)。

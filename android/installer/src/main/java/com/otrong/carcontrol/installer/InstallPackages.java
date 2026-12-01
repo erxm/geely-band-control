@@ -22,14 +22,18 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 final class InstallPackages {
     private static final String LEGACY_PACKAGE = "com.garage.bandcontrol";
+    private static final int MAX_LOCAL_BYTES = 24 * 1024 * 1024;
 
     record Selected(byte[] bytes, String version, int versionCode, String source) {
         String label() { return source + " · v" + version; }
     }
+
+    record LocalPackage(InstallTarget target, String name, Selected selected) {}
 
     private record Version(String name, int code) {}
 
@@ -41,6 +45,30 @@ final class InstallPackages {
     InstallPackages(Context context, BundledPackages bundled) {
         this.context = context;
         this.bundled = bundled;
+    }
+
+    LocalPackage readLocal(InstallTarget target, String name, InputStream input) throws IOException {
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            byte[] bytes = GitHubRelease.readBounded(input, MAX_LOCAL_BYTES, deadline);
+            Version version = target.isRpk() ? validateRpk(target, bytes) : validateApk(target, bytes, null);
+            return new LocalPackage(target, name, new Selected(bytes, version.name, version.code, "本地文件"));
+        } catch (LegacyPackage legacy) {
+            throw new InstallFailure("所选文件仍使用旧包名，请选择新版腕上车控安装包。", legacy);
+        } catch (ZipException invalid) {
+            throw new InstallFailure("所选文件不是有效的 RPK。", invalid);
+        } catch (IOException invalid) {
+            throw new InstallFailure("无法使用所选文件。" + invalid.getMessage(), invalid);
+        }
+    }
+
+    Selected resolve(InstallTarget target, GitHubRelease.Release release, LocalPackage local,
+                     BandProtocol.Progress progress) throws IOException, InterruptedException {
+        if (local == null) return resolve(target, release, progress);
+        if (local.target() != target) {
+            throw new InstallFailure("本地 RPK 类型与所选设备不匹配，请重新选择 RPK 或恢复自动选包。");
+        }
+        return local.selected();
     }
 
     Selected resolve(InstallTarget target, GitHubRelease.Release release, BandProtocol.Progress progress)
@@ -55,7 +83,7 @@ final class InstallPackages {
                 byte[] bytes = download.bytes();
                 Version version = target.isRpk() ? validateRpk(target, bytes)
                         : validateApk(target, bytes, bundled.verifiedBytes(fallback));
-                if (!asset.tag().equals("v" + version.name)) throw new IOException("发布标签与包内版本不一致");
+                if (!asset.version().equals(version.name)) throw new IOException("发布标签与包内版本不一致");
                 if (version.code < fallback.versionCode()) {
                     throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }
@@ -80,8 +108,11 @@ final class InstallPackages {
             ZipEntry cert = zip.getEntry("META-INF/CERT");
             boolean hasThemes = zip.stream().anyMatch(item ->
                     item.getName().startsWith("common/themes/") && item.getName().endsWith(".jpg"));
-            if (manifest == null || cert == null || cert.getSize() <= 0 || hasThemes != (target == InstallTarget.BAND)) {
-                throw new IOException("穿戴安装包签名结构或 RPK 类型不匹配");
+            if (manifest == null || cert == null || cert.isDirectory() || cert.getSize() <= 0) {
+                throw new IOException("RPK 缺少清单或签名");
+            }
+            if (hasThemes != (target == InstallTarget.BAND)) {
+                throw new IOException("所选 RPK 与当前设备所需的普通版或 Lite 版不匹配");
             }
             try (InputStream input = zip.getInputStream(manifest)) {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
@@ -104,7 +135,6 @@ final class InstallPackages {
     private Version validateApk(InstallTarget target, byte[] bytes, byte[] reference) throws IOException {
         PackageInfo apk = readApk(bytes);
         requirePackage(target, apk.packageName);
-        PackageInfo bundledApk = readApk(reference);
         boolean isWatch = apk.reqFeatures != null && Arrays.stream(apk.reqFeatures)
                 .anyMatch(feature -> "android.hardware.type.watch".equals(feature.name)
                         && (feature.flags & FeatureInfo.FLAG_REQUIRED) != 0);
@@ -113,9 +143,12 @@ final class InstallPackages {
                 : Arrays.asList("com.otrong.carcontrol.watch.WatchActivity", "com.garage.watchcontrol.WatchActivity");
         if (isWatch != (target == InstallTarget.WATCH)
                 || apk.activities == null || Arrays.stream(apk.activities).map((ActivityInfo entry) -> entry.name)
-                        .noneMatch(activities::contains)
-                || !signers(apk).equals(signers(bundledApk))) {
-            throw new IOException("APK 目标设备、应用入口或签名与内置包不符");
+                        .noneMatch(activities::contains)) {
+            throw new IOException("APK 目标设备或应用入口不符");
+        }
+        Set<Signature> apkSigners = signers(apk);
+        if (reference != null && !apkSigners.equals(signers(readApk(reference)))) {
+            throw new IOException("APK 签名与内置包不符");
         }
         return version(apk.versionName, apk.getLongVersionCode());
     }
