@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 穿戴安装排障"
+  short_description: "按设备与安装阶段定位选包、蓝牙认证、传输回执或无线调试失败。"
+  default_prompt: "使用 $pocket-car-installer 用这份安装日志定位小米手环 10 Pro 在哪一步失败。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 新手表平台适配"
+  short_description: "核实目标型号的平台能力，逐步验证手表预览包、手机通信与功能范围。"
+  default_prompt: "使用 $pocket-car-wear-port 评估一款新 OPPO 手表能否复用现有试装包。"

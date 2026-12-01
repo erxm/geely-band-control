@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 穿戴连接与同步"
+  short_description: "跟踪小米运动健康与 Watch 直连，从首次握手查到车况和在线主题应用回报。"
+  default_prompt: "使用 $pocket-car-wear-sync 排查手环已连上但在线主题一直显示同步中的原因。"

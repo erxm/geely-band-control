@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 穿戴界面回归"
+  short_description: "核对首开与再次亮屏、多种屏形及主题显示，验证实际交付的 APK 或 RPK。"
+  default_prompt: "使用 $pocket-car-wear-ui 排查圆表首次打开时从单屏闪到双屏的现象。"

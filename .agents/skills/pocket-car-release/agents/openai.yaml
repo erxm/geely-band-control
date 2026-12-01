@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 构建与发布"
+  short_description: "选择配套或单端发布范围，核验签名、更新清单及官网实际下载包。"
+  default_prompt: "使用 $pocket-car-release 给这次手机端改动打一个可覆盖升级的试装包。"

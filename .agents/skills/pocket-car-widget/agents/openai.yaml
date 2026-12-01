@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 品牌小组件与授权"
+  short_description: "从手机绑定的小组件追踪品牌识别、动作回执及覆盖升级后的授权状态。"
+  default_prompt: "使用 $pocket-car-widget 排查领克手表端两个按钮显示未知的原因。"
