@@ -4,6 +4,12 @@ import { sha256 } from './sha256.js'
 const CHUNK_CHARS = 1400
 const MAX_BYTES = 48 * 1024
 export const THEME_ASSET = 'theme_asset'
+export const THEME_SYNC_FEATURE = 'theme_sync_status'
+export const THEME_CHUNK_RETRIES = 2
+
+export function validThemeToken(token) {
+  return typeof token === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token)
+}
 
 export function readOnlineTheme(value) {
   if (!value || typeof value.id !== 'string' || value.id === 'classic' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(value.id)
@@ -21,8 +27,8 @@ export function onlineThemeFile(theme, phase) {
   return 'internal://files/theme_' + theme.id + '_v' + theme.version + '_' + phase + '.png'
 }
 
-export function createThemeTransfer(config, phase = 'day') {
-  return { config, phase, chunks: [], hash: '', bytes: 0, saving: false }
+export function createThemeTransfer(config, phase = 'day', token = '') {
+  return { config, phase, token, chunks: [], hash: '', bytes: 0, saving: false, retries: 0, failed: false }
 }
 
 export function themeRequest(transfer) {
@@ -49,6 +55,7 @@ export function acceptThemeChunk(transfer, reply) {
   if (total !== reply.total || transfer.bytes !== bytes || transfer.hash !== reply.sha256
       || reply.data.length !== Math.min(CHUNK_CHARS, chars - offset * CHUNK_CHARS)) throw new Error('Invalid theme transfer')
   transfer.chunks.push(reply.data)
+  transfer.retries = 0
   if (transfer.chunks.length !== total) return null
   const image = decodeBase64(transfer.chunks.join(''))
   if (image.length !== bytes || sha256(image) !== transfer.hash || !sizedPng(image)) {

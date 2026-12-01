@@ -7,6 +7,7 @@ import com.otrong.carcontrol.appearance.OnlineTheme;
 import com.otrong.carcontrol.appearance.OnlineTheme.Asset;
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeFiles;
+import com.otrong.carcontrol.appearance.WearThemeSync;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -21,11 +22,14 @@ final class WatchThemeTransfer {
 
     private final Context context;
     private ThemeConfig target;
+    private String token = "";
     private StringBuilder chunks;
     private Asset role;
     private int index;
     private String hash;
     private int expectedLength;
+    private int retries;
+    private boolean failed;
 
     WatchThemeTransfer(Context context) {
         this.context = context;
@@ -37,19 +41,29 @@ final class WatchThemeTransfer {
 
     private Asset nextMissing(OnlineTheme theme) {
         for (Asset file : List.of(Asset.WATCH_DAY, Asset.WATCH_NIGHT)) {
-            long length = ThemeFiles.asset(context, theme, file).length();
+            var path = ThemeFiles.asset(context, theme, file);
+            long length = path.length();
             if (length <= 0 || length > file.maxBytes) return file;
+            var info = new BitmapFactory.Options();
+            info.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path.getPath(), info);
+            if (!validImage(info, file)) return file;
         }
         return null;
     }
 
-    void offer(ThemeConfig received) {
+    void offer(ThemeConfig received, String syncToken) {
         if (target == null || !target.online().equals(received.online())) {
             target = received;
             nextAsset();
         } else {
             target = received;
+            if (!token.equals(syncToken)) {
+                if (failed) nextAsset();
+                else retries = 0;
+            }
         }
+        token = syncToken;
     }
 
     private void nextAsset() {
@@ -58,14 +72,33 @@ final class WatchThemeTransfer {
         index = 0;
         hash = null;
         expectedLength = 0;
+        retries = 0;
+        failed = false;
     }
 
-    boolean pending() { return target != null && role != null; }
+    boolean pending() { return target != null && role != null && !failed; }
+
+    boolean failedFor(OnlineTheme theme, String syncToken) {
+        return failed && target != null && target.online().equals(theme) && token.equals(syncToken);
+    }
+
+    void fail() {
+        failed = true;
+        chunks = null;
+    }
+
+    boolean retryChunk() {
+        if (!pending()) return false;
+        if (retries++ < WearThemeSync.CHUNK_RETRIES) return true;
+        fail();
+        return false;
+    }
 
     void clear() {
         target = null;
         role = null;
         chunks = null;
+        failed = false;
     }
 
     JSONObject request(String id) throws JSONException {
@@ -96,6 +129,7 @@ final class WatchThemeTransfer {
             throw new IOException("Invalid theme chunk");
         }
         chunks.append(slice);
+        retries = 0;
         index++;
         if (index != total) return null;
 
@@ -106,12 +140,21 @@ final class WatchThemeTransfer {
         var imageInfo = new BitmapFactory.Options();
         imageInfo.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(image, 0, image.length, imageInfo);
-        if (!"image/webp".equals(imageInfo.outMimeType) || imageInfo.outWidth < 1 || imageInfo.outHeight < 1
-                || imageInfo.outWidth > role.maxDimension || imageInfo.outHeight > role.maxDimension) {
+        if (!validImage(imageInfo, role)) {
             throw new IOException("Invalid watch theme image");
         }
+        var sample = new BitmapFactory.Options();
+        sample.inSampleSize = 2;
+        var decoded = BitmapFactory.decodeByteArray(image, 0, image.length, sample);
+        if (decoded == null) throw new IOException("Watch theme image cannot be rendered");
+        decoded.recycle();
         ThemeFiles.write(ThemeFiles.asset(context, target.online(), role), image);
         nextAsset();
         return pending() ? null : target;
+    }
+
+    private static boolean validImage(BitmapFactory.Options image, Asset role) {
+        return "image/webp".equals(image.outMimeType) && image.outWidth >= 1 && image.outHeight >= 1
+                && image.outWidth <= role.maxDimension && image.outHeight <= role.maxDimension;
     }
 }

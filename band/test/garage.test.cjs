@@ -2125,6 +2125,117 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
 const { createHash } = require('node:crypto')
 const onlineFixtureFile = process.env.ONLINE_THEME_WIRE_FILE
 
+const THEME_SELECTION = '00000000-0000-0000-0000-000000000001'
+const THEME_RETRY = '00000000-0000-0000-0000-000000000002'
+const SYNC_FEATURES = ['refresh', 'theme_asset', 'theme_sync_status']
+const PREVIOUS_THEME = { themeId: 'ridge', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+const ONLINE_OFFER = { ...PREVIOUS_THEME, themeId: 'classic', followToken: THEME_SELECTION,
+  online: { id: 'resume-fixture', version: 1, title: 'Resume fixture' } }
+const SAMPLE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9G0AAAAASUVORK5CYII=', 'base64')
+
+function themeSyncLink() {
+  const files = {}
+  const link = start({ native: {
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success }) { files[uri] = Buffer.from(buffer); success() }
+    }
+  } })
+  link.hello({ features: SYNC_FEATURES, theme: PREVIOUS_THEME })
+  link.reply({ theme: ONLINE_OFFER })
+  return { ...link, files }
+}
+
+function sendThemeFrame(link, image, overrides = {}) {
+  const request = link.page.pending
+  assert.equal(request.type, 'theme_asset')
+  const base64 = image.toString('base64')
+  const begin = request.index * 1400
+  link.receive({ id: request.id, v: 1, type: 'theme_asset_reply', index: request.index,
+    total: Math.ceil(base64.length / 1400), bytes: image.length, data: base64.slice(begin, begin + 1400),
+    sha256: createHash('sha256').update(image).digest('hex'), ...overrides })
+}
+
+test('online theme resumes the same chunk after reconnection and acknowledges only the complete pair', () => {
+  const link = themeSyncLink()
+  const padded = Buffer.concat([SAMPLE_PNG, Buffer.alloc(1400)])
+  sendThemeFrame(link, padded)
+  assert.equal(link.page.pending.index, 1)
+  const oldRequest = link.page.pending.id
+  link.connection.onclose()
+  link.advance(0)
+  assert.equal(link.page.pending.type, 'hello')
+  link.receive({ v: 1, id: link.page.pending.id, type: 'hello-reply', protocol: 1, phoneApp: '0.5.2',
+    features: SYNC_FEATURES, theme: ONLINE_OFFER })
+  assert.deepEqual(Array.from(link.page.pending.themeSync), [THEME_SELECTION, 'syncing'])
+  link.reply({ theme: ONLINE_OFFER })
+  assert.equal(link.page.pending.index, 1)
+  assert.notEqual(link.page.pending.id, oldRequest)
+  sendThemeFrame(link, padded)
+  assert.equal(link.page.phoneTheme.themeId, 'ridge')
+  assert.equal(link.page.pending.role, 'vela-night')
+  sendThemeFrame(link, SAMPLE_PNG)
+  assert.deepEqual(Array.from(link.page.pending.themeSync), [THEME_SELECTION, 'applied'])
+  assert.equal(Object.keys(link.files).length, 2)
+})
+
+test('invalid theme stays failed without replacing the old theme and retries only the unfinished image', () => {
+  const link = themeSyncLink()
+  sendThemeFrame(link, SAMPLE_PNG)
+  assert.equal(link.page.pending.role, 'vela-night')
+  sendThemeFrame(link, SAMPLE_PNG, { sha256: '0'.repeat(64) })
+  assert.equal(link.page.phoneTheme.themeId, 'ridge')
+  assert.deepEqual(Array.from(link.page.pending.themeSync), [THEME_SELECTION, 'failed'])
+  link.reply({ theme: ONLINE_OFFER })
+  assert.equal(link.page.pending, null)
+  link.page.syncStatus()
+  link.reply({ theme: { ...ONLINE_OFFER, syncToken: THEME_RETRY } })
+  assert.equal(link.page.pending.role, 'vela-night')
+  assert.equal(link.page.pending.index, 0)
+  sendThemeFrame(link, SAMPLE_PNG)
+  assert.deepEqual(Array.from(link.page.pending.themeSync), [THEME_RETRY, 'applied'])
+  link.reply({ theme: { ...ONLINE_OFFER, syncToken: THEME_RETRY } })
+  link.page.onThemeImageError()
+  assert.equal(link.page.phoneTheme.themeId, 'ridge')
+  assert.deepEqual(Array.from(link.page.pending.themeSync), [THEME_RETRY, 'failed'])
+})
+
+test('theme download timeouts retry two times at the same chunk and leave other status requests available', () => {
+  const link = themeSyncLink()
+  for (let attempt = 0; attempt < 3; attempt++) {
+    assert.equal(link.page.pending.type, 'theme_asset')
+    assert.equal(link.page.pending.index, 0)
+    link.advance(8000)
+    assert.deepEqual(Array.from(link.page.pending.themeSync),
+      [THEME_SELECTION, attempt < 2 ? 'syncing' : 'failed'])
+    link.reply({ theme: ONLINE_OFFER })
+  }
+  assert.equal(link.page.pending, null)
+  assert.equal(link.page.phoneTheme.themeId, 'ridge')
+})
+
+test('a fresh Vela page resumes at night after saving the verified day image', () => {
+  const values = {}
+  const native = {
+    '@app-module/system.storage': {
+      get({ key, success }) { success(values[key]) },
+      set({ key, value }) { values[key] = value }
+    },
+    '@app-module/system.file': {
+      writeArrayBuffer({ success }) { success() }
+    }
+  }
+  const first = start({ native })
+  first.hello({ features: SYNC_FEATURES, theme: PREVIOUS_THEME })
+  first.reply({ theme: ONLINE_OFFER })
+  sendThemeFrame(first, SAMPLE_PNG)
+  assert.equal(first.page.pending.role, 'vela-night')
+  const reopened = start({ native })
+  reopened.hello({ features: SYNC_FEATURES, theme: ONLINE_OFFER })
+  reopened.reply({ theme: ONLINE_OFFER })
+  assert.equal(reopened.page.phoneTheme.themeId, 'ridge')
+  assert.equal(reopened.page.pending.role, 'vela-night')
+})
+
 test('Band 10 Pro uses both downloaded theme images and keeps them after reopening', () => {
   const values = { 'rect-two-page': 'off' }
   const files = {}

@@ -156,6 +156,8 @@ public final class MainActivity extends Activity {
     private View homeFade;
     private View navigationShade;
     private FrameLayout themePreview;
+    private TextView wearableThemeSyncStatus;
+    private Button retryWearableTheme;
     private GradientDrawable themePreviewBackground;
     private ImageView themeImage;
     private View themePreviewShade;
@@ -693,7 +695,16 @@ public final class MainActivity extends Activity {
         themePreview.addView(copy, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
         themePreview.setMinimumHeight(dp(92));
         themePreview.setOnClickListener(view -> openWearableTheme());
-        return themePreview;
+        LinearLayout section = column();
+        add(section, themePreview, 0);
+        wearableThemeSyncStatus = text("", 13, MUTED, false);
+        wearableThemeSyncStatus.setVisibility(View.GONE);
+        wearableThemeSyncStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(section, wearableThemeSyncStatus, 6);
+        retryWearableTheme = button("重试同步", app::retryWearableTheme);
+        retryWearableTheme.setVisibility(View.GONE);
+        add(section, retryWearableTheme, 6);
+        return section;
     }
 
     private void openPhoneTheme() {
@@ -733,7 +744,6 @@ public final class MainActivity extends Activity {
             if (!wearable) app.setPhoneTheme(app.phoneTheme().withOnline(selection));
             if (syncWearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
             themeClock.refresh();
-            if (syncWearable) Toast.makeText(this, "请在穿戴端打开腕上车控同步主题", Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -800,6 +810,10 @@ public final class MainActivity extends Activity {
     }
 
     private void updateScreen() {
+        var sync = app.wearableThemeSync();
+        if (!sync.text().contentEquals(wearableThemeSyncStatus.getText())) wearableThemeSyncStatus.setText(sync.text());
+        wearableThemeSyncStatus.setVisibility(sync.text().isEmpty() ? View.GONE : View.VISIBLE);
+        retryWearableTheme.setVisibility(sync.canRetry() ? View.VISIBLE : View.GONE);
         vehicleNameText.setText(app.vehicleName());
         vehicleNameSetting.setText(app.vehicleName());
         bandDisplayButton.setText("手环布局 · " + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));

@@ -11,6 +11,7 @@ import android.util.Log;
 
 import com.otrong.carcontrol.appearance.ThemeConfig;
 import com.otrong.carcontrol.appearance.ThemeStyles;
+import com.otrong.carcontrol.appearance.WearThemeSync;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -36,6 +37,7 @@ public final class GarageApp extends Application {
     private static final String HIDE_FROM_RECENTS_KEY = "hideFromRecents";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
     private static final String THEME_FOLLOW_KEY = "wearableThemeFollowToken";
+    private static final String THEME_RETRY_KEY = "wearableThemeRetryToken";
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
     private static final String BAND_DISPLAY_TWO_PAGE = "bandDisplayTwoPage";
     private static final String HAPTICS_ENABLED_KEY = "wearableHapticsEnabled";
@@ -60,7 +62,10 @@ public final class GarageApp extends Application {
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC_SYSTEM;
     private ThemeConfig wearableTheme = ThemeConfig.CLASSIC_SYSTEM;
     private String themeFollowToken = "";
+    private String themeRetryToken = "";
     private ThemeAssetReplies themeAssetReplies;
+    private final WearThemeSyncStatus themeSync = new WearThemeSyncStatus();
+    private final Runnable expireThemeSync = this::expireThemeSyncDevices;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -83,6 +88,12 @@ public final class GarageApp extends Application {
         ThemeConfig savedWearableTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
         if (savedWearableTheme != null) wearableTheme = savedWearableTheme;
         themeFollowToken = prefs.getString(THEME_FOLLOW_KEY, "");
+        themeRetryToken = prefs.getString(THEME_RETRY_KEY, "");
+        if (!WearThemeSync.validToken(themeRetryToken)) themeRetryToken = "";
+        if (wearableTheme.online() != null && !WearThemeSync.validToken(themeFollowToken)) {
+            themeFollowToken = UUID.randomUUID().toString();
+            prefs.edit().putString(THEME_FOLLOW_KEY, themeFollowToken).apply();
+        }
         ThemeConfig savedPhoneTheme = ThemeConfig.parse(prefs.getString(PHONE_THEME_KEY, ""));
         if (!prefs.getBoolean(PHONE_THEME_DEFAULT_MIGRATED, false)) {
             // Older versions saved the classic phone theme with a preset schedule and hid its mode.
@@ -209,13 +220,48 @@ public final class GarageApp extends Application {
     void setWearableTheme(ThemeConfig theme) {
         wearableTheme = theme;
         themeFollowToken = UUID.randomUUID().toString();
+        themeRetryToken = "";
         prefs.edit().putString(WEARABLE_THEME_KEY, theme.encode())
-                .putString(THEME_FOLLOW_KEY, themeFollowToken).apply();
+                .putString(THEME_FOLLOW_KEY, themeFollowToken).remove(THEME_RETRY_KEY).apply();
+        changed();
+    }
+
+    WearThemeSyncStatus.Summary wearableThemeSync() {
+        return wearableTheme.online() == null ? new WearThemeSyncStatus.Summary("", false)
+                : themeSync.summary(themeRetryToken.isEmpty() ? themeFollowToken : themeRetryToken);
+    }
+
+    void retryWearableTheme() {
+        if (!wearableThemeSync().canRetry()) return;
+        themeRetryToken = UUID.randomUUID().toString();
+        prefs.edit().putString(THEME_RETRY_KEY, themeRetryToken).apply();
+        changed();
+    }
+
+    private void updateThemeSync(WearTransport.Session session, WearThemeSync.Report report) {
+        var before = wearableThemeSync();
+        themeSync.observe(session, report, SystemClock.elapsedRealtime());
+        scheduleThemeSyncExpiry();
+        if (!before.equals(wearableThemeSync())) changed();
+    }
+
+    private void scheduleThemeSyncExpiry() {
+        main.removeCallbacks(expireThemeSync);
+        long expiry = themeSync.nextExpiry();
+        if (expiry > 0) main.postDelayed(expireThemeSync, Math.max(1, expiry - SystemClock.elapsedRealtime()));
+    }
+
+    private void expireThemeSyncDevices() {
+        var before = wearableThemeSync();
+        themeSync.expire(SystemClock.elapsedRealtime());
+        scheduleThemeSyncExpiry();
+        if (!before.equals(wearableThemeSync())) changed();
     }
 
     private JSONObject wearableThemeReply() throws JSONException {
         JSONObject theme = wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json();
         if (!themeFollowToken.isEmpty()) theme.put(ThemeConfig.FOLLOW_TOKEN, themeFollowToken);
+        if (!themeRetryToken.isEmpty()) theme.put(WearThemeSync.RETRY_TOKEN, themeRetryToken);
         return theme;
     }
 
@@ -423,6 +469,10 @@ public final class GarageApp extends Application {
     private void onWearDisconnected(WearTransport.Session session) {
         actions.confirmations.disconnect(session);
         nodeThemeDay.remove(session);
+        if (themeSync.disconnected(session)) {
+            scheduleThemeSyncExpiry();
+            if (wearableTheme.online() != null) changed();
+        }
     }
 
     void setService(boolean running) {
@@ -567,10 +617,11 @@ public final class GarageApp extends Application {
                             .put("haptics", wearableHaptics)
                             .put("theme", wearableThemeReply());
                     if (session.transport() == ModuleRegistry.Wear.VELA) hello.put("bandDisplay", bandDisplay.json());
-                    hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK);
+                    hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
                     return hello;
                 });
                 case "status" -> {
+                    updateThemeSync(session, request.themeSync());
                     if (request.themeDay() != null) nodeThemeDay.put(session, request.themeDay());
                     if (session.transport() == ModuleRegistry.Wear.VELA) saveBandDisplay(bandDisplay.accept(request.bandDisplay()));
                     reply(session, request, "ready", "已读取手机车况");
