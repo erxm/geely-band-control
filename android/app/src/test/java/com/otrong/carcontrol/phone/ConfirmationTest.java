@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -65,5 +66,19 @@ public final class ConfirmationTest {
         assertFalse(registry.consume("band", CarAction.LOCK, token, reversed.key(), 10));
         token = registry.prepare("band", CarAction.LOCK, original.key(), 0);
         assertTrue(registry.consume("band", CarAction.LOCK, token, sameButtonRedrawn.key(), 10));
+    }
+
+    @Test public void statelessQuickActionsAndLynkFunctionNamesAreIdentified() {
+        BrandAdapter.Target lynkFind = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 1, 1, "fr_kjck",
+                "fp", "寻车", "", null, LynkWidgetIcons.Kind.FIND, 0);
+        BrandAdapter.Target lynkEngine = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 1, 1, "fr_kjck",
+                "fp", "发动机", "", null, LynkWidgetIcons.Kind.ENGINE, 0);
+        assertTrue(ConfirmationCoordinator.isStatelessQuickAction(CarAction.FIND, null));
+        assertTrue(ConfirmationCoordinator.isStatelessQuickAction(CarAction.LYNK_KJCK, lynkFind));
+        assertFalse(ConfirmationCoordinator.isStatelessQuickAction(CarAction.LYNK_KJCK, lynkEngine));
+        assertEquals("车锁", LynkConfirmation.LOCK_TOGGLE.functionName());
+        assertEquals("寻车", LynkConfirmation.FIND.functionName());
+        assertEquals("发动机", LynkConfirmation.ENGINE.functionName());
+        assertFalse(LynkConfirmation.FIND.matches("确认寻车"));
     }
 }

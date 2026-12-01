@@ -309,7 +309,16 @@ public final class GarageApp extends Application {
 
     String exportDiagnostics() {
         String model = (Build.MANUFACTURER + " " + Build.MODEL).trim();
-        return WearDiagnostics.formatDiagnosticExport(
+        GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
+        boolean validReading = card != null && widgets.hasValidReading(card.id);
+        String snapshot = WearDiagnostics.formatWidgetSnapshot(
+                brand,
+                card != null,
+                validReading,
+                isArmed(),
+                widgets == null ? java.util.Map.of() : widgets.resolve());
+        GalaxyProximity key = loadedCarKey();
+        return WearDiagnostics.formatSanitizedDiagnosticBundle(
                 BuildConfig.VERSION_NAME,
                 Build.VERSION.SDK_INT,
                 model,
@@ -318,6 +327,9 @@ public final class GarageApp extends Application {
                 link.status(),
                 link.canAuthorize(),
                 link.isAuthorizing(),
+                snapshot,
+                actions.recentDispatches(),
+                key == null ? List.of() : key.recentTransitions(),
                 uiEvents);
     }
 

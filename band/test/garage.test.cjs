@@ -2327,4 +2327,57 @@ test('online theme accepts the next batch without waiting for the normal status 
   link.reply({ theme })
   assert.equal(link.page.pending.type, 'theme_asset')
   assert.equal(link.page.pending.index, 12)
+
+test('auto-exit returns to watchface after 10 seconds hidden and can be toggled in Settings', () => {
+  const storage = new Map()
+  const native = {
+    '@app-module/system.storage': {
+      get({ key, success }) { success(storage.has(key) ? storage.get(key) : '') },
+      set({ key, value, complete }) { storage.set(key, value); if (complete) complete() }
+    }
+  }
+  let exits = 0
+  const link = start({ native, now: 1700000000000 })
+  link.page.$app = { exit() { exits += 1 } }
+  assert.equal(link.page.autoExitEnabled, true)
+
+  // Resuming within 10s cancels the exit timer and stays in the app.
+  link.page.onHide()
+  link.advance(5000)
+  link.page.onShow()
+  assert.equal(exits, 0)
+  assert.equal(link.page.visible, true)
+  link.advance(10000)
+  assert.equal(exits, 0)
+
+  // Staying hidden for 10s exits automatically.
+  link.page.onHide()
+  link.advance(10000)
+  assert.equal(exits, 1)
+
+  // Even if background timers are suspended during sleep, onShow exits once >= 10s have elapsed.
+  link.page.onShow()
+  link.page.onHide()
+  link.page.hiddenAt -= 10000
+  link.page.onShow()
+  assert.equal(exits, 2)
+  assert.equal(link.page.visible, false)
+
+  // Disabling the toggle persists across reopen and stops auto-exit.
+  link.page.onShow()
+  link.page.openSettings()
+  link.page.changeAutoExit({ checked: false })
+  assert.equal(link.page.autoExitEnabled, false)
+  assert.equal(storage.get('auto-exit'), 'off')
+  link.page.closeSettings()
+  link.page.onHide()
+  link.advance(15000)
+  assert.equal(exits, 2)
+
+  const reopened = start({ native, now: 1700000100000 })
+  reopened.page.$app = { exit() { exits += 1 } }
+  assert.equal(reopened.page.autoExitEnabled, false)
+  reopened.page.onHide()
+  reopened.advance(15000)
+  assert.equal(exits, 2)
 })

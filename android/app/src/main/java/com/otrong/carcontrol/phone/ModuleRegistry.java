@@ -80,16 +80,22 @@ final class ModuleRegistry {
     }
 
     enum CarKey {
-        GALAXY(BrandConfig.GALAXY, GalaxyProximity::new, GalaxyProximity::revokeSavedBinding);
+        GALAXY(BrandConfig.GALAXY, GalaxyProximity::new, GalaxyProximity::revokeSavedBinding,
+                GalaxyCapabilityPack.INSTANCE, BleCarTransport::new);
 
         private final BrandConfig brand;
         private final CarKeyFactory factory;
         private final Consumer<SharedPreferences> revokeSavedBinding;
+        private final CapabilityPack capabilityPack;
+        private final Supplier<CarTransport> transportFactory;
 
-        CarKey(BrandConfig brand, CarKeyFactory factory, Consumer<SharedPreferences> revokeSavedBinding) {
+        CarKey(BrandConfig brand, CarKeyFactory factory, Consumer<SharedPreferences> revokeSavedBinding,
+               CapabilityPack capabilityPack, Supplier<CarTransport> transportFactory) {
             this.brand = brand;
             this.factory = factory;
             this.revokeSavedBinding = revokeSavedBinding;
+            this.capabilityPack = capabilityPack;
+            this.transportFactory = transportFactory;
         }
 
         static CarKey forBrand(BrandConfig brand) {
@@ -98,6 +104,10 @@ final class ModuleRegistry {
         }
 
         GalaxyProximity open(GarageApp app, SharedPreferences prefs) { return factory.create(app, prefs); }
+
+        CapabilityPack capabilityPack() { return capabilityPack; }
+
+        CarTransport openTransport() { return transportFactory.get(); }
 
         void revokeSavedBinding(SharedPreferences prefs) { revokeSavedBinding.accept(prefs); }
     }
