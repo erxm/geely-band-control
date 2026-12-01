@@ -168,7 +168,6 @@ public final class MainActivity extends Activity {
     private AlertDialog officialDialog;
     private AlertDialog voiceConfirmationDialog;
     private Button confirmationSettings;
-    private Button quickFind;
     private Button voiceConfirmation;
     private ThemeClock themeClock;
     private final ThemeStyles themeStyles = new ThemeStyles();
@@ -436,8 +435,6 @@ public final class MainActivity extends Activity {
         add(controlPanel, liveControl, 12);
         confirmationSettings = button("二次确认", this::showControlConfirmationSettings);
         add(controlPanel, confirmationSettings, 8);
-        quickFind = button("一键寻车", () -> toast(app.actions.executePhoneQuickAction(CarAction.FIND)));
-        add(controlPanel, quickFind, 8);
         voiceConfirmation = button("确认米家语音操作", () -> showVoiceConfirmation(null));
         voiceConfirmation.setActivated(true);
         add(controlPanel, voiceConfirmation, 8);
@@ -625,7 +622,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean showsHomeFeature(HomeFeature feature) {
-        return homeDisplay.getBoolean(feature.key, false);
+        return homeDisplay.getBoolean(feature.key, true);
     }
 
     private void addHomeFeature(LinearLayout parent, HomeFeature feature, View card) {
@@ -1284,8 +1281,6 @@ public final class MainActivity extends Activity {
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
         confirmationSettings.setEnabled(controls.values().stream().anyMatch(control -> control.target() != null));
-        BrandAdapter.Control quickFindControl = armed ? app.actions.quickActionControl(CarAction.FIND) : null;
-        quickFind.setVisibility(quickFindControl != null && quickFindControl.ready() ? View.VISIBLE : View.GONE);
         voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);
         phoneConfirmation.setVisibility(app.actions.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
     }

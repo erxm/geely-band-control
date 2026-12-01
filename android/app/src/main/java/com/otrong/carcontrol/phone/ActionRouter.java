@@ -45,7 +45,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PHONE_QUICK, PROXIMITY }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {}
@@ -420,49 +420,10 @@ final class ActionRouter {
         return note;
     }
 
-    private boolean canUsePhoneUi() {
+    private boolean canUseGalaxyPhoneKey() {
+        if (app.brand != BrandConfig.GALAXY) return false;
         KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
         return app.widgets != null && app.phoneVisible() && keyguard != null && !keyguard.isKeyguardLocked();
-    }
-
-    private boolean canUseGalaxyPhoneKey() {
-        return app.brand == BrandConfig.GALAXY && canUsePhoneUi();
-    }
-
-    BrandAdapter.Control quickActionControl(CarAction action) {
-        if (app.widgets == null) return null;
-        if (app.brand == BrandConfig.LYNKCO) {
-            if (action != CarAction.FIND) return null;
-            BrandAdapter.Control selected = null;
-            for (BrandAdapter.Control candidate : app.activeBrand().resolve().values()) {
-                if (candidate.target() != null && candidate.target().isLynkFind()) {
-                    if (selected != null) return null;
-                    selected = candidate;
-                }
-            }
-            return selected;
-        }
-        return control(action);
-    }
-
-    String executePhoneQuickAction(CarAction action) {
-        if (!canUsePhoneUi()) {
-            return "请解锁手机并在口袋车控首页触发";
-        }
-        String blocked = liveControlNotice(controlPause(), false);
-        if (!blocked.isEmpty()) return blocked;
-        BrandAdapter.Control control = quickActionControl(action);
-        if (control == null || control.target() == null) return UNMAPPED.replace("银河", app.brand.name);
-        if (!ConfirmationCoordinator.isStatelessQuickAction(action, control.target())) {
-            return "该动作不支持手机快捷直达";
-        }
-        if (!control.ready()) return control.blockedReason();
-        BrandAdapter.Target target = control.target();
-        DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.PHONE_QUICK, null, action,
-                target, lynkConfirmation(target), null));
-        String note = "dispatched".equals(result.state()) ? "已发送「" + action.label + "」" : result.note();
-        app.setResult(app.brand.name + " · " + note);
-        return note;
     }
 
     ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
@@ -549,7 +510,6 @@ final class ActionRouter {
             case MI_HOME -> app.miHomeReady();
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
-            case PHONE_QUICK -> canUsePhoneUi();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
         };
         BrandAdapter.Target target = authorized.target();
