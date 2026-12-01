@@ -15,17 +15,17 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机端为 **v0.4.16**（`versionCode` 77），Vela 完整版为 **v0.4.5**，Watch 5 和 Vela Lite 为 **v0.4.4**，独立安装助手为 **v0.4.5**。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端、Watch 5、Vela 完整版和 Lite 为 **v0.4.25**（构建号 86），独立安装助手为 **v0.4.16**（构建号 77）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.4.16/pocket-car-control.apk) |
-| 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.4.5/wrist-car-control.rpk) |
-| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.4/wrist-car-control-lite.rpk) |
-| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.4/wrist-car-control-watch.apk) |
-| Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.5 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.5/wrist-car-control-installer.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/pocket-car-control.apk) |
+| 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/wrist-car-control.rpk) |
+| 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/wrist-car-control-lite.rpk) |
+| 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/wrist-car-control-watch.apk) |
+| Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.16 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.16/wrist-car-control-installer.apk) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.4.16) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256 校验文件](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.4.16/SHA256SUMS.txt)
+[配套版发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/v0.4.25) · [下载镜像](https://car.otrong.com/) · [配套包 SHA-256 校验文件](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)（朱砂红图标）可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端和 Watch 5 都可从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -61,7 +61,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 - **主题与日夜切换**：三端提供「经典」「蓝天与星空」「山脊营地」「城市天际线」「海岸灯塔」「雪山映湖」6 套场景，支持按自定义时间切换、固定日景/夜景，或跟随系统深浅色。
 - **独立外观设置**：点手机首页右上角齿轮，进入「设置 → 手机主题」修改手机 App 外观。首页的「穿戴设备 → 穿戴主题」可上下滑动场景滚轮预览日景和夜景，保存后同步给手环和手表。选「跟随手机系统」时，穿戴端在同步车况时收到手机系统对应的日景或夜景。
 - **Watch 5 与手环差异**：支持本机主题的穿戴端可在「设置 → 外观主题」选择跟随手机或独立场景，Watch 5 可跟随手表系统；跑道小屏与 Lite 版精简内置壁纸以降低资源占用，使用精简样式或跟随车控状态展示。
-- **四套桌面图标**。手机端和 Watch 5 可在应用内切换「紫色软胶（默认）」「黑白几何」「红色复古」「钴蓝折角」。Vela 可按构建说明生成同包名、同签名的对应图标 RPK。[构建说明](docs/development.md) · [已发布的旧包名图标包](https://github.com/zjs215/pocket-car-control/releases/download/v0.3.10/vela-icon-variants.zip)
+- **四套桌面图标**。手机端和 Watch 5 可在应用内切换「紫色软胶（默认）」「黑白几何」「红色复古」「钴蓝折角」。Vela 可按构建说明生成同包名、同签名的对应图标 RPK。[构建说明](docs/development.md) · [Vela 图标包](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.25/vela-icon-variants.zip)
 - **布局与震动**：手机「手环布局」与支持单双屏切换的穿戴端同步。双屏首页显示总续航、油电进度和车辆状态，第二屏显示车控（圆屏/方盘支持 3 按钮横向排版与设置页侧滑返回）；单屏纵向滚动，点车况区域可切换总续航与油电分项。长方形和跑道屏手环的车控按钮单列排列。手机端「车控震动」开关和穿戴端设置页均可控制操作震动提示。
 
 ## 绑定真实车况

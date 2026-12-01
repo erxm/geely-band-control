@@ -44,6 +44,7 @@ const RECT_TWO_PAGE_KEY = 'rect-two-page'
 const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
 const ROUND_STATUS_WAIT_MS = 11000
 const ROUND_REFRESH_WAIT_MS = 14000
+const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
@@ -390,6 +391,15 @@ export function createGaragePage(options = {}) {
     },
     hasRealCarImage() {
       return !!this.carImageSrc && this.carImageSrc !== DEFAULT_CAR_IMAGE
+    },
+    roundCarImage() {
+      if (this.hasRealCarImage) return this.carImageSrc
+      const name = this.vehicleName.toUpperCase()
+      if (/MPV|^极氪\s*(009|MIX)|\b(009|MIX)\b|翼真/.test(name)) return ROUND_CAR_ART + 'mpv.png'
+      if (/轿车|星耀|星瑞|帝豪|缤瑞|博瑞|\b(E8|L6|007|007GT|Z10)\b/.test(name)) return ROUND_CAR_ART + 'sedan.png'
+      if (/SUV|星舰|星越|博越|缤越|豪越|\b(E5|L7|7X|9X|Z20)\b/.test(name)
+          || this.brand === 'LYNKCO' && /\b(01|05|06|08|09)\b/.test(name)) return ROUND_CAR_ART + 'suv.png'
+      return ROUND_CAR_ART + 'neutral.png'
     },
     singleControlRows() {
       if (this.compatibilityNotice) return []

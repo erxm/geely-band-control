@@ -109,7 +109,7 @@
       </div>
       <div class="round-dial round-dial-reveal" else>
         <text class="{{ 'round-name' + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
-        <image class="round-car" if="{{ roundSinglePhase === 'ready' }}" src="{{ displayCarImage }}" @error="onCarImageError"></image>
+        <image class="round-car" if="{{ roundSinglePhase === 'ready' }}" src="{{ roundCarImage }}" @error="onCarImageError"></image>
         <div class="round-car-message" else>
           <text class="{{ 'round-message' + (themeDay ? ' round-ink-day' : '') }}">{{ roundStatusMessage }}</text>
         </div>

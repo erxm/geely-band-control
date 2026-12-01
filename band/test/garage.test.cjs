@@ -261,7 +261,7 @@ test('round single screen renders an inert skeleton, then every mapped tile in t
     link.reply(status)
     const ready = roundElements(link)
     assert.ok(ready.every(node => node.tag !== 'scroll' && !node.classes.includes('round-skeleton')))
-    assert.equal(ready.find(node => node.classes.includes('round-car')).src, DEFAULT_CAR)
+    assert.equal(ready.find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/suv.png')
     for (const label of ['续航 641 km', '124 km', '70%', '已驻车', '11/30 20:01']) {
       assert.ok(ready.some(node => node.text === label), label)
     }
@@ -301,7 +301,7 @@ test('round single screen waits for its cached image, recovers from timeout and 
   const car = roundElements(link).find(node => node.classes.includes('round-car'))
   assert.equal(car.src, uri)
   car.events.error({})
-  assert.equal(roundElements(link).find(node => node.classes.includes('round-car')).src, DEFAULT_CAR)
+  assert.equal(roundElements(link).find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/sedan.png')
 
   const unresponsive = start(roundSingleFixture())
   unresponsive.advance(12000)
