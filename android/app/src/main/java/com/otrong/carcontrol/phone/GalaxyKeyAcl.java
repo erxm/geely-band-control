@@ -21,4 +21,8 @@ final class GalaxyKeyAcl {
     }
 
     boolean disconnected() { return disconnected; }
+
+    boolean allowsConnectedRssi(boolean notificationRoute, boolean notificationReady) {
+        return !disconnected && (!notificationRoute || notificationReady);
+    }
 }

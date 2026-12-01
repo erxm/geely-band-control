@@ -15,6 +15,20 @@ public final class GalaxyKeyAclTest {
         assertFalse(acl.recentlyConnected(14_001));
     }
 
+    @Test public void widgetRangingDoesNotNeedNotificationButBothRoutesRejectADisconnect() {
+        GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
+        assertTrue(acl.allowsConnectedRssi(false, false));
+        assertFalse(acl.allowsConnectedRssi(true, false));
+        assertTrue(acl.allowsConnectedRssi(true, true));
+
+        acl.observe("bound", false, 1_000);
+        assertFalse(acl.allowsConnectedRssi(false, false));
+        assertFalse(acl.allowsConnectedRssi(true, true));
+
+        acl.observe("bound", true, 2_000);
+        assertTrue(acl.allowsConnectedRssi(false, false));
+    }
+
     @Test public void sameVehicleDisconnectRevokesLinkEvidence() {
         GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
         acl.observe("bound", true, 1_000);

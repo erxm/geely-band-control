@@ -18,6 +18,7 @@ final class GalaxyProximity {
     private static final String CARD = "galaxyProximity.card";
     private static final String SIGNATURE = "galaxyProximity.signature";
     private static final String DEVICE = "galaxyProximity.device";
+    private static final String DEVICE_NAME = "galaxyProximity.deviceName";
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
     private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
@@ -58,7 +59,8 @@ final class GalaxyProximity {
     private Binding binding;
     private long session;
     private long revision;
-    private String status = "监测未启动";
+    private String status = "";
+    private String monitoringDetails = "";
 
     GalaxyProximity(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -74,11 +76,18 @@ final class GalaxyProximity {
     static boolean supported() { return Build.VERSION.SDK_INT >= 31; }
 
     Binding binding() { return binding; }
+    String savedKeyLabel() {
+        String address = binding.address();
+        String name = prefs.getString(DEVICE_NAME, "");
+        return (name.isEmpty() ? "车机" : name + " ·") + " 尾号 " + address.substring(address.length() - 5);
+    }
+
     boolean running() { return session != 0; }
     long sessionId() { return session; }
     boolean current(long id) { return id != 0 && session == id; }
     long revision() { return revision; }
     String status() { return status; }
+    String monitoringDetails() { return monitoringDetails; }
 
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs);
@@ -101,7 +110,7 @@ final class GalaxyProximity {
         if (prefersNotification() == preferred) return;
         prefs.edit().putBoolean(PREFER_NOTIFICATION, preferred).apply();
         revision++;
-        app.changed();
+        app.galaxyProximityChanged();
     }
 
     boolean hasUniqueConnectedVehicle(Binding selected) {
@@ -135,11 +144,13 @@ final class GalaxyProximity {
         if (!address.equals(reviewedAddress)) return "车机连接已变化，请重新核对绑定";
         stop();
         binding = new Binding(card.id, signature, address);
+        status = "";
         prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
+                .putString(DEVICE_NAME, candidate.peer().name())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).apply();
         revision++;
-        app.note("银河自动车锁已绑定", "已关联官方卡片与用户核对的车机蓝牙地址", false);
-        return "绑定完成，选择要试用的自动动作";
+        app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
+        return "钥匙档案已保存，选择要启用的自动动作";
     }
 
     boolean matchesAuthorizedCard(Binding selected) {
@@ -172,7 +183,7 @@ final class GalaxyProximity {
 
     void stop() {
         if (!running()) return;
-        ended(session, "监测已停止");
+        ended(session, "监测已暂停");
         app.stopService(new Intent(app, GalaxyProximityService.class));
     }
 
@@ -186,19 +197,22 @@ final class GalaxyProximity {
 
     static void revokeSavedBinding(SharedPreferences prefs) {
         if (!prefs.contains(CARD)) return;
-        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(UNLOCK).remove(LOCK).apply();
+        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME)
+                .remove(UNLOCK).remove(LOCK).apply();
     }
 
     void ended(long id, String reason) {
         if (!current(id)) return;
         session = 0;
         status = reason;
+        monitoringDetails = "";
         app.galaxyProximityChanged();
     }
 
-    void showStatus(long id, String value) {
-        if (current(id) && !status.equals(value)) {
+    void showStatus(long id, String value, String details) {
+        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details))) {
             status = value;
+            monitoringDetails = details;
             app.changed();
         }
     }

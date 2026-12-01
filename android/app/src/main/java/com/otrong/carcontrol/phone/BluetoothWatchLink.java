@@ -7,7 +7,10 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
@@ -37,6 +40,14 @@ final class BluetoothWatchLink implements WearTransport {
     private final Consumer<String> onDisconnect;
     private final Runnable onChange;
     private final Map<String, ClientSession> sessions = new HashMap<>();
+    private final Object bluetoothState = new Object();
+    private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context ignored, Intent intent) {
+            synchronized (bluetoothState) {
+                bluetoothState.notifyAll();
+            }
+        }
+    };
 
     private volatile boolean active;
     private volatile int generation;
@@ -87,9 +98,11 @@ final class BluetoothWatchLink implements WearTransport {
 
     @Override public void connect() {
         if (active) return;
-        if (probe() != Availability.READY) return;
         BluetoothAdapter adapter = adapter();
-        if (adapter == null) return;
+        if (adapter == null || !hasBluetoothPermission()) return;
+        IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(stateReceiver, filter, Context.RECEIVER_EXPORTED);
+        else context.registerReceiver(stateReceiver, filter);
         active = true;
         int currentGeneration = ++generation;
         acceptThread = new Thread(() -> acceptLoop(adapter, currentGeneration), "GalaxyWatchAccept");
@@ -101,6 +114,7 @@ final class BluetoothWatchLink implements WearTransport {
         if (!active) return;
         active = false;
         generation++;
+        context.unregisterReceiver(stateReceiver);
         closeQuietly(serverSocket);
         serverSocket = null;
         if (acceptThread != null) {
@@ -131,18 +145,19 @@ final class BluetoothWatchLink implements WearTransport {
     @SuppressLint("MissingPermission")
     private void acceptLoop(BluetoothAdapter adapter, int requestGeneration) {
         while (active && generation == requestGeneration) {
-            if (!hasBluetoothPermission() || !adapter.isEnabled()) {
-                sleepQuietly(2_000);
-                continue;
-            }
             BluetoothServerSocket listener = null;
             try {
+                if (!awaitBluetooth(adapter, requestGeneration)) return;
                 listener = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID);
                 serverSocket = listener;
+                Log.d(TAG, "Watch RFCOMM listener ready");
                 while (active && generation == requestGeneration) {
                     BluetoothSocket socket = listener.accept();
                     handleAcceptedSocket(socket, requestGeneration);
                 }
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
             } catch (SecurityException denied) {
                 Log.w(TAG, "Bluetooth permission denied while listening for watch", denied);
                 return;
@@ -155,6 +170,17 @@ final class BluetoothWatchLink implements WearTransport {
                 if (serverSocket == listener) serverSocket = null;
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private boolean awaitBluetooth(BluetoothAdapter adapter, int requestGeneration) throws InterruptedException {
+        synchronized (bluetoothState) {
+            while (active && generation == requestGeneration && hasBluetoothPermission()) {
+                if (adapter.isEnabled()) return true;
+                bluetoothState.wait();
+            }
+        }
+        return false;
     }
 
     @SuppressLint("MissingPermission")

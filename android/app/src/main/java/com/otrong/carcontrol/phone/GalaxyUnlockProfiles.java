@@ -58,7 +58,8 @@ final class GalaxyUnlockProfiles {
         private boolean includesDay(DayOfWeek day) { return (days & (1 << (day.getValue() - 1))) != 0; }
     }
 
-    record Profile(String id, String name, Point point, int dbm, List<Period> periods, String nearbyAddress) {
+    record Profile(String id, String name, Point point, int dbm, List<Period> periods, String nearbyAddress,
+                   boolean enabled) {
         Profile {
             periods = List.copyOf(periods);
             nearbyAddress = nearbyAddress == null ? "" : nearbyAddress.trim();
@@ -70,15 +71,24 @@ final class GalaxyUnlockProfiles {
         }
 
         Choice choice() { return new Choice(name, dbm, periods); }
+
+        Profile withEnabled(boolean enabled) {
+            return new Profile(id, name, point, dbm, periods, nearbyAddress, enabled);
+        }
     }
 
     record Choice(String name, int dbm, List<Period> periods) {
-        boolean activeAt(LocalDateTime time) { return periods.isEmpty() || periods.stream().anyMatch(p -> p.includes(time)); }
+        boolean activeAt(LocalDateTime time) { return activeDuring(periods, time); }
+    }
+
+    private static boolean activeDuring(List<Period> periods, LocalDateTime time) {
+        return periods.isEmpty() || periods.stream().anyMatch(period -> period.includes(time));
     }
 
     private final SharedPreferences prefs;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
     private int defaultDbm;
+    private long selectionRevision;
 
     GalaxyUnlockProfiles(SharedPreferences prefs) {
         this.prefs = prefs;
@@ -96,7 +106,15 @@ final class GalaxyUnlockProfiles {
     }
 
     int defaultDbm() { return defaultDbm; }
-    boolean hasPlaces() { return !profiles.isEmpty(); }
+    boolean hasActivePlaces(LocalDateTime time) {
+        for (Profile profile : profiles.values()) {
+            if (profile.enabled() && activeDuring(profile.periods(), time)) return true;
+        }
+        return false;
+    }
+
+    boolean hasEnabledPlaces() { return profiles.values().stream().anyMatch(Profile::enabled); }
+    long selectionRevision() { return selectionRevision; }
     List<Profile> profiles() { return List.copyOf(profiles.values()); }
 
     void setDefaultDbm(int dbm) {
@@ -109,9 +127,18 @@ final class GalaxyUnlockProfiles {
         persist();
     }
 
+    void setEnabled(String id, boolean enabled) {
+        Profile profile = profiles.get(id);
+        if (profile == null || profile.enabled() == enabled) return;
+        save(profile.withEnabled(enabled));
+        selectionRevision++;
+    }
+
     void remove(String id) {
-        profiles.remove(id);
+        Profile removed = profiles.remove(id);
+        if (removed == null) return;
         persist();
+        if (removed.enabled()) selectionRevision++;
     }
 
     Choice choose(Point location, LocalDateTime time) { return choose(profiles(), defaultDbm, location, time); }
@@ -121,6 +148,7 @@ final class GalaxyUnlockProfiles {
         if (location == null || !location.usable()) return fallback;
         Choice match = null;
         for (Profile profile : profiles) {
+            if (!profile.enabled()) continue;
             Choice choice = profile.choice();
             if (!choice.activeAt(time) || !profile.matches(location)) continue;
             if (match != null) return fallback;
@@ -153,7 +181,7 @@ final class GalaxyUnlockProfiles {
         return new JSONObject().put("id", profile.id()).put("name", profile.name())
                 .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
                 .put("accuracy", profile.point().accuracy()).put("dbm", profile.dbm()).put("periods", periods)
-                .put("nearbyAddress", profile.nearbyAddress());
+                .put("nearbyAddress", profile.nearbyAddress()).put("enabled", profile.enabled());
     }
 
     static Profile decode(JSONObject entry) {
@@ -173,6 +201,6 @@ final class GalaxyUnlockProfiles {
             }
         }
         return new Profile(id, name, point, clamp(entry.optInt("dbm", DEFAULT_DBM)), periods,
-                entry.optString("nearbyAddress", ""));
+                entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true));
     }
 }

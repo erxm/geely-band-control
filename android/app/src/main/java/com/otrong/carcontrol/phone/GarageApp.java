@@ -143,6 +143,7 @@ public final class GarageApp extends Application {
             modules.selectBrand(selected, false);
             widgets = createWidgets();
             updateWidgetListening();
+            syncNotificationListener();
             changed();
             return;
         }
@@ -161,6 +162,7 @@ public final class GarageApp extends Application {
         actions.onBrandChanged();
         loggedMissingCarImage = false;
         lastResult = "品牌已切换，请核对或重新绑定" + brand.name + "小组件并重新授权";
+        syncNotificationListener();
         updateWidgetListening();
         changed();
     }
@@ -293,6 +295,7 @@ public final class GarageApp extends Application {
             miHomeVoiceStatus.cancelTest(brand);
             actions.onMiHomeDisabled();
         }
+        syncNotificationListener();
         appendEvent(enabled ? "语音直控已开启" : "语音直控已关闭", "米家语音", false);
         updateWidgetListening();
         changed();
@@ -308,8 +311,19 @@ public final class GarageApp extends Application {
             actions.confirmations.clearOppoPage();
             oppoTestResult = "";
         }
+        syncNotificationListener();
         changed();
     }
+
+    boolean needsNotificationListener() {
+        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications();
+    }
+
+    boolean usesGalaxyKeyNotifications() {
+        return carKey != null && carKey.running() && carKey.hasEnabledAction() && carKey.prefersNotification();
+    }
+
+    void syncNotificationListener() { MiHomeNotificationListener.syncBinding(this); }
 
     void setVoiceListenerConnected(boolean connected) {
         if (voiceListenerConnected == connected) return;
@@ -379,6 +393,15 @@ public final class GarageApp extends Application {
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
 
+    boolean hasWearMode() { return modules.hasWearMode(); }
+
+    ModuleSettings.WearMode wearMode() { return modules.wearMode(); }
+
+    void setWearMode(ModuleSettings.WearMode mode) {
+        modules.setWearMode(mode);
+        if (serviceRunning) link.start(mode);
+    }
+
     void setWearServiceEnabled(boolean enabled) { modules.setWearEnabled(enabled); }
 
     private void onWearDisconnected(WearTransport.Session session) {
@@ -390,7 +413,7 @@ public final class GarageApp extends Application {
         if (serviceRunning == running) return;
         serviceRunning = running;
         if (running) {
-            link.start();
+            link.start(wearMode());
         } else {
             if (widgets != null) widgets.cancelRefresh("穿戴通信已停止");
             actions.finishControlObservation();
@@ -404,10 +427,11 @@ public final class GarageApp extends Application {
         if (widgets == null) return;
         boolean armed = isArmed();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
-                screenVisible, serviceRunning, voiceEnabled(), armed) || (carKey != null && carKey.running() && armed));
+                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed) || (carKey != null && carKey.running() && armed));
     }
 
     void galaxyProximityChanged() {
+        syncNotificationListener();
         updateWidgetListening();
         changed();
     }

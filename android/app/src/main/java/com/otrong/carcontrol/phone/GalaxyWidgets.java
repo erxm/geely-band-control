@@ -15,6 +15,7 @@ import android.content.res.Resources;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Process;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -60,6 +61,7 @@ class GalaxyWidgets implements BrandAdapter {
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private boolean validReading;
+        private long refreshCompletedAt = -1;
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
         private final CarImage.Cache carImageCache = new CarImage.Cache(4);
@@ -101,6 +103,7 @@ class GalaxyWidgets implements BrandAdapter {
         final long previousTime;
         final List<RefreshResult> waiters = new ArrayList<>();
         boolean receivedSameTime;
+        boolean sawLoading;
 
         Refresh(Card card, RefreshResult result) {
             this.card = card;
@@ -273,6 +276,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (card != null) {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
+            card.refreshCompletedAt = -1;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
@@ -422,23 +426,35 @@ class GalaxyWidgets implements BrandAdapter {
         if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
+            card.refreshCompletedAt = -1;
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
             return;
         }
-        VehicleStatus update = hasNormalLayout(card)
-                ? tree.read(card.view, System.currentTimeMillis(), ZoneId.systemDefault()) : VehicleStatus.EMPTY;
+        boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
+        boolean normal = hasNormalLayout(card);
+        if (responding && config == BrandConfig.GALAXY && normal && tree.loading(card.view)) {
+            refresh.sawLoading = true;
+        }
+        VehicleStatus update = normal ? tree.read(card.view, System.currentTimeMillis(), ZoneId.systemDefault())
+                : VehicleStatus.EMPTY;
         card.validReading = update.updatedAt() != 0 && update.updatedAt() >= card.latest.updatedAt();
         if (!card.validReading) return;
         card.latest = update;
-        if (refresh == null || refresh.card != card || card.view.revision <= refresh.revision) return;
-        if (update.updatedAt() > refresh.previousTime) {
-            finishRefresh("refreshed", "已收到更新的车况");
+        if (!responding) return;
+        if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(), refresh.sawLoading)) {
+            if (config == BrandConfig.GALAXY) card.refreshCompletedAt = SystemClock.elapsedRealtime();
+            finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
+                    ? "已收到更新的车况" : "官方车况刷新已完成");
         } else {
             refresh.receivedSameTime = true;
         }
+    }
+
+    static boolean refreshResponseConfirmed(long previousTime, long reportedTime, boolean sawLoading) {
+        return reportedTime > 0 && (reportedTime > previousTime || sawLoading && reportedTime == previousTime);
     }
 
     @Override public Map<CarAction, Control> resolve() {
@@ -621,8 +637,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (config != BrandConfig.GALAXY || card == null) {
             return new PhoneLockCheck(null, "请先绑定银河官方小组件");
         }
-        long age = now - card.latest.updatedAt();
-        if (!hasValidReading(card.id) || age < 0 || age > PHONE_KEY_LOCK_MAX_AGE_MS) {
+        if (!hasFreshGalaxyLockReading(card, now)) {
             return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
         }
         if (!"已驻车".equals(card.latest.motion())) {
@@ -647,6 +662,25 @@ class GalaxyWidgets implements BrandAdapter {
             return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
         }
         return new PhoneLockCheck(target, "");
+    }
+
+    boolean galaxyShowsNotParked(long now) {
+        Card card = primary();
+        return card != null && hasFreshGalaxyLockReading(card, now)
+                && !card.latest.motion().isEmpty() && !"已驻车".equals(card.latest.motion());
+    }
+
+    private boolean hasFreshGalaxyLockReading(Card card, long now) {
+        return card.validReading && galaxyLockReadingFresh(card.latest.updatedAt(), card.refreshCompletedAt,
+                now, SystemClock.elapsedRealtime());
+    }
+
+    static boolean galaxyLockReadingFresh(long reportedAt, long completedAt, long now, long elapsedNow) {
+        if (reportedAt <= 0) return false;
+        long officialAge = now - reportedAt;
+        long refreshAge = elapsedNow - completedAt;
+        return (completedAt >= 0 && refreshAge >= 0 && refreshAge <= PHONE_KEY_LOCK_MAX_AGE_MS)
+                || (officialAge >= 0 && officialAge <= PHONE_KEY_LOCK_MAX_AGE_MS);
     }
 
     boolean clickAuthorizedControl(CarAction action, Target authorized) {

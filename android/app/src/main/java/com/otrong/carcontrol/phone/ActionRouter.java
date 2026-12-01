@@ -69,6 +69,12 @@ final class ActionRouter {
         }
     }
     record DispatchResult(String state, String note) {}
+    record ProximityLockCheck(BrandAdapter.Target widget, GalaxyKeyNotifications.Button notice,
+                              String reason, boolean needsRefresh) {
+        ProximityLockCheck(String reason) { this(null, null, reason, false); }
+
+        boolean ready() { return widget != null || notice != null; }
+    }
     private record RequestKey(ModuleRegistry.Wear transport, String device, String id) {}
     private record Receipt(BandMessage request, String state, String note) {}
 
@@ -410,22 +416,31 @@ final class ActionRouter {
                 && keyguard != null && !keyguard.isKeyguardLocked();
     }
 
-    GalaxyWidgets.PhoneLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
+    ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !proximity.running() || !proximity.enabled(direction)
                 || !proximity.matchesAuthorizedCard(selected)) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "自动车锁授权或当前卡片已变化");
+            return new ProximityLockCheck("自动车锁授权或当前卡片已变化");
         }
         String blocked = liveControlNotice(controlPause(), false);
-        if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
+        if (!blocked.isEmpty()) return new ProximityLockCheck(blocked);
         if (confirmations.pendingMiHome() != null) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "已有语音车控在等待确认");
+            return new ProximityLockCheck("已有语音车控在等待确认");
         }
-        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        GalaxyKeyNotifications.Button notice = proximity.prefersNotification()
+                ? app.galaxyKeyNotifications.button(direction) : null;
+        if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
+            if (app.widgets.galaxyShowsNotParked(now)) {
+                return new ProximityLockCheck("官方车况显示车辆未驻车");
+            }
+            return new ProximityLockCheck(null, notice, "", false);
+        }
+        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(now);
         if (evidence.target() != null && !proximity.matchesCardSignature(selected)) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "车辆图或官方 App 版本已变化，请重新核对绑定");
+            return new ProximityLockCheck("车辆图或官方 App 版本已变化，请重新核对绑定");
         }
-        return evidence;
+        return new ProximityLockCheck(evidence.target(), null, evidence.reason(), evidence.needsRefresh());
     }
 
     DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
@@ -434,13 +449,32 @@ final class ActionRouter {
         if (proximity == null || !stillConnected.getAsBoolean()) {
             return new DispatchResult("blocked", "系统未能复核已绑定车机的蓝牙连接");
         }
-        GalaxyWidgets.PhoneLockCheck check = checkGalaxyProximityLock(selected, direction);
-        if (check.target() == null) return new DispatchResult("blocked", check.reason());
-        if (check.target().direction() != direction) {
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, direction);
+        if (!check.ready()) return new DispatchResult("blocked", check.reason());
+        BrandAdapter.Target target = check.widget();
+        if (target != null && target.direction() != direction) {
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
-        return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, check.target(), null, null));
+        if (check.notice() != null) return dispatchGalaxyKeyNotification(selected, direction, check.notice());
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
+    }
+
+    private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
+                                                         GalaxyKeyNotifications.Button button) {
+        try {
+            if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
+        } catch (PendingIntent.CanceledException canceled) {
+            return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
+        } catch (RuntimeException unavailable) {
+            return new DispatchResult("unknown", "官方通知交付结果未知，请核对实车");
+        }
+        Dispatch dispatch = new Dispatch(selected.cardId(), CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
+        observeControl(dispatch, CarAction.LOCK.id, true, true);
+        confirmations.clearWearable();
+        confirmations.clearMiHome();
+        String action = direction == ControlDirection.UNLOCK ? "解锁" : "上锁";
+        return new DispatchResult("dispatched", "已通过官方通知派发" + action + "，请核对实车锁态");
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
@@ -479,19 +513,10 @@ final class ActionRouter {
         };
         Dispatch dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt, voice,
                 phoneLock, authorized.entry());
-        GalaxyKeyNotifications.Button notice = null;
-        if (authorized.entry() == LegacyEntry.PROXIMITY && proximity.prefersNotification()
-                && proximity.hasUniqueConnectedVehicle(proximity.binding())) {
-            notice = app.galaxyKeyNotifications.button(target.direction());
-        }
         try {
-            boolean sent = notice != null ? notice.send() : app.widgets.clickAuthorizedControl(action, target);
-            if (!sent) {
-                if (notice != null) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
+            if (!app.widgets.clickAuthorizedControl(action, target)) {
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
-        } catch (PendingIntent.CanceledException canceled) {
-            return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
         } catch (RuntimeException unavailable) {
             if (!exclusive) observeControl(dispatch, function, false, false);
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
@@ -500,7 +525,7 @@ final class ActionRouter {
         confirmations.clearWearable();
         confirmations.clearMiHome();
         String note = authorized.entry() != LegacyEntry.PROXIMITY ? DISPATCHED
-                : notice == null ? "已点按官方小组件，等待锁态回读" : "已通过官方通知派发，等待锁态回读";
+                : "已点按官方小组件，等待锁态回读";
         return new DispatchResult("dispatched", note);
     }
 

@@ -5,6 +5,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public final class GalaxyKeyNotificationsTest {
@@ -27,5 +28,21 @@ public final class GalaxyKeyNotificationsTest {
         assertFalse(GalaxyKeyNotifications.readyText("手机钥匙未连接"));
         assertFalse(GalaxyKeyNotifications.readyText("请确认手机钥匙已连接"));
         assertFalse(GalaxyKeyNotifications.readyText("正在连接"));
+    }
+
+    @Test public void usesOnlyTheRequestedDirectionOnAReadyNotice() {
+        var unlock = new GalaxyKeyNotifications.Button(null, null);
+        var lock = new GalaxyKeyNotifications.Button(null, null);
+        var ready = new GalaxyKeyNotifications.KeyNotice(unlock, lock, true);
+        assertSame(unlock, ready.button(ControlDirection.UNLOCK));
+        assertSame(lock, ready.button(ControlDirection.LOCK));
+        assertNull(new GalaxyKeyNotifications.KeyNotice(null, lock, true).button(ControlDirection.UNLOCK));
+        assertNull(new GalaxyKeyNotifications.KeyNotice(unlock, lock, false).button(ControlDirection.UNLOCK));
+    }
+
+    @Test public void conflictingResourceAndLabelCannotSupplyADirection() {
+        assertNull(GalaxyKeyNotifications.viewDirection("notif_tv_lock", "解锁"));
+        assertNull(GalaxyKeyNotifications.viewDirection("notif_tv_unlock", "上锁"));
+        assertEquals(ControlDirection.UNLOCK, GalaxyKeyNotifications.viewDirection("notif_tv_unlock", "解锁"));
     }
 }

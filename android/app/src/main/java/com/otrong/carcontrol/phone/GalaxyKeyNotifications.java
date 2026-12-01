@@ -38,7 +38,17 @@ final class GalaxyKeyNotifications {
         }
     }
 
-    private record KeyNotice(Button unlock, Button lock, boolean ready) {}
+    record KeyNotice(Button unlock, Button lock, boolean ready) {
+        Button button(ControlDirection direction) {
+            if (!ready || unlock != null && lock != null && unlock.intent() != null
+                    && unlock.intent().equals(lock.intent())) return null;
+            return switch (direction) {
+                case LOCK -> lock;
+                case UNLOCK -> unlock;
+                default -> null;
+            };
+        }
+    }
 
     void clear() {
         notices.clear();
@@ -118,12 +128,7 @@ final class GalaxyKeyNotifications {
 
     Button button(ControlDirection direction) {
         KeyNotice notice = singleNotice();
-        if (notice == null || !notice.ready()) return null;
-        return switch (direction) {
-            case LOCK -> notice.lock();
-            case UNLOCK -> notice.unlock();
-            default -> null;
-        };
+        return notice == null ? null : notice.button(direction);
     }
 
     private KeyNotice singleNotice() {
@@ -184,10 +189,7 @@ final class GalaxyKeyNotifications {
             if (view instanceof TextView text) {
                 observeText(text.getText());
                 if (view.isEnabled() && view.hasOnClickListeners()) {
-                    ControlDirection action = direction(text.getText());
-                    if (action == null && id.equals("notif_tv_lock")) action = ControlDirection.LOCK;
-                    if (action == null && id.equals("notif_tv_unlock")) action = ControlDirection.UNLOCK;
-                    add(views, action, new Button(null, view));
+                    add(views, viewDirection(id, text.getText()), new Button(null, view));
                 }
             }
             if (view instanceof ViewGroup group) {
@@ -201,5 +203,16 @@ final class GalaxyKeyNotifications {
             List<Button> rendered = views.getOrDefault(direction, List.of());
             return rendered.size() == 1 ? rendered.get(0) : null;
         }
+    }
+
+    static ControlDirection viewDirection(String id, CharSequence label) {
+        ControlDirection text = direction(label);
+        ControlDirection resource = switch (id) {
+            case "notif_tv_lock" -> ControlDirection.LOCK;
+            case "notif_tv_unlock" -> ControlDirection.UNLOCK;
+            default -> null;
+        };
+        if (text != null && resource != null && text != resource) return null;
+        return text != null ? text : resource;
     }
 }

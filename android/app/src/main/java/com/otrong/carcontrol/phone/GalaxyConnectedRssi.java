@@ -12,7 +12,7 @@ import android.os.SystemClock;
 
 import java.util.function.BooleanSupplier;
 
-/** Reads RSSI from a verified, already connected vehicle after the official key is ready. */
+/** Attaches RSSI monitoring to the registration's exact address after the system has reported a link. */
 final class GalaxyConnectedRssi {
     private static final long READY_SETTLE_MS = 1_500L;
     private static final long CONNECT_TIMEOUT_MS = 3_500L;
@@ -65,11 +65,12 @@ final class GalaxyConnectedRssi {
     }
 
     boolean connected() { return connected; }
+    boolean measuring() { return gatt != null; }
     String status() { return status; }
 
     @SuppressLint("MissingPermission")
-    void update(BluetoothAdapter adapter, long now, boolean officialReady, BooleanSupplier stillSameConnectedVehicle) {
-        if (!officialReady) {
+    void update(BluetoothAdapter adapter, long now, boolean maySample, BooleanSupplier stillSameConnectedVehicle) {
+        if (!maySample) {
             stop();
             return;
         }

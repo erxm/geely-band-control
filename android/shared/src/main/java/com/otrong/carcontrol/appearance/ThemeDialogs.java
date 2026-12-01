@@ -150,7 +150,7 @@ public final class ThemeDialogs {
         input.setPadding(dp(14), dp(11), dp(14), dp(11));
     }
 
-    void styleField(Button button) {
+    public void styleField(Button button) {
         ThemeStyles.Palette colors = palette();
         button.setTextColor(colors.ink());
         button.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
@@ -196,7 +196,7 @@ public final class ThemeDialogs {
                 rounded(fill, radius), rounded(Color.WHITE, radius));
     }
 
-    private ThemeStyles.Palette palette() {
+    public ThemeStyles.Palette palette() {
         ThemeStyles.Palette palette = styles.currentPalette();
         return palette == null ? CLASSIC : palette;
     }
