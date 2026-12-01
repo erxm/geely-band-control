@@ -1,5 +1,6 @@
 import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
+import { THEME_ASSET, acceptThemeChunk, createThemeTransfer, readOnlineTheme, sameOnlineTheme, saveThemeImage, themeRequest } from './online-theme.js'
 import { DEFAULT_CAR_IMAGE, readCachedCarImage, saveCarImage } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
@@ -40,6 +41,7 @@ const EVENT_LOG_LIMIT = 20
 const HAPTICS_KEY = 'control-haptics'
 const THEME_LOCAL_KEY = 'theme-local'
 const THEME_PHONE_KEY = 'theme-phone'
+const THEME_LIBRARY_KEY = 'theme-library'
 const RECT_TWO_PAGE_KEY = 'rect-two-page'
 const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
 const ROUND_STATUS_WAIT_MS = 11000
@@ -48,6 +50,10 @@ const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
+function assetRequest(type) {
+  return type === 'car_image' || type === 'control_icon' || type === THEME_ASSET
+}
+
 const REQUEST_FEATURES = {
   refresh: 'refresh', prepare: 'confirm', execute: 'confirm', cancel: 'cancel', car_image: 'car_image',
   control_icon: 'control_icons'
@@ -342,6 +348,7 @@ export function createGaragePage(options = {}) {
       { id: 'fuel', value: '—\u00a0km', percent: null }
     ],
     themeArt: '',
+    onlineThemeVisible: false,
     solidTheme: false,
     themeNight: false,
     themeSummary: '跟随手机 · 经典',
@@ -574,10 +581,16 @@ export function createGaragePage(options = {}) {
     }, 450)
     this.localTheme = CLASSIC_THEME
     this.phoneTheme = CLASSIC_THEME
+    this.themeSync = null
+    this.themeChunksSinceStatus = 0
     this.followPhoneTheme = true
     this.themeTimer = null
     this.failedThemeArt = ''
     this.localThemeSaved = false
+    this.localThemeLoaded = LITE
+    this.themeFollowToken = ''
+    this.deferredTheme = null
+    this.downloadedThemes = []
     this.phoneThemeReceived = false
     this.detectLayout()
     this.updateRangeBreakdown()
@@ -969,17 +982,31 @@ export function createGaragePage(options = {}) {
   },
 
   loadThemes() {
+    const loadLocal = value => {
+      if (this.destroyed || this.localThemeLoaded) return
+      this.localThemeLoaded = true
+      const saved = parseThemeStorage(value)
+      this.themeFollowToken = saved && typeof saved.followToken === 'string' ? saved.followToken : ''
+      const theme = saved && readTheme(saved.theme)
+      if (theme && !this.localThemeSaved) {
+        this.followPhoneTheme = saved.followPhone !== false
+        this.localTheme = theme
+        this.refreshTheme()
+      }
+      if (!this.deferredTheme) return
+      const deferred = this.deferredTheme
+      this.deferredTheme = null
+      this.receiveTheme(deferred)
+      if (this.linked && !this.pending && !this.controlPending && !this.confirmTitle) this.continueAssetSync()
+    }
     try {
       this.themeStorage = require('@system.storage')
       if (!LITE) {
-        this.themeStorage.get({ key: THEME_LOCAL_KEY, success: value => {
-          if (this.destroyed || this.localThemeSaved) return
-          const saved = parseThemeStorage(value)
-          const theme = saved && readTheme(saved.theme)
-          if (!theme) return
-          this.followPhoneTheme = saved.followPhone !== false
-          this.localTheme = theme
-          this.refreshTheme()
+        this.themeStorage.get({ key: THEME_LOCAL_KEY, success: loadLocal, fail: () => loadLocal('') })
+        this.themeStorage.get({ key: THEME_LIBRARY_KEY, success: value => {
+          if (this.destroyed) return
+          const cached = parseThemeStorage(value)
+          if (Array.isArray(cached)) for (const item of cached) this.rememberDownloadedTheme(readOnlineTheme(item))
         } })
       }
       this.themeStorage.get({ key: THEME_PHONE_KEY, success: value => {
@@ -987,10 +1014,12 @@ export function createGaragePage(options = {}) {
         const saved = readTheme(parseThemeStorage(value))
         if (!saved) return
         this.phoneTheme = saved
+        if (!LITE) this.rememberDownloadedTheme(saved.online)
         this.refreshTheme()
       } })
     } catch (_) {
       // Older hosts can still use the in-memory settings.
+      loadLocal('')
     }
   },
 
@@ -1005,12 +1034,48 @@ export function createGaragePage(options = {}) {
   receiveTheme(value) {
     const next = readTheme(value)
     if (!next) return
+    if (!LITE && typeof value.followToken === 'string' && value.followToken.length === 36) {
+      if (!this.localThemeLoaded) {
+        this.deferredTheme = value
+        return
+      }
+      if (value.followToken !== this.themeFollowToken) {
+        this.themeFollowToken = value.followToken
+        this.followPhoneTheme = true
+        this.saveLocalTheme()
+        this.refreshTheme()
+      }
+    }
+    if (!LITE && next.online && !sameOnlineTheme(next.online, this.phoneTheme.online)
+        && !this.downloadedThemes.some(theme => sameOnlineTheme(theme, next.online))) {
+      if (!this.followPhoneTheme && this.canEditTheme) return
+      if (this.themeSync && sameOnlineTheme(next.online, this.themeSync.config.online)) this.themeSync.config = next
+      else this.themeSync = createThemeTransfer(next)
+      return
+    }
+    this.themeSync = null
+    this.applyPhoneTheme(next)
+  },
+
+  applyPhoneTheme(next) {
     const changed = !this.phoneThemeReceived || JSON.stringify(next) !== JSON.stringify(this.phoneTheme)
     this.phoneThemeReceived = true
     if (!changed) return
     this.phoneTheme = next
     this.storeTheme(THEME_PHONE_KEY, next)
     this.refreshTheme()
+  },
+
+  rememberDownloadedTheme(theme) {
+    if (!theme) return
+    const existing = this.downloadedThemes.findIndex(item => item.id === theme.id)
+    if (existing < 0) this.downloadedThemes.push(theme)
+    else if (this.downloadedThemes[existing].version < theme.version) this.downloadedThemes[existing] = theme
+  },
+
+  saveLocalTheme() {
+    this.localThemeSaved = true
+    this.storeTheme(THEME_LOCAL_KEY, { followPhone: this.followPhoneTheme, followToken: this.themeFollowToken, theme: this.localTheme })
   },
 
   refreshTheme(now = new Date()) {
@@ -1021,18 +1086,19 @@ export function createGaragePage(options = {}) {
     const variant = themeVariant(config, now)
     if (LITE) {
       this.themeArt = ''
-      this.solidTheme = config.themeId !== 'classic'
+      this.solidTheme = !!config.online || config.themeId !== 'classic'
     } else {
       const asset = themeImage(config, variant, this.layoutProfile)
       this.themeArt = asset === this.failedThemeArt ? '' : asset
     }
+    this.onlineThemeVisible = !!config.online && !!this.themeArt
     this.themeNight = variant === 'night'
     this.updateRows()
-    const name = THEME_NAMES[THEME_IDS.indexOf(config.themeId)]
-    const detail = config.themeId === 'classic' ? name : name + ' · ' + (this.themeNight ? '夜景' : '日景')
+    const name = config.online ? config.online.title : THEME_NAMES[THEME_IDS.indexOf(config.themeId)]
+    const detail = config.themeId === 'classic' && !config.online ? name : name + ' · ' + (this.themeNight ? '夜景' : '日景')
     this.themeSummary = (followsPhone ? '跟随手机 · ' : '') + detail
-    const phoneName = THEME_NAMES[THEME_IDS.indexOf(this.phoneTheme.themeId)]
-    this.themePhoneSummary = '手机主题 · ' + phoneName
+    const phoneName = this.phoneTheme.online ? this.phoneTheme.online.title : THEME_NAMES[THEME_IDS.indexOf(this.phoneTheme.themeId)]
+    this.themePhoneSummary = '手机的穿戴主题 · ' + phoneName
     const wait = themeDelay(config, now, variant)
     if (this.visible && wait > 0) this.themeTimer = setTimeout(() => this.refreshTheme(), wait)
   },
@@ -1040,12 +1106,18 @@ export function createGaragePage(options = {}) {
   onThemeImageError() {
     this.failedThemeArt = this.themeArt
     this.themeArt = ''
+    this.onlineThemeVisible = false
     this.updateRows()
   },
 
   openThemeEditor() {
     if (!this.canEditTheme) return
-    this.themeDraftChoice = this.followPhoneTheme ? 0 : THEME_IDS.indexOf(this.localTheme.themeId) + 1
+    const localOnline = this.localTheme.online
+    this.themeDraftOnline = this.downloadedThemes.map(theme => localOnline && localOnline.id === theme.id ? localOnline : theme)
+    if (localOnline && !this.themeDraftOnline.includes(localOnline)) this.themeDraftOnline.push(localOnline)
+    this.themeNames = ['跟随手机'].concat(THEME_NAMES, this.themeDraftOnline.map(theme => theme.title))
+    this.themeDraftChoice = this.followPhoneTheme ? 0 : localOnline
+      ? THEME_IDS.length + 1 + this.themeDraftOnline.indexOf(localOnline) : THEME_IDS.indexOf(this.localTheme.themeId) + 1
     this.themeDraftMode = this.localTheme.mode === 'fixed' ? (this.localTheme.variant === 'night' ? 2 : 1) : 0
     this.themeTimesExpanded = false
     this.themeDraftDay = themeTimeLabel(this.localTheme.dayStartMinute)
@@ -1062,7 +1134,7 @@ export function createGaragePage(options = {}) {
 
   changeThemeChoice(event) {
     const index = Number(event.newSelected)
-    if (isInt(index) && index >= 0 && index <= THEME_IDS.length) this.themeDraftChoice = index
+    if (isInt(index) && index >= 0 && index < this.themeNames.length) this.themeDraftChoice = index
     this.themeTimesExpanded = false
     this.themeEditorError = ''
   },
@@ -1099,8 +1171,9 @@ export function createGaragePage(options = {}) {
     const follow = this.themeDraftChoice === 0
     if (!follow) {
       const toMinute = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
+      const online = this.themeDraftOnline[this.themeDraftChoice - THEME_IDS.length - 1]
       const next = this.themeDraftChoice === 1 ? CLASSIC_THEME : readTheme({
-        themeId: THEME_IDS[this.themeDraftChoice - 1], mode: this.themeDraftMode === 0 ? 'schedule' : 'fixed',
+        themeId: online ? 'classic' : THEME_IDS[this.themeDraftChoice - 1], online, mode: this.themeDraftMode === 0 ? 'schedule' : 'fixed',
         variant: this.themeDraftMode === 2 ? 'night' : 'day', dayStartMinute: toMinute(this.themeDraftDay),
         nightStartMinute: toMinute(this.themeDraftNight)
       })
@@ -1111,10 +1184,10 @@ export function createGaragePage(options = {}) {
       this.localTheme = next
     }
     this.followPhoneTheme = follow
-    this.localThemeSaved = true
-    this.storeTheme(THEME_LOCAL_KEY, { followPhone: this.followPhoneTheme, theme: this.localTheme })
+    this.saveLocalTheme()
     this.refreshTheme()
     this.closeThemeEditor()
+    if (follow && this.linked && !this.pending && !this.controlPending && !this.confirmTitle) this.syncStatus()
   },
 
   loadHapticsSetting() {
@@ -1734,8 +1807,8 @@ export function createGaragePage(options = {}) {
       if (type === 'prepare' || type === 'execute') this.vibrateFailure()
       return
     }
-    if (this.pending && ((this.pending.type !== 'status' && this.pending.type !== 'car_image' && this.pending.type !== 'control_icon')
-        || type === 'status' || type === 'car_image' || type === 'control_icon')) return
+    if (this.pending && ((this.pending.type !== 'status' && !assetRequest(this.pending.type))
+        || type === 'status' || assetRequest(type))) return
     if (this.pending) {
       if (this.pending.type === 'control_icon') this.iconSync = null
       this.clearRequest()
@@ -1764,6 +1837,7 @@ export function createGaragePage(options = {}) {
       request.hash = this.iconSync.hash
       request.index = this.iconSync.chunks.length
     }
+    if (type === THEME_ASSET) Object.assign(request, themeRequest(this.themeSync))
     if (action) request.action = action
     if (token) request.token = token
     if (type === 'execute' && this.features && this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
@@ -1773,13 +1847,13 @@ export function createGaragePage(options = {}) {
     }
     this.pending = request
     this.pendingCommand = command
-    this.busy = type !== 'status' && type !== 'car_image' && type !== 'control_icon'
+    this.busy = type !== 'status' && !assetRequest(type)
     this.refreshing = type === 'refresh'
     this.requestTimer = setTimeout(() => {
       if (this.pending !== request) return
       this.recordEvent('timeout', request)
       if (type === 'hello') this.finishHello()
-      else if (type === 'car_image' || type === 'control_icon') this.failAssetSync(type)
+      else if (assetRequest(type)) this.failAssetSync(type)
       else this.disconnect('手机回复超时，请检查连接', 'timeout')
     }, type === 'hello' ? HELLO_TIMEOUT_MS : type === 'refresh' ? 13000 : 8000)
     this.sendRequest(request)
@@ -1797,7 +1871,7 @@ export function createGaragePage(options = {}) {
       if (request.type === 'hello') {
         if (this.linkOpenState === 1) this.finishHello()
         else this.disconnect('', 'connect_wait', request)
-      } else if (request.type === 'car_image' || request.type === 'control_icon') {
+      } else if (assetRequest(request.type)) {
         this.failAssetSync(request.type)
       } else if (!retried && (request.type === 'status' || request.type === 'refresh')) {
         this.retryTimer = setTimeout(() => {
@@ -1880,6 +1954,10 @@ export function createGaragePage(options = {}) {
       return
     }
     if (!reply || reply.id !== request.id) return
+    if (request.type === THEME_ASSET) {
+      this.receiveThemeAsset(reply)
+      return
+    }
     if (reply.v === PROTOCOL && reply.type === 'reply' && typeof reply.error === 'string' && reply.error) {
       const error = reply.error
       const detail = error === 'too_large' || error === 'internal' ? error : 'unknown_error'
@@ -2092,6 +2170,7 @@ export function createGaragePage(options = {}) {
       if (!this.controlPending || this.phoneConfirmation) this.showToast(this.controlNotice)
     }
     if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending && !this.confirmTitle) {
+      this.themeChunksSinceStatus = 0
       const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
       const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
       if (this.supportsRequest('car_image') && imageHash && imageChunks > 0
@@ -2108,15 +2187,51 @@ export function createGaragePage(options = {}) {
     this.scheduleStatus()
   },
 
+  receiveThemeAsset(reply) {
+    this.clearRequest()
+    const transfer = this.themeSync
+    try {
+      if (!transfer || reply.v !== PROTOCOL || reply.type !== 'theme_asset_reply') throw new Error('Unexpected theme reply')
+      const image = acceptThemeChunk(transfer, reply)
+      if (!image) {
+        if (++this.themeChunksSinceStatus >= 12) this.syncStatus()
+        else this.continueAssetSync()
+        return
+      }
+      transfer.saving = true
+      saveThemeImage(transfer, image, () => {
+        if (this.destroyed || this.themeSync !== transfer) return
+        if (transfer.phase === 'day') this.themeSync = createThemeTransfer(transfer.config, 'night')
+        else {
+          this.themeSync = null
+          this.failedThemeArt = ''
+          this.rememberDownloadedTheme(transfer.config.online)
+          this.storeTheme(THEME_LIBRARY_KEY, this.downloadedThemes)
+          this.applyPhoneTheme(transfer.config)
+        }
+        if (!this.pending && !this.controlPending && !this.confirmTitle) this.continueAssetSync()
+      }, () => {
+        if (this.themeSync !== transfer) return
+        this.themeSync = null
+        this.scheduleStatus()
+      })
+    } catch (_) {
+      this.failAssetSync(THEME_ASSET)
+    }
+  },
+
   continueAssetSync() {
     if (this.startNextControlIconSync()) return
-    if (this.imageSync) this.request('car_image')
+    if (!LITE && this.themeSync && !this.themeSync.saving && this.supportsRequest(THEME_ASSET)
+        && (this.followPhoneTheme || !this.canEditTheme)) this.request(THEME_ASSET)
+    else if (this.imageSync) this.request('car_image')
     else this.scheduleStatus()
   },
 
   failAssetSync(type) {
     this.clearRequest()
     if (type === 'car_image') this.imageSync = null
+    else if (type === THEME_ASSET) this.themeSync = null
     else this.iconSync = null
     this.continueAssetSync()
   },

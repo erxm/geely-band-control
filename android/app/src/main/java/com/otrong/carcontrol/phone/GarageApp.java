@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,8 +32,10 @@ public final class GarageApp extends Application {
     private static final String ARMED_BRAND = "armedBrand";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
     private static final String PHONE_THEME_KEY = "phoneTheme";
+    private static final String PHONE_THEME_DEFAULT_MIGRATED = "phoneThemeSystemDefaultMigrated";
     private static final String HIDE_FROM_RECENTS_KEY = "hideFromRecents";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
+    private static final String THEME_FOLLOW_KEY = "wearableThemeFollowToken";
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
     private static final String BAND_DISPLAY_TWO_PAGE = "bandDisplayTwoPage";
     private static final String HAPTICS_ENABLED_KEY = "wearableHapticsEnabled";
@@ -54,8 +57,10 @@ public final class GarageApp extends Application {
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
     private String vehicleName = DEFAULT_VEHICLE_NAME;
-    private ThemeConfig phoneTheme = ThemeConfig.CLASSIC;
-    private ThemeConfig wearableTheme = ThemeConfig.CLASSIC;
+    private ThemeConfig phoneTheme = ThemeConfig.CLASSIC_SYSTEM;
+    private ThemeConfig wearableTheme = ThemeConfig.CLASSIC_SYSTEM;
+    private String themeFollowToken = "";
+    private ThemeAssetReplies themeAssetReplies;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -77,14 +82,18 @@ public final class GarageApp extends Application {
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
         ThemeConfig savedWearableTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
         if (savedWearableTheme != null) wearableTheme = savedWearableTheme;
+        themeFollowToken = prefs.getString(THEME_FOLLOW_KEY, "");
         ThemeConfig savedPhoneTheme = ThemeConfig.parse(prefs.getString(PHONE_THEME_KEY, ""));
-        if (savedPhoneTheme != null) {
-            phoneTheme = savedPhoneTheme;
-        } else if (!prefs.contains(PHONE_THEME_KEY)) {
-            // The old shared choice was saved under the wearable key. Copy it once on upgrade.
-            phoneTheme = wearableTheme;
-            prefs.edit().putString(PHONE_THEME_KEY, phoneTheme.encode()).apply();
+        if (!prefs.getBoolean(PHONE_THEME_DEFAULT_MIGRATED, false)) {
+            // Older versions saved the classic phone theme with a preset schedule and hid its mode.
+            if (ThemeConfig.CLASSIC.equals(savedPhoneTheme)) savedPhoneTheme = ThemeConfig.CLASSIC_SYSTEM;
+            // Preserve a previously shared choice from versions with only a wearable theme key.
+            if (!prefs.contains(PHONE_THEME_KEY)) savedPhoneTheme = savedWearableTheme;
+            var edit = prefs.edit().putBoolean(PHONE_THEME_DEFAULT_MIGRATED, true);
+            if (savedPhoneTheme != null) edit.putString(PHONE_THEME_KEY, savedPhoneTheme.encode());
+            edit.apply();
         }
+        if (savedPhoneTheme != null) phoneTheme = savedPhoneTheme;
         bandDisplay = new BandDisplay(prefs.getBoolean(BAND_DISPLAY_TWO_PAGE, false), prefs.getLong(BAND_DISPLAY_REV, 0));
         wearableHaptics = prefs.getBoolean(HAPTICS_ENABLED_KEY, true);
         try {
@@ -198,9 +207,16 @@ public final class GarageApp extends Application {
     ThemeConfig wearableTheme() { return wearableTheme; }
 
     void setWearableTheme(ThemeConfig theme) {
-        if (wearableTheme.equals(theme)) return;
         wearableTheme = theme;
-        prefs.edit().putString(WEARABLE_THEME_KEY, theme.encode()).apply();
+        themeFollowToken = UUID.randomUUID().toString();
+        prefs.edit().putString(WEARABLE_THEME_KEY, theme.encode())
+                .putString(THEME_FOLLOW_KEY, themeFollowToken).apply();
+    }
+
+    private JSONObject wearableThemeReply() throws JSONException {
+        JSONObject theme = wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json();
+        if (!themeFollowToken.isEmpty()) theme.put(ThemeConfig.FOLLOW_TOKEN, themeFollowToken);
+        return theme;
     }
 
     BandDisplay bandDisplay() { return bandDisplay; }
@@ -545,10 +561,12 @@ public final class GarageApp extends Application {
             if (request == null) return;
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
-                case "hello" -> send(session, request.id(), () -> {
+                case "hello" -> sendReply(session, request.id(), () -> {
                     JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.brand.name())
-                            .put("haptics", wearableHaptics);
+                            .put("haptics", wearableHaptics)
+                            .put("theme", wearableThemeReply());
+                    if (session.transport() == ModuleRegistry.Wear.VELA) hello.put("bandDisplay", bandDisplay.json());
                     hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK);
                     return hello;
                 });
@@ -563,6 +581,7 @@ public final class GarageApp extends Application {
                 case "cancel" -> actions.confirmations.cancel(session, request.token());
                 case "car_image" -> sendCarImageChunk(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
+                case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
             }
         } catch (JSONException invalid) {
             Log.w(TAG, "Invalid band message");
@@ -581,6 +600,15 @@ public final class GarageApp extends Application {
         } else {
             send(session, request.id(), () -> BandMessage.reply(request.id(), state, note));
         }
+    }
+
+    private void sendThemeAssetChunk(WearTransport.Session session, BandMessage request) {
+        if (themeAssetReplies == null) themeAssetReplies = new ThemeAssetReplies(this);
+        boolean vela = session.transport() == ModuleRegistry.Wear.VELA;
+        String text = BandMessage.encodeReply(request.id(),
+                () -> themeAssetReplies.reply(request, wearableTheme.online(), vela),
+                error -> Log.e(TAG, "event=theme_asset_reply_failed", error));
+        link.send(session, text, failure -> Log.i(TAG, "event=theme_asset_send_failed"));
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
@@ -635,7 +663,7 @@ public final class GarageApp extends Application {
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
                 .put("haptics", wearableHaptics)
-                .put("theme", wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json())
+                .put("theme", wearableThemeReply())
                 .put("brand", brand.brand.name()).put("available", available).put("vehicle", widgets.read().json());
 
         ActionRouter.ControlPause pause = actions.wearControlPause();

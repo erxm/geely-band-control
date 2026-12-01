@@ -53,7 +53,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Switch;
 import android.widget.Toast;
+import com.otrong.carcontrol.appearance.OnlineTheme;
 import com.otrong.carcontrol.appearance.ThemeArtwork;
+import com.otrong.carcontrol.appearance.ThemeFiles;
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeClock;
 import com.otrong.carcontrol.appearance.ThemeConfig;
@@ -407,7 +409,7 @@ public final class MainActivity extends Activity {
         add(controlPanel, controlStatus, 4);
         liveControl = button("允许车控", this::toggleControl);
         add(controlPanel, liveControl, 12);
-        confirmationSettings = button("二次确认设置", this::showControlConfirmationSettings);
+        confirmationSettings = button("二次确认", this::showControlConfirmationSettings);
         add(controlPanel, confirmationSettings, 8);
         voiceConfirmation = button("确认米家语音操作", () -> showVoiceConfirmation(null));
         voiceConfirmation.setActivated(true);
@@ -695,10 +697,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openPhoneTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.phoneTheme(), "手机主题", false, theme -> {
-            app.setPhoneTheme(theme);
-            themeClock.refresh();
-        });
+        openThemeEditor(false);
     }
 
     private void openLauncherIcons() {
@@ -708,9 +707,33 @@ public final class MainActivity extends Activity {
     }
 
     private void openWearableTheme() {
-        ThemeEditor.showOnPhone(this, themeStyles, app.wearableTheme(), "穿戴主题", true, theme -> {
-            app.setWearableTheme(theme);
+        openThemeEditor(true);
+    }
+
+    private void openThemeEditor(boolean wearable) {
+        new Thread(() -> {
+            var downloaded = new OnlineThemes(this).downloaded();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                var current = wearable ? app.wearableTheme() : app.phoneTheme();
+                ThemeEditor.showOnPhone(this, themeStyles, current, downloaded, wearable ? "穿戴主题" : "手机主题",
+                        wearable, () -> openOnlineThemes(wearable), theme -> {
+                            if (wearable) app.setWearableTheme(theme);
+                            else app.setPhoneTheme(theme);
+                            themeClock.refresh();
+                        });
+            });
+        }, "downloaded-themes").start();
+    }
+
+    private void openOnlineThemes(boolean wearable) {
+        var current = wearable ? app.wearableTheme() : app.phoneTheme();
+        Runnable back = wearable ? this::openWearableTheme : this::openPhoneTheme;
+        new OnlineThemePicker(this, dialogs).open(wearable, current.online(), back, (selection, syncWearable) -> {
+            if (!wearable) app.setPhoneTheme(app.phoneTheme().withOnline(selection));
+            if (syncWearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
             themeClock.refresh();
+            if (syncWearable) Toast.makeText(this, "请在穿戴端打开腕上车控同步主题", Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -733,9 +756,11 @@ public final class MainActivity extends Activity {
     private ThemeStyles.Palette renderPhoneTheme(ZonedDateTime now, ThemeConfig.Variant system) {
         ThemeConfig config = app.phoneTheme();
         ThemeConfig.Variant active = config.activeVariant(now, system);
-        String asset = config.asset(active);
         boolean day = active == ThemeConfig.Variant.DAY;
-        boolean themed = ThemeArtwork.show(homeBackdrop, asset, day ? 0x00000000 : 0x180d1626, 1);
+        int shade = day ? 0x00000000 : 0x180d1626;
+        boolean themed = config.online() == null
+                ? ThemeArtwork.show(homeBackdrop, config.asset(active), shade, 1)
+                : ThemeArtwork.show(homeBackdrop, ThemeFiles.asset(this, config.online(), OnlineTheme.Asset.phone(active)), shade, 1);
         ThemeStyles.Palette palette = themed ? ThemeStyles.forVariant(active) : null;
         themeStyles.apply(palette);
         homeRoot.setBackgroundColor(themed ? palette.background() : BG);
@@ -758,9 +783,10 @@ public final class MainActivity extends Activity {
     private void renderWearableThemePreview(ZonedDateTime now, ThemeConfig.Variant system, ThemeStyles.Palette phonePalette) {
         ThemeConfig config = app.wearableTheme();
         ThemeConfig.Variant active = config.activeVariant(now, system);
-        String asset = config.wearableAsset(active);
-        boolean previewHasArtwork = ThemeArtwork.show(themeImage, asset, 0);
-        boolean classic = config.scene() == ThemeConfig.Scene.CLASSIC;
+        boolean previewHasArtwork = config.online() == null
+                ? ThemeArtwork.show(themeImage, config.wearableAsset(active), 0)
+                : ThemeArtwork.show(themeImage, ThemeFiles.asset(this, config.online(), OnlineTheme.Asset.watch(active)), 0, 2);
+        boolean classic = config.isClassic();
         ThemeStyles.Palette previewPalette = classic ? ThemeStyles.forVariant(active) : phonePalette;
         themePreviewBackground.setColor(classic ? previewPalette.background() : surfaceColor(CONTROL, previewPalette));
         themePreviewShade.setBackground(previewHasArtwork
@@ -1154,8 +1180,7 @@ public final class MainActivity extends Activity {
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
-        confirmationSettings.setVisibility(controls.values().stream().anyMatch(control -> control.target() != null)
-                ? View.VISIBLE : View.GONE);
+        confirmationSettings.setEnabled(controls.values().stream().anyMatch(control -> control.target() != null));
         voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);
         phoneConfirmation.setVisibility(app.actions.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
     }
@@ -1199,7 +1224,7 @@ public final class MainActivity extends Activity {
         }
         if (hasVoice) add(fields, text("关闭对应动作的米家确认，即可设为语音直控。开启后可在手机通知或车控授权中确认，30 秒内有效。",
                 13, MUTED, false), 4);
-        dialogs.builder().setTitle("二次确认设置").setView(scroll).setNegativeButton("取消", null)
+        dialogs.builder().setTitle("二次确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(drafts)).show();
     }
 
@@ -1342,7 +1367,7 @@ public final class MainActivity extends Activity {
         KEY("待绑定", "绑定蓝牙钥匙"),
         READY("未监测", "启用监测"),
         MONITORING("监测中", "停止监测"),
-        INACTIVE("当前品牌未使用银河蓝牙钥匙", ""),
+        INACTIVE("当前品牌未使用蓝牙钥匙", ""),
         UNSUPPORTED("系统版本过低", "");
 
         final String title;
@@ -1406,7 +1431,7 @@ public final class MainActivity extends Activity {
             return card;
         }
         LinearLayout header = row();
-        header.addView(text("银河蓝牙钥匙", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(text("蓝牙钥匙", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
         TextView state = text("", 12, MUTED, true);
         state.setGravity(Gravity.CENTER);
         state.setPadding(dp(9), dp(4), dp(9), dp(4));
@@ -1759,7 +1784,7 @@ public final class MainActivity extends Activity {
         }
         dialogs.builder()
                 .setTitle("允许车控")
-                .setMessage("请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的二次确认设置触发对应的官方按钮。"
+                .setMessage("请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的二次确认选项触发对应的官方按钮。"
                         + (app.brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "")
                         + "\n\n安全与免责提示：本工具为独立开源项目，与吉利汽车及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
                         + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
@@ -2016,7 +2041,8 @@ public final class MainActivity extends Activity {
         button.setStateListAnimator(null);
         button.setElevation(0f);
         themeStyles.bind(button, (target, palette) -> {
-            if (quiet) ((Button) target).setTextColor(palette == null ? MUTED : 0xffdce6ed);
+            if (quiet) ((Button) target).setTextColor(palette == ThemeStyles.DAY ? palette.ink()
+                    : palette == null ? MUTED : 0xffdce6ed);
             else ((Button) target).setTextColor(new ColorStateList(BUTTON_STATES, new int[]{
                     foreground(0xff81939a, palette), foreground(MINT, palette), foreground(INK, palette)}));
             applyButtonBackground(target, palette, quiet);
@@ -2026,7 +2052,8 @@ public final class MainActivity extends Activity {
     }
 
     private void applyButtonBackground(View view, ThemeStyles.Palette palette, boolean quiet) {
-        int ripple = quiet ? 0x25ffffff : (foreground(MINT, palette) & 0x00ffffff) | 0x29000000;
+        int ripple = quiet && palette != ThemeStyles.DAY ? 0x25ffffff
+                : (foreground(MINT, palette) & 0x00ffffff) | 0x29000000;
         if (quiet) {
             view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, rounded(Color.WHITE, 12)));
             return;

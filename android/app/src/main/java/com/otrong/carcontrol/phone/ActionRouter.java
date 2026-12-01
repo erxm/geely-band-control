@@ -387,7 +387,7 @@ final class ActionRouter {
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
         if (!canUseGalaxyPhoneKey()) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开银河蓝牙钥匙试用页");
+            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开蓝牙钥匙试用页");
         }
         String blocked = liveControlNotice(controlPause(), false);
         if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
@@ -406,7 +406,7 @@ final class ActionRouter {
                     CarAction.LOCK, reviewed, null, null));
             note = result.state().equals("dispatched") ? "已点按官方小组件，请核对实车锁态" : result.note();
         }
-        app.setResult("银河蓝牙钥匙 · " + reviewed.title() + " · " + note);
+        app.setResult("蓝牙钥匙 · " + reviewed.title() + " · " + note);
         return note;
     }
 
@@ -595,7 +595,7 @@ final class ActionRouter {
             BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
                     && observed.direction() != finished.phoneLockDirection()) {
-                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "银河蓝牙钥匙";
+                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "蓝牙钥匙";
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
                 app.changed();

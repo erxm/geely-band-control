@@ -51,3 +51,18 @@ powershell -NoProfile -File ./scripts/generate-assets.ps1
 ## 发布检查
 
 运行 `scripts/export-source.ps1` 可将 Git 已登记的源码导出到新的 `.local/open-source/source` 目录。脚本检查登记文件，拒绝签名、SDK、安装包和本机缓存。导出目录适合做全新构建验证。发布时在 Releases 附 APK、RPK 和 SHA256SUMS.txt，并记录双端版本、验证设备和已知限制。
+
+## 在线主题联调
+
+主题清单由独立的 `pocket-car-control-website` 仓库发布，正式入口为
+`https://otrong.com/themes/catalog.json`。手机分别在「手机主题」和「穿戴主题」中选择在线素材。
+Watch 5 和 Vela 完整版走现有通信连接取图，保存完整的日夜图后切换。Vela Lite 使用日夜配色。
+
+官网在本机用 Wrangler 预览时，可用 `-PthemePreviewPort=8789` 构建手机调试包，
+并在指定的安卓模拟器或试装设备上运行 `adb reverse tcp:8789 tcp:8789`。
+调试包由同一套开发签名构建，包含回环地址的调试网络配置。
+
+验证仅上新素材时，记录手机 APK、Watch APK 和两个 RPK 的 SHA-256。
+先验证两套主题，再在官网预览的清单与素材中新增一个 ID。
+Android 仪器测试可用 `-e theme <ID> -e count <目录条目数>` 运行下载和分片检查。
+Watch 接收测试与 Vela 的编译产物测试可重放手机生成的分片。

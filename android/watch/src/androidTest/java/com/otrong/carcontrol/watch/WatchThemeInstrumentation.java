@@ -1,0 +1,70 @@
+package com.otrong.carcontrol.watch;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.widget.ImageView;
+
+import com.otrong.carcontrol.appearance.OnlineTheme.Asset;
+import com.otrong.carcontrol.appearance.ThemeArtwork;
+import com.otrong.carcontrol.appearance.ThemeConfig;
+import com.otrong.carcontrol.appearance.ThemeFiles;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.FutureTask;
+
+/** Replays the installed phone's real reply frames through the installed Watch client. */
+public final class WatchThemeInstrumentation extends Instrumentation {
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            var context = getTargetContext();
+            var input = new File(context.getFilesDir(), "theme-qa-wire.json");
+            var fixture = new JSONObject(new String(Files.readAllBytes(input.toPath()), StandardCharsets.UTF_8));
+            var selected = ThemeConfig.fromJson(fixture.getJSONObject("theme"));
+            var transfer = new WatchThemeTransfer(context);
+            if (selected == null || selected.online() == null) throw new AssertionError("No online theme");
+            if (transfer.ready(selected.online())) throw new AssertionError("Expected this theme to be new");
+            transfer.offer(selected);
+            ThemeConfig applied = null;
+            for (Asset role : new Asset[]{Asset.WATCH_DAY, Asset.WATCH_NIGHT}) {
+                var frames = fixture.getJSONObject("assets").getJSONArray(role.key());
+                for (int index = 0; index < frames.length(); index++) {
+                    JSONObject request = transfer.request("qa_test");
+                    if (!request.getString("role").equals(role.key()) || request.getInt("index") != index) {
+                        throw new AssertionError("Watch requested the wrong asset");
+                    }
+                    applied = transfer.accept(frames.getJSONObject(index));
+                    if (role == Asset.WATCH_DAY && applied != null) {
+                        throw new AssertionError("Watch applied a partial theme");
+                    }
+                }
+            }
+            if (!selected.equals(applied) || !new WatchThemeTransfer(context).ready(selected.online())) {
+                throw new AssertionError("Watch did not persist both images");
+            }
+            var render = new FutureTask<Boolean>(() -> {
+                var background = new ImageView(context);
+                return ThemeArtwork.show(background, ThemeFiles.asset(context, selected.online(), Asset.WATCH_DAY), Color.TRANSPARENT, 2)
+                        && ThemeArtwork.show(background, ThemeFiles.asset(context, selected.online(), Asset.WATCH_NIGHT), Color.TRANSPARENT, 2);
+            });
+            runOnMainSync(render);
+            if (!render.get()) throw new AssertionError("Watch did not render the cached day/night images");
+            result.putString("stream", "\nPASS Watch transfer, persistent cache and day/night rendering for " + selected.online().id() + "\n");
+            finish(Activity.RESULT_OK, result);
+        } catch (Exception | AssertionError failure) {
+            result.putString("stream", "\nFAIL " + failure + "\n");
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+}

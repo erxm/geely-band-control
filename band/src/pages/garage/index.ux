@@ -159,31 +159,31 @@
       </div>
     </div>
     <div id="flatSingleShell"
-         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
+         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
          focusable="true" if="{{ showFlatSingle }}">
       <div class="square-header">
-        <div class="square-header-tools">
-          <div class="square-identity">
-            <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
-          </div>
+        <div class="square-identity">
+          <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
           <div class="square-utility square-refresh" @click="refresh">
             <image class="square-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
           </div>
+        </div>
+        <div class="square-header-tools">
           <div class="square-settings" @click="openSettings">
             <div class="{{ 'square-utility square-settings-face' + (themeDay ? ' square-settings-face-day' : '') }}">
               <image class="square-icon square-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
             </div>
           </div>
-        </div>
-        <div class="square-states">
-          <div class="square-state">
-            <div class="{{ 'square-dot' + (modeLabel === '已连接' || modeLabel === '演示' ? ' square-dot-online' : '') }}"></div>
-            <text class="{{ 'square-state-text' + themeInk }}">{{ modeLabel }}</text>
-          </div>
-          <div class="square-state" if="{{ motion && motion !== '等待车况' }}">
-            <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-            <text class="{{ 'square-state-text' + themeInk }}">{{ motion }}</text>
+          <div class="square-states">
+            <div class="square-state">
+              <div class="{{ 'square-dot' + (modeLabel === '已连接' || modeLabel === '演示' ? ' square-dot-online' : '') }}"></div>
+              <text class="{{ 'square-state-text' + themeInk }}">{{ modeLabel }}</text>
+            </div>
+            <div class="square-state" if="{{ motion && motion !== '等待车况' }}">
+              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
+              <text class="{{ 'square-state-text' + themeInk }}">{{ motion }}</text>
+            </div>
           </div>
         </div>
       </div>
@@ -2104,23 +2104,29 @@ export default createGaragePage({ lite: false })
 .square-shell-day {
   background-color: rgba(229, 244, 246, 0.83);
 }
+.square-shell-online-night {
+  background-color: rgba(11, 20, 30, 0.28);
+}
+.square-shell-online-day {
+  background-color: rgba(229, 244, 246, 0.34);
+}
 .square-header {
   width: 306px;
   height: 92px;
   flex-shrink: 0;
-  flex-direction: column;
+  align-items: flex-start;
 }
 .square-header-tools {
-  width: 100%;
-  height: 48px;
+  width: 88px;
   flex-shrink: 0;
+  flex-direction: column;
   align-items: center;
 }
 .square-identity {
   flex: 1;
-  margin-right: 4px;
+  min-width: 0;
   flex-direction: column;
-  justify-content: center;
+  align-items: flex-start;
 }
 .square-model {
   width: 100%;
@@ -2132,9 +2138,8 @@ export default createGaragePage({ lite: false })
   text-overflow: ellipsis;
 }
 .square-states {
-  width: 100%;
+  width: 76px;
   height: 38px;
-  margin-top: 6px;
   flex-direction: column;
   align-items: flex-start;
 }
@@ -2144,7 +2149,7 @@ export default createGaragePage({ lite: false })
   align-items: center;
 }
 .square-state-text {
-  max-width: 137px;
+  max-width: 76px;
   color: #e0ebf0;
   font-size: 15px;
   font-weight: bold;
@@ -2169,16 +2174,16 @@ export default createGaragePage({ lite: false })
   justify-content: center;
 }
 .square-refresh {
-  margin-right: 5px;
-  padding: 0 2px;
+  height: 32px;
+  padding-right: 8px;
 }
 .square-refresh-text {
   min-width: 34px;
-  max-width: 82px;
+  max-width: 144px;
   margin-left: 4px;
   color: #a9bac8;
   font-size: 14px;
-  text-align: center;
+  text-align: left;
   lines: 1;
   text-overflow: ellipsis;
 }

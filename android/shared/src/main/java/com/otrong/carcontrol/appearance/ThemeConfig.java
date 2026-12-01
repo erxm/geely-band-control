@@ -6,12 +6,15 @@ import org.json.JSONObject;
 import java.time.ZonedDateTime;
 import java.util.Locale;
 
-public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartMinute, int nightStartMinute) {
+public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartMinute, int nightStartMinute,
+                          OnlineTheme online) {
     public static final String FEATURE = "theme_v1";
+    public static final String FOLLOW_TOKEN = "followToken";
     public static final String SYSTEM_LABEL = "跟随系统";
     public static final String PHONE_SYSTEM_LABEL = "跟随手机系统";
     private static final int MINUTES_PER_DAY = 1440;
     public static final ThemeConfig CLASSIC = new ThemeConfig(Scene.CLASSIC, Mode.SCHEDULE, Variant.DAY, 360, 1080);
+    public static final ThemeConfig CLASSIC_SYSTEM = new ThemeConfig(Scene.CLASSIC, Mode.SYSTEM, Variant.DAY, 360, 1080);
 
     public enum Scene {
         CLASSIC("经典"), SKY("蓝天与星空"), RIDGE("山脊营地"), CITY("城市天际线"),
@@ -36,8 +39,18 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
         }
     }
 
+    public ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartMinute, int nightStartMinute) {
+        this(scene, mode, variant, dayStartMinute, nightStartMinute, null);
+    }
+
+    public ThemeConfig withOnline(OnlineTheme selection) {
+        return new ThemeConfig(Scene.CLASSIC, mode, variant, dayStartMinute, nightStartMinute, selection);
+    }
+
+    public boolean isClassic() { return scene == Scene.CLASSIC && online == null; }
+
     public ThemeConfig {
-        if (scene == null || mode == null || variant == null || !validMinute(dayStartMinute)
+        if (scene == null || (online != null && scene != Scene.CLASSIC) || mode == null || variant == null || !validMinute(dayStartMinute)
                 || !validMinute(nightStartMinute) || (mode == Mode.SCHEDULE && dayStartMinute == nightStartMinute)) {
             throw new IllegalArgumentException("Invalid theme settings");
         }
@@ -58,15 +71,18 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
                     named(Scene.values(), input.getString("themeId")),
                     named(Mode.values(), input.getString("mode")),
                     named(Variant.values(), input.getString("variant")),
-                    readMinute(input, "dayStartMinute"), readMinute(input, "nightStartMinute"));
+                    readMinute(input, "dayStartMinute"), readMinute(input, "nightStartMinute"),
+                    input.has("online") ? OnlineTheme.fromJson(input.getJSONObject("online")) : null);
         } catch (JSONException | IllegalArgumentException ignored) {
             return null;
         }
     }
 
     public JSONObject json() throws JSONException {
-        return new JSONObject().put("themeId", id(scene)).put("mode", id(mode)).put("variant", id(variant))
+        JSONObject value = new JSONObject().put("themeId", id(scene)).put("mode", id(mode)).put("variant", id(variant))
                 .put("dayStartMinute", dayStartMinute).put("nightStartMinute", nightStartMinute);
+        if (online != null) value.put("online", online.json());
+        return value;
     }
 
     public String encode() {
@@ -98,7 +114,7 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
     public ThemeConfig forWearableSync(Variant systemVariant) {
         if (mode != Mode.SYSTEM) return this;
         // The wearable protocol already supports fixed variants on every client.
-        return new ThemeConfig(scene, Mode.FIXED, systemVariant, dayStartMinute, nightStartMinute);
+        return new ThemeConfig(scene, Mode.FIXED, systemVariant, dayStartMinute, nightStartMinute, online);
     }
 
     public long nextChangeMillis(ZonedDateTime now) {
@@ -123,7 +139,7 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
     }
 
     public String summary(Variant active, String systemLabel) {
-        if (scene == Scene.CLASSIC) return scene.title;
+        if (isClassic()) return scene.title;
         return variantSummary(active, systemLabel);
     }
 
@@ -137,7 +153,7 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
             case FIXED -> "固定";
             case SYSTEM -> systemLabel;
         };
-        return scene.title + " · " + active.title + " · " + source;
+        return (online == null ? scene.title : online.title()) + " · " + active.title + " · " + source;
     }
 
     public static String timeLabel(int minute) {

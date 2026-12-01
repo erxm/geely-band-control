@@ -34,15 +34,29 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetTree tree = new WidgetTree(BRAND);
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
+    private Bundle themeSmoke;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
+        if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        if (themeSmoke != null) {
+            try {
+                String output = OnlineThemeSmoke.exercise(getTargetContext(), themeSmoke.getString("theme"),
+                        Integer.parseInt(themeSmoke.getString("count", "2")));
+                result.putString("stream", "\n" + output + "\n");
+                finish(Activity.RESULT_OK, result);
+            } catch (Exception | AssertionError failure) {
+                result.putString("stream", "\nFAIL " + failure + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
         FutureTask<String> check = new FutureTask<>(this::exerciseCards);
         runOnMainSync(check);
         try {
