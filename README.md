@@ -15,7 +15,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机端为 **v0.4.16**（`versionCode` 77），Vela 完整版为 **v0.4.5**，Watch 5 和 Vela Lite 为 **v0.4.4**，独立安装助手为 **v0.4.4**。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端为 **v0.4.16**（`versionCode` 77），Vela 完整版为 **v0.4.5**，Watch 5 和 Vela Lite 为 **v0.4.4**，独立安装助手为 **v0.4.5**。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
@@ -23,7 +23,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 | 小米手环 10 Pro、支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.4.5/wrist-car-control.rpk) |
 | 小米手环 9 Pro / 8 Pro、手环 10 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.4/wrist-car-control-lite.rpk) |
 | 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/v0.4.4/wrist-car-control-watch.apk) |
-| Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.4 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.4/wrist-car-control-installer.apk) |
+| Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.5 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.5/wrist-car-control-installer.apk) |
 
 [手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.4.16) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256 校验文件](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.4.16/SHA256SUMS.txt)
 

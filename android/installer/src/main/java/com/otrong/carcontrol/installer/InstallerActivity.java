@@ -20,6 +20,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -35,6 +36,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -83,6 +85,7 @@ public final class InstallerActivity extends Activity {
     private static final int REQUEST_EXPORT_RPK = 5;
     private static final int REQUEST_EXPORT_DIAGNOSTICS = 6;
     private static final int REQUEST_SELF_INSTALL_PERMISSION = 7;
+    private static final int REQUEST_LOCAL_PACKAGE = 8;
     private static final String LOG_SETTINGS = "mi-fitness-log";
     private static final String LOG_FOLDER_URI = "folder";
     private static final String DEVICE_SETTINGS = "installer-devices";
@@ -113,6 +116,12 @@ public final class InstallerActivity extends Activity {
     private RadioButton wearTarget;
     private WearableProfile selectedWearable;
     private InstallTarget pendingExport;
+    private boolean pendingLocalExport;
+    private InstallTarget pendingLocalPackage;
+    private InstallPackages.LocalPackage bandPackage;
+    private InstallPackages.LocalPackage watchPackage;
+    private Button resetBandPackage;
+    private Button resetWatchPackage;
     private boolean bandHasUpdate;
     private boolean watchHasUpdate;
     private LinearLayout phonePanel;
@@ -236,6 +245,9 @@ public final class InstallerActivity extends Activity {
             String export = savedState.getString("rpkExport");
             if (InstallTarget.BAND.name().equals(export)) pendingExport = InstallTarget.BAND;
             else if (InstallTarget.BAND_LITE.name().equals(export)) pendingExport = InstallTarget.BAND_LITE;
+            pendingLocalExport = savedState.getBoolean("rpkExportLocal");
+            String localTarget = savedState.getString("localPackageTarget");
+            if (localTarget != null) pendingLocalPackage = InstallTarget.valueOf(localTarget);
         }
         try {
             packages = new BundledPackages(getAssets());
@@ -386,7 +398,8 @@ public final class InstallerActivity extends Activity {
         }
         if (selectedWearable != null && selectedWearable.target.isRpk()) address.setText(profileAddress(selectedWearable));
         targets.setOnCheckedChangeListener((group, id) -> showTarget());
-        targets.check(previous.equals(InstallTarget.PHONE.name()) ? phoneTarget.getId() : wearTarget.getId());
+        boolean showWearable = pendingLocalPackage != null || !previous.equals(InstallTarget.PHONE.name());
+        targets.check(showWearable ? wearTarget.getId() : phoneTarget.getId());
         if (packages == null) setStatus(getString(R.string.asset_error));
         refreshUpdates();
         content.requestFocus();
@@ -509,6 +522,11 @@ public final class InstallerActivity extends Activity {
         add(bandPanel, bandUpdate, 4);
         installBandButton = button(R.string.install_or_update, true, this::startBandInstall);
         add(bandPanel, installBandButton, 14);
+        add(bandPanel, button(R.string.choose_local_rpk, false,
+                () -> chooseLocalPackage(selectedWearable.target)), 4);
+        resetBandPackage = button(R.string.reset_local_package, false, () -> clearLocalPackage(true));
+        resetBandPackage.setVisibility(View.GONE);
+        add(bandPanel, resetBandPackage, 2);
         bandFeedback = column();
         add(bandPanel, bandFeedback, 0);
         bandActions = new LinearLayout(this);
@@ -583,6 +601,11 @@ public final class InstallerActivity extends Activity {
         Button install = button(R.string.install_or_update, true, this::installWatch);
         install.setEnabled(packages != null);
         add(watchPanel, install, 14);
+        add(watchPanel, button(R.string.choose_local_watch_apk, false,
+                () -> chooseLocalPackage(InstallTarget.WATCH)), 4);
+        resetWatchPackage = button(R.string.reset_local_package, false, () -> clearLocalPackage(false));
+        resetWatchPackage.setVisibility(View.GONE);
+        add(watchPanel, resetWatchPackage, 2);
         watchFeedback = column();
         add(watchPanel, watchFeedback, 0);
         watchSettings = column();
@@ -628,6 +651,53 @@ public final class InstallerActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
+    private void chooseLocalPackage(InstallTarget target) {
+        if (installPackages == null || current != null) return;
+        pendingLocalPackage = target;
+        // Document providers use different MIME types for RPK and APK files.
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(picker, REQUEST_LOCAL_PACKAGE);
+        } catch (ActivityNotFoundException unavailable) {
+            pendingLocalPackage = null;
+            setStatus("手机上没有可用的系统文件选择器。");
+        }
+    }
+
+    private void loadLocalPackage(InstallTarget target, Uri uri) {
+        if (installPackages == null) return;
+        runOperation(getString(R.string.reading_local_package), "无法读取所选文件，请重新选择。", 35, false,
+                operation -> {
+                    String name = target.asset;
+                    try (Cursor metadata = getContentResolver().query(uri,
+                            new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (metadata != null && metadata.moveToFirst()) {
+                            int column = metadata.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                            if (column >= 0 && !metadata.isNull(column)) name = metadata.getString(column);
+                        }
+                    }
+                    try (InputStream input = getContentResolver().openInputStream(uri)) {
+                        if (input == null) throw new InstallFailure("无法读取所选文件，请重新选择。");
+                        operation.attach(input);
+                        return installPackages.readLocal(target, name, input);
+                    }
+                }, local -> {
+                    if (target.isRpk()) bandPackage = local;
+                    else watchPackage = local;
+                    refreshUpdates();
+                    setStatus("");
+                }, ignored -> {});
+    }
+
+    private void clearLocalPackage(boolean band) {
+        if (band) bandPackage = null;
+        else watchPackage = null;
+        refreshUpdates();
+        setStatus("");
+    }
+
+    @SuppressWarnings("deprecation")
     private void chooseLog(boolean chooseFolder) {
         Intent picker = new Intent(chooseFolder ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -650,15 +720,29 @@ public final class InstallerActivity extends Activity {
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQUEST_LOCAL_PACKAGE) {
+            InstallTarget target = pendingLocalPackage;
+            pendingLocalPackage = null;
+            if (target != null && result == RESULT_OK && data != null && data.getData() != null) {
+                loadLocalPackage(target, data.getData());
+            }
+            return;
+        }
         if (request == REQUEST_EXPORT_DIAGNOSTICS) {
             if (result == RESULT_OK && data != null && data.getData() != null) saveBandDiagnostics(data.getData());
             return;
         }
         if (request == REQUEST_EXPORT_RPK) {
             InstallTarget target = pendingExport;
+            boolean local = pendingLocalExport;
             pendingExport = null;
+            pendingLocalExport = false;
             if (target != null && result == RESULT_OK && data != null && data.getData() != null) {
-                saveRpk(target, data.getData());
+                if (local && bandPackage == null) {
+                    setStatus("本地 RPK 选择已失效，请重新选择文件再保存。");
+                } else {
+                    saveRpk(target, data.getData(), local ? bandPackage : null);
+                }
             }
             return;
         }
@@ -700,13 +784,19 @@ public final class InstallerActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void chooseRpkDestination() {
         if (packages == null || current != null || selectedWearable == null || !selectedWearable.target.isRpk()) return;
+        if (bandPackage != null && bandPackage.target() != selectedWearable.target) {
+            setStatus(getString(R.string.local_rpk_mismatch, getString(packageLabel(selectedWearable.target))));
+            return;
+        }
         pendingExport = selectedWearable.target;
+        pendingLocalExport = bandPackage != null;
         Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, pendingExport.asset);
         try {
             startActivityForResult(create, REQUEST_EXPORT_RPK);
         } catch (ActivityNotFoundException unavailable) {
             pendingExport = null;
+            pendingLocalExport = false;
             setStatus("手机上没有可用的系统文件选择器。");
         }
     }
@@ -714,14 +804,16 @@ public final class InstallerActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         if (pendingExport != null) state.putString("rpkExport", pendingExport.name());
+        if (pendingLocalExport) state.putBoolean("rpkExportLocal", true);
+        if (pendingLocalPackage != null) state.putString("localPackageTarget", pendingLocalPackage.name());
         super.onSaveInstanceState(state);
     }
 
-    private void saveRpk(InstallTarget target, Uri destination) {
+    private void saveRpk(InstallTarget target, Uri destination, InstallPackages.LocalPackage local) {
         if (packages == null) return;
         GitHubRelease.Release release = updates.forTarget(target);
         start("正在准备 RPK", "保存失败，请检查所选目录后重试。", 75, operation -> {
-            InstallPackages.Selected selected = installPackages.resolve(target, release, operation::report);
+            InstallPackages.Selected selected = installPackages.resolve(target, release, local, operation::report);
             try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
                 if (output == null) throw new InstallFailure("无法写入所选文件。");
                 operation.attach(output);
@@ -1030,9 +1122,10 @@ public final class InstallerActivity extends Activity {
             BandSession session = bandSession;
             InstallTarget target = selectedWearable.target;
             GitHubRelease.Release release = updates.forTarget(target);
+            InstallPackages.LocalPackage local = bandPackage;
             bandIdleDeadline = SystemClock.elapsedRealtime() + BAND_IDLE_MS;
             runOperationOn(versionWorker, "正在准备穿戴安装包", 75, false,
-                    operation -> installPackages.resolve(target, release, operation::report), selected -> {
+                    operation -> installPackages.resolve(target, release, local, operation::report), selected -> {
                         if (bandSession == session && session.isOpen()) {
                             installBand(selected, false);
                         } else if (visible) {
@@ -1188,6 +1281,10 @@ public final class InstallerActivity extends Activity {
             deviceSettings().edit().putString("bandProfile:" + mac, detected.name()).apply();
             changeWearable(detected, mac);
         }
+        if (installAfter && bandPackage != null && bandPackage.target() != selectedWearable.target) {
+            setStatus(getString(R.string.local_rpk_mismatch, getString(packageLabel(selectedWearable.target))));
+            return;
+        }
         if (readLatest && manual.isEmpty() && logFolder != null && !usingPickedZip) {
             readLog(logFolder, true, () -> prepareBand(false, installAfter));
             return;
@@ -1213,6 +1310,7 @@ public final class InstallerActivity extends Activity {
         WearableProfile profile = selectedWearable;
         InstallTarget target = profile.target;
         GitHubRelease.Release release = updates.forTarget(target);
+        InstallPackages.LocalPackage local = bandPackage;
         int bondState = device.getBondState();
         observedBand = device;
         observedBandTrace = trace;
@@ -1223,7 +1321,7 @@ public final class InstallerActivity extends Activity {
                     operation.bandTrace = trace;
                     try {
                         InstallPackages.Selected selected = installAfter
-                                ? installPackages.resolve(target, release, operation::report) : null;
+                                ? installPackages.resolve(target, release, local, operation::report) : null;
                         if ((Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
                                 == PackageManager.PERMISSION_GRANTED) && adapter.isDiscovering()) {
                             adapter.cancelDiscovery();
@@ -1538,11 +1636,13 @@ public final class InstallerActivity extends Activity {
             int port = WatchAdb.port(value(watchConnectPort));
             String endpoint = watchEndpoint();
             GitHubRelease.Release release = updates.forTarget(InstallTarget.WATCH);
+            InstallPackages.LocalPackage local = watchPackage;
             watchProbeSequence++;
             watchReading = false;
             runOperation("正在准备手表 APK", 140, false,
                     operation -> {
-                        InstallPackages.Selected selected = installPackages.resolve(InstallTarget.WATCH, release, operation::report);
+                        InstallPackages.Selected selected = installPackages.resolve(
+                                InstallTarget.WATCH, release, local, operation::report);
                         try (WatchAdb adb = new WatchAdb(getApplicationContext())) {
                             operation.attach(adb);
                             WatchAdb.Result result = adb.install(ip, port, selected.bytes(), selected.versionCode(),
@@ -1814,18 +1914,21 @@ public final class InstallerActivity extends Activity {
         boolean matchesWatch = watchEndpoint().equals(watchProbeEndpoint);
         AppUpdate.Installed watch = matchesWatch && watchRead ? watchedVersion : null;
 
-        AppUpdate phoneResult = showUpdate(InstallTarget.PHONE, phone, phoneUpdate, "");
+        AppUpdate phoneResult = showUpdate(InstallTarget.PHONE, phone, phoneUpdate, "", null);
         boolean phoneHasUpdate = phoneResult.comparison() == AppUpdate.Comparison.UPDATE;
         AppUpdate bandResult = showUpdate(rpk, band, bandUpdate,
-                band == null ? getString(R.string.band_version_unknown) : getString(R.string.band_version_known, band.label()));
-        bandHasUpdate = bandResult.comparison() == AppUpdate.Comparison.UPDATE;
+                band == null ? getString(R.string.band_version_unknown) : getString(R.string.band_version_known, band.label()),
+                bandPackage);
+        bandHasUpdate = bandPackage == null && bandResult.comparison() == AppUpdate.Comparison.UPDATE;
+        resetBandPackage.setVisibility(bandPackage == null ? View.GONE : View.VISIBLE);
         String watchStatus;
         if (matchesWatch && watchReading) watchStatus = getString(R.string.watch_version_reading);
         else if (watch != null) watchStatus = getString(R.string.watch_version_known, watch.label());
         else if (matchesWatch && watchRead) watchStatus = getString(R.string.watch_version_missing);
         else watchStatus = getString(R.string.watch_version_unknown);
-        AppUpdate watchResult = showUpdate(InstallTarget.WATCH, watch, watchUpdate, watchStatus);
-        watchHasUpdate = watchResult.comparison() == AppUpdate.Comparison.UPDATE;
+        AppUpdate watchResult = showUpdate(InstallTarget.WATCH, watch, watchUpdate, watchStatus, watchPackage);
+        watchHasUpdate = watchPackage == null && watchResult.comparison() == AppUpdate.Comparison.UPDATE;
+        resetWatchPackage.setVisibility(watchPackage == null ? View.GONE : View.VISIBLE);
         phoneTarget.setText(wearableChoice(R.string.target_phone, phoneHasUpdate));
         wearTarget.setText(wearableChoice(R.string.target_wearable, bandHasUpdate || watchHasUpdate));
         refreshSelfUpdate();
@@ -1896,9 +1999,18 @@ public final class InstallerActivity extends Activity {
                 .show();
     }
 
-    private AppUpdate showUpdate(InstallTarget target, AppUpdate.Installed installed, TextView label, String installedLabel) {
+    private AppUpdate showUpdate(InstallTarget target, AppUpdate.Installed installed, TextView label,
+                                 String installedLabel, InstallPackages.LocalPackage local) {
         BundledPackages.Package bundled = target.bundled(packages);
         AppUpdate update = AppUpdate.compare(bundled, updates.forTarget(target), target, installed);
+        if (local != null) {
+            String detail = getString(R.string.local_package_selected, installedLabel, local.selected().label(), local.name());
+            boolean matches = local.target() == target;
+            if (!matches) detail += "\n" + getString(R.string.local_rpk_mismatch, getString(packageLabel(target)));
+            label.setTextColor(matches ? COLOR_ACCENT : COLOR_SECONDARY);
+            label.setText(detail);
+            return update;
+        }
         String available = getString(update.online() ? R.string.update_online_version : R.string.update_local_version,
                 update.available());
         boolean newer = update.comparison() == AppUpdate.Comparison.UPDATE;
