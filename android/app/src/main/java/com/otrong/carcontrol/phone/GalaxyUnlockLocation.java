@@ -56,6 +56,8 @@ final class GalaxyUnlockLocation {
         return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    boolean locating() { return inFlight != null; }
+
     void startIfAvailable() {
         long now = SystemClock.elapsedRealtime();
         if (inFlight != null || now < nextStartAt || !allowed(context)) return;

@@ -150,7 +150,6 @@ public final class MainActivity extends Activity {
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
     private LinearLayout galaxyKeyPanel;
     private Runnable galaxyKeyStatusObserver;
-    private TextView galaxyKeyDetails;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
     private Runnable afterGalaxyPermissions;
@@ -1569,10 +1568,8 @@ public final class MainActivity extends Activity {
         LinearLayout tools = row();
         Button profiles = button("解锁方案", () -> showUnlockProfiles(proximity), true);
         Button settings = button("钥匙设置", () -> showGalaxyKeySettings(proximity), true);
-        Button diagnostics = button("监测详情", () -> showGalaxyKeyDetails(proximity), true);
         tools.addView(profiles, new LinearLayout.LayoutParams(0, -2, 1));
         tools.addView(settings, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(diagnostics, new LinearLayout.LayoutParams(0, -2, 1));
         add(card, tools, 4);
 
         galaxyKeyStatusObserver = () -> {
@@ -1585,15 +1582,15 @@ public final class MainActivity extends Activity {
                 case KEY -> "检测已连接的钥匙，确认同车后绑定。";
                 case READY -> !proximity.hasEnabledAction() ? "开启要使用的自动动作后即可启用监测。"
                         : "监测已暂停".equals(proximity.status()) ? "" : proximity.status();
-                case MONITORING -> proximity.status();
+                case MONITORING -> proximity.monitoringSummary();
                 case INACTIVE -> "";
                 case UNSUPPORTED -> "自动监测需要 Android 12 或更新版本。";
             };
             card.setVisibility(showsHomeFeature(HomeFeature.BLUETOOTH_KEY) && step != GalaxyKeyStep.INACTIVE
                     ? View.VISIBLE : View.GONE);
-            boolean scanPaused = step == GalaxyKeyStep.MONITORING && proximity.scanPaused();
-            state.setActivated(step == GalaxyKeyStep.MONITORING && !scanPaused);
-            updateGalaxyText(state, scanPaused ? "扫描已暂停" : step.title);
+            GalaxyProximity.ScanState scan = proximity.scanState();
+            state.setActivated(scan == GalaxyProximity.ScanState.BALANCED || scan == GalaxyProximity.ScanState.FAST);
+            updateGalaxyText(state, bound ? scan.label : step.title);
             keyIdentity.setVisibility(bound ? View.VISIBLE : View.GONE);
             if (bound) updateGalaxyText(keyIdentity, proximity.savedKeyLabel());
             updateGalaxyText(status, detail);
@@ -1607,8 +1604,6 @@ public final class MainActivity extends Activity {
             tools.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
-            diagnostics.setVisibility(step == GalaxyKeyStep.MONITORING ? View.VISIBLE : View.GONE);
-            if (galaxyKeyDetails != null) updateGalaxyText(galaxyKeyDetails, galaxyKeyDetailText(proximity));
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
         };
@@ -1622,50 +1617,27 @@ public final class MainActivity extends Activity {
     private void showGalaxyKeySettings(GalaxyProximity proximity) {
         if (app.loadedCarKey() != proximity) return;
         GalaxyKeyStep step = galaxyKeyStep(proximity);
-        record Option(String title, Runnable action) {}
-        List<Option> options = new ArrayList<>();
-        if (step != GalaxyKeyStep.READY && step != GalaxyKeyStep.MONITORING) {
-            options.add(new Option("解锁方案", () -> showUnlockProfiles(proximity)));
-        }
-        String route = proximity.prefersNotification() ? "优先官方通知" : "官方小组件";
-        options.add(new Option("车控方式 · " + route, () -> showGalaxyControlRoute(proximity)));
-        if (step == GalaxyKeyStep.READY) {
-            options.add(new Option("重新绑定蓝牙钥匙", () -> chooseGalaxyProximityKey(proximity)));
-        }
-        String[] titles = options.stream().map(Option::title).toArray(String[]::new);
-        dialogs.builder().setTitle("钥匙设置").setItems(titles, (dialog, index) -> options.get(index).action().run())
-                .setNegativeButton("关闭", null).show();
-    }
-
-    private static String galaxyKeyDetailText(GalaxyProximity proximity) {
-        String details = proximity.monitoringDetails();
-        if (details.isEmpty()) return proximity.status();
-        return proximity.status() + "\n\n" + details;
-    }
-
-    private void showGalaxyKeyDetails(GalaxyProximity proximity) {
-        if (app.loadedCarKey() != proximity || !proximity.running()) return;
-        AlertDialog detail = dialogs.builder().setTitle("监测详情").setMessage(galaxyKeyDetailText(proximity))
-                .setPositiveButton("关闭", null).show();
-        galaxyKeyDetails = detail.findViewById(android.R.id.message);
-        detail.setOnDismissListener(dialog -> galaxyKeyDetails = null);
-    }
-
-    private void showGalaxyControlRoute(GalaxyProximity proximity) {
-        if (app.loadedCarKey() != proximity) return;
-        dialogs.builder().setTitle("银河自动车锁方式")
+        boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
+        AlertDialog settings = dialogs.builder().setTitle("钥匙设置")
                 .setSingleChoiceItems(new String[]{"官方小组件", "优先官方通知"}, proximity.prefersNotification() ? 1 : 0,
                         (dialog, index) -> {
-                            dialog.dismiss();
                             if (app.loadedCarKey() != proximity) return;
                             proximity.setPrefersNotification(index == 1);
-                            if (index == 1 && !MiHomeNotificationListener.hasAccess(this)) {
-                                dialogs.builder().setTitle("需要通知使用权")
-                                        .setMessage("授权后优先使用当前同车的官方钥匙通知和明确方向按钮。通知按钮不可用时，使用小组件核对锁态。")
-                                        .setNegativeButton("稍后", null)
-                                        .setPositiveButton("打开设置", (ignored, which) -> openNotificationAccess()).show();
-                            }
-                        }).setNegativeButton("取消", null).show();
+                            updateGalaxyNotificationAccess((AlertDialog) dialog, proximity);
+                        })
+                .setNeutralButton("通知授权", (dialog, which) -> openNotificationAccess())
+                .setPositiveButton(bound ? "重新绑定" : "解锁方案", (dialog, which) -> {
+                    dialog.dismiss();
+                    if (bound) chooseGalaxyProximityKey(proximity);
+                    else showUnlockProfiles(proximity);
+                })
+                .setNegativeButton("关闭", null).show();
+        updateGalaxyNotificationAccess(settings, proximity);
+    }
+
+    private void updateGalaxyNotificationAccess(AlertDialog dialog, GalaxyProximity proximity) {
+        boolean needsAccess = proximity.prefersNotification() && !MiHomeNotificationListener.hasAccess(this);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(needsAccess ? View.VISIBLE : View.GONE);
     }
 
     private void showUnlockProfiles(GalaxyProximity proximity) {

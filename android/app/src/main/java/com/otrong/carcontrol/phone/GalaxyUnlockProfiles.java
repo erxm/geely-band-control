@@ -85,7 +85,9 @@ final class GalaxyUnlockProfiles {
         }
     }
 
-    record Choice(String name, int dbm, List<Period> periods) {
+    record Choice(String name, int dbm, List<Period> periods, boolean fallback) {
+        Choice(String name, int dbm, List<Period> periods) { this(name, dbm, periods, false); }
+
         boolean activeAt(LocalDateTime time) { return activeDuring(periods, time); }
     }
 
@@ -222,7 +224,7 @@ final class GalaxyUnlockProfiles {
         return match == null ? fallback : match;
     }
 
-    static Choice fallback(int dbm) { return new Choice("其他地点", clamp(dbm), List.of()); }
+    static Choice fallback(int dbm) { return new Choice("其他地点", clamp(dbm), List.of(), true); }
 
     static int clamp(int dbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, dbm)); }
 
