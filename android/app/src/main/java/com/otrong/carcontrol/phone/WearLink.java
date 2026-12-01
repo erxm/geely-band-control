@@ -33,6 +33,7 @@ final class WearLink {
     private final Set<WearTransport.Session> confirmedSessions = new HashSet<>();
     private final Runnable reconcileDiscovery = this::reconcileDiscovery;
     private final Runnable finishDiscovery = this::finishDiscovery;
+    private XiaomiLink xiaomiTransport;
     private long connectionGeneration;
     private long sessionGeneration;
     private WearDiscovery discovery;
@@ -139,24 +140,34 @@ final class WearLink {
     private void open(ModuleRegistry.Wear entry) {
         long generation = ++connectionGeneration;
         generations.put(entry, generation);
-        WearTransport transport = entry.open(context, main, (node, data) -> {
-            if (generations.getOrDefault(entry, 0L) != generation) return;
+        WearTransport transport = entry == ModuleRegistry.Wear.VELA ? xiaomiTransport : null;
+        if (transport == null) transport = entry.open(context, main, (node, data) -> {
+            if (!acceptTransportCallback(entry, generation)) return;
             Device device = new Device(entry, node);
             WearTransport.Session session = sessions.computeIfAbsent(device,
                     ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
             receiver.accept(session, data);
         }, node -> {
-            if (generations.getOrDefault(entry, 0L) != generation) return;
+            if (!acceptTransportCallback(entry, generation)) return;
             WearTransport.Session session = sessions.remove(new Device(entry, node));
             if (session != null) disconnect(session);
         }, () -> {
-            if (generations.getOrDefault(entry, 0L) != generation) return;
+            if (!acceptTransportCallback(entry, generation)) return;
             refreshStatus();
             queueDiscoveryUpdate();
         }, diagnostics);
         active.put(entry, transport);
-        if (transport instanceof XiaomiLink xiaomi) xiaomi.setPreferBluetoothWatch(discovery.prefersWatch());
+        if (transport instanceof XiaomiLink xiaomi) {
+            xiaomiTransport = xiaomi;
+            xiaomi.setPreferBluetoothWatch(discovery.prefersWatch());
+        }
         transport.connect();
+    }
+
+    private boolean acceptTransportCallback(ModuleRegistry.Wear entry, long generation) {
+        // XiaomiLink owns its callback generation and survives mode changes while its SDK unregister completes.
+        return entry == ModuleRegistry.Wear.VELA ? active.containsKey(entry)
+                : generations.getOrDefault(entry, 0L) == generation;
     }
 
     private void close(ModuleRegistry.Wear entry) {

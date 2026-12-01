@@ -57,4 +57,28 @@ public final class CarProximityEngineTest {
         assertTrue(pack.supportsProximity(CarAction.LOCK, ControlDirection.UNLOCK));
         assertFalse(pack.supportsProximity(CarAction.FIND, null));
     }
+
+    @Test public void losingUnlockProfileCancelsUnlockWithoutResettingLockRanging() {
+        CarProximityEngine engine = new CarProximityEngine();
+        GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        engine.syncSettings(1, 10_000);
+        for (long at = 11_000; at <= 20_000; at += 3_000) {
+            engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, at, at, "ble_scan"),
+                    true, true, () -> profile);
+        }
+        for (long at = 23_000; at <= 24_500; at += 500) {
+            engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -62, at, at, "ble_scan"),
+                    true, true, () -> profile);
+        }
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(24_500).direction());
+
+        engine.selectUnlockProfile(() -> null);
+        assertNull(engine.nextProposal(24_500));
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.LOCK).visit());
+
+        engine.resetRanging(25_000);
+        assertEquals(GalaxyProximityPolicy.Visit.WAITING, engine.activePolicy(ControlDirection.LOCK).visit());
+        assertFalse(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -62, 24_900, 25_100, "ble_scan"),
+                true, true, () -> profile));
+    }
 }

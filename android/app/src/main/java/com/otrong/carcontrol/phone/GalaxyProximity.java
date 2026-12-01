@@ -61,6 +61,8 @@ final class GalaxyProximity {
     private long session;
     private long revision;
     private String status = "";
+    private boolean scanPaused;
+    private Runnable monitoringObserver;
     private String monitoringDetails = "";
     private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
 
@@ -89,6 +91,7 @@ final class GalaxyProximity {
     boolean current(long id) { return id != 0 && session == id; }
     long revision() { return revision; }
     String status() { return status; }
+    boolean scanPaused() { return scanPaused; }
     String monitoringDetails() { return monitoringDetails; }
     List<CarProximityEngine.TransitionEntry> recentTransitions() { return recentTransitions; }
 
@@ -117,6 +120,7 @@ final class GalaxyProximity {
         if (prefersNotification() == preferred) return;
         prefs.edit().putBoolean(PREFER_NOTIFICATION, preferred).apply();
         revision++;
+        recheckMonitoring();
         app.galaxyProximityChanged();
     }
 
@@ -132,7 +136,14 @@ final class GalaxyProximity {
         prefs.edit().putBoolean(direction == ControlDirection.LOCK ? LOCK : UNLOCK, value).apply();
         revision++;
         if (!hasEnabledAction()) stop();
+        else recheckMonitoring();
         app.changed();
+    }
+
+    void setMonitoringObserver(Runnable observer) { monitoringObserver = observer; }
+
+    void recheckMonitoring() {
+        if (running() && monitoringObserver != null) monitoringObserver.run();
     }
 
     void onOtherLockAction() { revision++; }
@@ -212,14 +223,16 @@ final class GalaxyProximity {
         if (!current(id)) return;
         session = 0;
         status = reason;
+        scanPaused = false;
         monitoringDetails = "";
         app.galaxyProximityChanged();
     }
 
-    void showStatus(long id, String value, String details) {
-        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details))) {
+    void showStatus(long id, String value, String details, boolean paused) {
+        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details) || scanPaused != paused)) {
             status = value;
             monitoringDetails = details;
+            scanPaused = paused;
             app.changed();
         }
     }

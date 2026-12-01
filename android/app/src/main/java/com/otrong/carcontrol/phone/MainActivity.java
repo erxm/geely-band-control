@@ -1591,8 +1591,9 @@ public final class MainActivity extends Activity {
             };
             card.setVisibility(showsHomeFeature(HomeFeature.BLUETOOTH_KEY) && step != GalaxyKeyStep.INACTIVE
                     ? View.VISIBLE : View.GONE);
-            state.setActivated(step == GalaxyKeyStep.MONITORING);
-            updateGalaxyText(state, step.title);
+            boolean scanPaused = step == GalaxyKeyStep.MONITORING && proximity.scanPaused();
+            state.setActivated(step == GalaxyKeyStep.MONITORING && !scanPaused);
+            updateGalaxyText(state, scanPaused ? "扫描已暂停" : step.title);
             keyIdentity.setVisibility(bound ? View.VISIBLE : View.GONE);
             if (bound) updateGalaxyText(keyIdentity, proximity.savedKeyLabel());
             updateGalaxyText(status, detail);
@@ -1669,7 +1670,7 @@ public final class MainActivity extends Activity {
 
     private void showUnlockProfiles(GalaxyProximity proximity) {
         if (app.loadedCarKey() != proximity) return;
-        unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, proximity.unlockProfiles(), app::changed);
+        unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, proximity.unlockProfiles(), proximity::recheckMonitoring);
         unlockProfileDialogs.show();
     }
 

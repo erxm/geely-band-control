@@ -465,6 +465,7 @@ public final class GarageApp extends Application {
         this.observer = observer;
         if (opening) link.discoverVela();
         updateWidgetListening();
+        if (visible && carKey != null) carKey.recheckMonitoring();
     }
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
