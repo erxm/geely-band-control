@@ -166,7 +166,7 @@
           <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
           <div class="square-connection">
             <div class="{{ 'square-dot' + (modeLabel === '已连接' || modeLabel === '演示' ? ' square-dot-online' : '') }}"></div>
-            <text class="{{ 'square-status' + themeMuted }}">{{ modeLabel }}</text>
+            <text class="{{ 'square-status square-connection-text' + themeMuted }}">{{ modeLabel }}</text>
           </div>
         </div>
         <div class="{{ 'square-utility square-refresh' + (themeDay ? ' square-utility-day' : '') }}" @click="refresh">
@@ -181,7 +181,7 @@
         <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" src="{{ displayCarImage }}" @error="onCarImageError"></image>
         <div class="square-motion" if="{{ motion && motion !== '等待车况' }}">
           <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-          <text class="{{ 'square-motion-text' + themeInk }}">{{ motion === '已驻车' ? '驻车' : motion }}</text>
+          <text class="{{ 'square-motion-text' + themeInk }}">{{ motion }}</text>
         </div>
       </stack>
       <div class="square-summary">
@@ -207,8 +207,8 @@
           <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (row.tiles.length === 3 ? (flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isAvailable && ($item.id === 'lock' || $item.isActive) ? (themeDay ? ' square-key-day' : ' square-key') : '') }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 ? ' square-tile-copy-trio' : '') }}">
-              <text class="{{ 'square-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
-              <text class="{{ 'square-tile-hint' + themeMuted }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+              <text class="square-tile-label" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
+              <text class="square-tile-hint" style="color: {{ themeDay ? '#415b6c' : '#a9bac8' }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
             </div>
           </div>
         </div>
@@ -2084,7 +2084,7 @@ export default createGaragePage({ lite: false })
 .square-shell {
   width: 100%;
   height: 100%;
-  padding: 13px 15px 0;
+  padding: 11px 15px 0;
   flex-direction: column;
   align-items: center;
 }
@@ -2100,7 +2100,7 @@ export default createGaragePage({ lite: false })
 }
 .square-header {
   width: 306px;
-  height: 42px;
+  height: 52px;
   flex-shrink: 0;
   align-items: center;
 }
@@ -2112,15 +2112,15 @@ export default createGaragePage({ lite: false })
 }
 .square-model {
   width: 100%;
-  height: 26px;
+  height: 31px;
   color: #f2f7fa;
-  font-size: 20px;
+  font-size: 24px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
 }
 .square-connection {
-  height: 15px;
+  height: 18px;
   align-items: center;
 }
 .square-status {
@@ -2128,6 +2128,10 @@ export default createGaragePage({ lite: false })
   font-size: 11px;
   lines: 1;
   text-overflow: ellipsis;
+}
+.square-connection-text {
+  font-size: 14px;
+  font-weight: bold;
 }
 .square-dot {
   width: 6px;
@@ -2164,7 +2168,8 @@ export default createGaragePage({ lite: false })
   text-align: center;
 }
 .square-settings {
-  width: 42px;
+  width: 54px;
+  height: 52px;
   padding: 0;
 }
 .square-icon {
@@ -2179,13 +2184,13 @@ export default createGaragePage({ lite: false })
 }
 .square-hero {
   width: 306px;
-  height: 113px;
+  height: 105px;
   flex-shrink: 0;
 }
 .square-car {
   position: absolute;
   left: -9px;
-  top: -11px;
+  top: -19px;
   width: 324px;
   height: 131px;
   object-fit: contain;
@@ -2354,14 +2359,12 @@ export default createGaragePage({ lite: false })
 }
 .square-tile-label {
   max-width: 88px;
-  color: #f2f7fa;
   font-size: 14px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
 }
 .square-tile-hint {
-  color: #a9bac8;
   font-size: 10px;
   lines: 1;
 }
@@ -2391,7 +2394,7 @@ export default createGaragePage({ lite: false })
   height: 131px;
 }
 .flat-car-tall {
-  top: 29px;
+  top: 23px;
   height: 154px;
 }
 .flat-grid-rect {

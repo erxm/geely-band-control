@@ -232,7 +232,7 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
       ? (day ? ' watch-cell-label-loading-day' : ' watch-cell-label-loading')
       : (day ? ' theme-ink-day' : '')
     return {
-      id, label, displayLabel, displayHint, labelToneStyle, icon, hint, isAvailable, isActive,
+      id, label, displayLabel, displayHint, labelToneStyle, icon, hint, isAvailable, isActive, isLoading,
       style: variantClass('tile ' + state + size, profile) + (rect ? ' tile-rect' : ''),
       tileStateStyle: day
         ? (isAvailable ? (isActive ? ' tile-active-day' : '') : ' tile-paused-day')
@@ -946,7 +946,7 @@ export function createGaragePage(options = {}) {
   },
 
   openSettings() {
-    if ((this.busy && (!this.pending || this.pending.type !== 'hello')) || this.confirmTitle) return
+    if (this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
     this.clearControlsPull()
     this.settingsOpen = true
     this.updateDiagnosticLines()

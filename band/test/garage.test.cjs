@@ -30,7 +30,7 @@ function start(options = {}) {
     aiot: {
       __ce__(tag, { __opts__: opts }, children) {
         return { tag, children, id: opts.id, classes: evaluate(opts.classList) || [],
-          text: evaluate(opts.value), src: evaluate(opts.src), events: opts.events }
+          text: evaluate(opts.value), src: evaluate(opts.src), style: evaluate(opts.style), events: opts.events }
       },
       __ci__({ __opts__: opts }, build) {
         return evaluate(opts.shown) ? build() : []
@@ -131,7 +131,7 @@ test('square single screen renders the larger car, number-only range and every m
     const home = square()
     assert.ok(home.some(node => node.classes.includes('square-dot-online')))
     assert.ok(home.every(node => !['油', '电', '总续航'].includes(node.text)))
-    for (const label of ['银河星耀 8', '驻车', '682', '\u00a0km', '114\u00a0km', '568\u00a0km', '10:28']) {
+    for (const label of ['银河星耀 8', '已驻车', '682', '\u00a0km', '114\u00a0km', '568\u00a0km', '10:28']) {
       assert.ok(home.some(node => node.text === label), label)
     }
     const icons = home.filter(node => /energy-(electric|fuel)\.png$/.test(node.src || ''))
@@ -148,9 +148,22 @@ test('square single screen renders the larger car, number-only range and every m
       link.reply(reply)
     }
   }
+  const settings = square().find(node => node.classes.includes('square-settings'))
   square().find(node => node.classes.includes('square-refresh')).events.click({})
   assert.equal(link.types().at(-1), 'refresh')
-  link.reply(status)
+  assert.equal(link.page.refreshing, true)
+  settings.events.click({})
+  assert.equal(link.page.settingsOpen, true)
+  link.page.closeSettings()
+  const mapped = ['lock', 'climate', 'window_vent', 'trunk']
+  const labels = () => Array.from(square().filter(node => node.classes.includes('square-tile-label')), node => node.style.slice("color: ".length))
+  link.reply({ ...status, theme, mapped, available: mapped, controlStates: { trunk: 'loading' } })
+  assert.deepEqual(labels(), ['#152c3c', '#152c3c', '#152c3c', '#415b6c'])
+  square().find(node => node.classes.includes('square-refresh')).events.click({})
+  link.reply({ ...status, theme, mapped, available: mapped })
+  assert.deepEqual(labels(), Array(4).fill('#152c3c'))
+  link.page.receiveTheme({ ...theme, variant: 'night' })
+  assert.deepEqual(labels(), Array(4).fill('#f2f7fa'))
   square().find(node => node.classes.includes('square-settings')).events.click({})
   assert.equal(link.page.settingsOpen, true)
   assert.ok(shellElements(link, 'settingsScroll').some(node =>
