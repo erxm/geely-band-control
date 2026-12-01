@@ -104,6 +104,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String LOCAL_THEME_KEY = "theme-local";
     private static final String PHONE_THEME_KEY = "theme-phone";
     private static final String FOLLOW_THEME_KEY = "theme-follow-phone";
+    private static final String THEME_FOLLOW_TOKEN_KEY = "theme-follow-token";
+    private static final String DOWNLOADED_THEMES_KEY = "downloaded-themes";
 
     private record PendingRequest(String id, String type, String action, String controlDirection, String command) {}
     private record EventEntry(long ts, String event, String id, String type, String detail) {}
@@ -2300,8 +2302,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void receiveTheme(JSONObject reply) {
-        ThemeConfig received = ThemeConfig.fromJson(reply.optJSONObject("theme"));
+        JSONObject value = reply.optJSONObject("theme");
+        ThemeConfig received = ThemeConfig.fromJson(value);
         if (received == null) return;
+        String followToken = value.optString(ThemeConfig.FOLLOW_TOKEN);
+        if (followToken.length() == 36 && !followToken.equals(prefs.getString(THEME_FOLLOW_TOKEN_KEY, ""))) {
+            followPhoneTheme = true;
+            prefs.edit().putString(THEME_FOLLOW_TOKEN_KEY, followToken).putBoolean(FOLLOW_THEME_KEY, true).apply();
+            themeClock.refresh();
+        }
         if (received.online() != null && !onlineThemeTransfer.ready(received.online())) {
             if (followPhoneTheme) onlineThemeTransfer.offer(received);
             return;
@@ -2312,13 +2321,35 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void savePhoneTheme(ThemeConfig received) {
         if (received.equals(phoneTheme)) return;
+        var editor = prefs.edit().putString(PHONE_THEME_KEY, received.encode());
+        if (received.online() != null || phoneTheme.online() != null) {
+            var downloaded = readDownloadedThemes();
+            if (received.online() != null) downloaded.put(received.online().id(), received.online());
+            var saved = new java.util.HashSet<String>();
+            for (var theme : downloaded.values()) saved.add(ThemeConfig.CLASSIC.withOnline(theme).encode());
+            editor.putStringSet(DOWNLOADED_THEMES_KEY, saved);
+        }
         phoneTheme = received;
-        prefs.edit().putString(PHONE_THEME_KEY, phoneTheme.encode()).apply();
+        editor.apply();
         if (followPhoneTheme) themeClock.refresh();
     }
 
+    private Map<String, OnlineTheme> readDownloadedThemes() {
+        Map<String, OnlineTheme> downloaded = new java.util.TreeMap<>();
+        for (String saved : prefs.getStringSet(DOWNLOADED_THEMES_KEY, java.util.Collections.emptySet())) {
+            ThemeConfig config = ThemeConfig.parse(saved);
+            if (config != null && config.online() != null && onlineThemeTransfer.ready(config.online())) {
+                downloaded.put(config.online().id(), config.online());
+            }
+        }
+        if (phoneTheme.online() != null && onlineThemeTransfer.ready(phoneTheme.online())) {
+            downloaded.putIfAbsent(phoneTheme.online().id(), phoneTheme.online());
+        }
+        return downloaded;
+    }
+
     private void openThemeEditor() {
-        ThemeEditor.showOnWatch(this, themeStyles, localTheme, followPhoneTheme, (choice, follow) -> {
+        ThemeEditor.showOnWatch(this, themeStyles, localTheme, new ArrayList<>(readDownloadedThemes().values()), followPhoneTheme, (choice, follow) -> {
             localTheme = choice;
             followPhoneTheme = follow;
             prefs.edit().putString(LOCAL_THEME_KEY, choice.encode()).putBoolean(FOLLOW_THEME_KEY, follow).apply();

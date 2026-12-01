@@ -9,6 +9,7 @@ import java.util.Locale;
 public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartMinute, int nightStartMinute,
                           OnlineTheme online) {
     public static final String FEATURE = "theme_v1";
+    public static final String FOLLOW_TOKEN = "followToken";
     public static final String SYSTEM_LABEL = "跟随系统";
     public static final String PHONE_SYSTEM_LABEL = "跟随手机系统";
     private static final int MINUTES_PER_DAY = 1440;

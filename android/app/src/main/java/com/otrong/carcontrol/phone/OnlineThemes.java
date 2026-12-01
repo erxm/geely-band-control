@@ -150,6 +150,17 @@ final class OnlineThemes {
         return entries;
     }
 
+    List<OnlineTheme> downloaded() {
+        var latest = new LinkedHashMap<String, OnlineTheme>();
+        for (Entry entry : saved()) {
+            OnlineTheme theme = entry.theme();
+            latest.merge(theme.id(), theme, (a, b) -> a.version() >= b.version() ? a : b);
+        }
+        var choices = new ArrayList<>(latest.values());
+        choices.sort(java.util.Comparator.comparing(OnlineTheme::title));
+        return choices;
+    }
+
     private File index(OnlineTheme theme) {
         return new File(ThemeFiles.directory(context, theme), INDEX);
     }

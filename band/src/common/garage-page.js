@@ -1,6 +1,6 @@
 import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
-import { THEME_ASSET, acceptThemeChunk, createThemeTransfer, sameOnlineTheme, saveThemeImage, themeRequest } from './online-theme.js'
+import { THEME_ASSET, acceptThemeChunk, createThemeTransfer, readOnlineTheme, sameOnlineTheme, saveThemeImage, themeRequest } from './online-theme.js'
 import { DEFAULT_CAR_IMAGE, readCachedCarImage, saveCarImage } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
@@ -41,6 +41,7 @@ const EVENT_LOG_LIMIT = 20
 const HAPTICS_KEY = 'control-haptics'
 const THEME_LOCAL_KEY = 'theme-local'
 const THEME_PHONE_KEY = 'theme-phone'
+const THEME_LIBRARY_KEY = 'theme-library'
 const RECT_TWO_PAGE_KEY = 'rect-two-page'
 const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
 const ROUND_STATUS_WAIT_MS = 11000
@@ -586,6 +587,10 @@ export function createGaragePage(options = {}) {
     this.themeTimer = null
     this.failedThemeArt = ''
     this.localThemeSaved = false
+    this.localThemeLoaded = LITE
+    this.themeFollowToken = ''
+    this.deferredTheme = null
+    this.downloadedThemes = []
     this.phoneThemeReceived = false
     this.detectLayout()
     this.updateRangeBreakdown()
@@ -977,17 +982,31 @@ export function createGaragePage(options = {}) {
   },
 
   loadThemes() {
+    const loadLocal = value => {
+      if (this.destroyed || this.localThemeLoaded) return
+      this.localThemeLoaded = true
+      const saved = parseThemeStorage(value)
+      this.themeFollowToken = saved && typeof saved.followToken === 'string' ? saved.followToken : ''
+      const theme = saved && readTheme(saved.theme)
+      if (theme && !this.localThemeSaved) {
+        this.followPhoneTheme = saved.followPhone !== false
+        this.localTheme = theme
+        this.refreshTheme()
+      }
+      if (!this.deferredTheme) return
+      const deferred = this.deferredTheme
+      this.deferredTheme = null
+      this.receiveTheme(deferred)
+      if (this.linked && !this.pending && !this.controlPending && !this.confirmTitle) this.continueAssetSync()
+    }
     try {
       this.themeStorage = require('@system.storage')
       if (!LITE) {
-        this.themeStorage.get({ key: THEME_LOCAL_KEY, success: value => {
-          if (this.destroyed || this.localThemeSaved) return
-          const saved = parseThemeStorage(value)
-          const theme = saved && readTheme(saved.theme)
-          if (!theme) return
-          this.followPhoneTheme = saved.followPhone !== false
-          this.localTheme = theme
-          this.refreshTheme()
+        this.themeStorage.get({ key: THEME_LOCAL_KEY, success: loadLocal, fail: () => loadLocal('') })
+        this.themeStorage.get({ key: THEME_LIBRARY_KEY, success: value => {
+          if (this.destroyed) return
+          const cached = parseThemeStorage(value)
+          if (Array.isArray(cached)) for (const item of cached) this.rememberDownloadedTheme(readOnlineTheme(item))
         } })
       }
       this.themeStorage.get({ key: THEME_PHONE_KEY, success: value => {
@@ -995,10 +1014,12 @@ export function createGaragePage(options = {}) {
         const saved = readTheme(parseThemeStorage(value))
         if (!saved) return
         this.phoneTheme = saved
+        if (!LITE) this.rememberDownloadedTheme(saved.online)
         this.refreshTheme()
       } })
     } catch (_) {
       // Older hosts can still use the in-memory settings.
+      loadLocal('')
     }
   },
 
@@ -1013,7 +1034,20 @@ export function createGaragePage(options = {}) {
   receiveTheme(value) {
     const next = readTheme(value)
     if (!next) return
-    if (!LITE && next.online && !sameOnlineTheme(next.online, this.phoneTheme.online)) {
+    if (!LITE && typeof value.followToken === 'string' && value.followToken.length === 36) {
+      if (!this.localThemeLoaded) {
+        this.deferredTheme = value
+        return
+      }
+      if (value.followToken !== this.themeFollowToken) {
+        this.themeFollowToken = value.followToken
+        this.followPhoneTheme = true
+        this.saveLocalTheme()
+        this.refreshTheme()
+      }
+    }
+    if (!LITE && next.online && !sameOnlineTheme(next.online, this.phoneTheme.online)
+        && !this.downloadedThemes.some(theme => sameOnlineTheme(theme, next.online))) {
       if (!this.followPhoneTheme && this.canEditTheme) return
       if (this.themeSync && sameOnlineTheme(next.online, this.themeSync.config.online)) this.themeSync.config = next
       else this.themeSync = createThemeTransfer(next)
@@ -1030,6 +1064,18 @@ export function createGaragePage(options = {}) {
     this.phoneTheme = next
     this.storeTheme(THEME_PHONE_KEY, next)
     this.refreshTheme()
+  },
+
+  rememberDownloadedTheme(theme) {
+    if (!theme) return
+    const existing = this.downloadedThemes.findIndex(item => item.id === theme.id)
+    if (existing < 0) this.downloadedThemes.push(theme)
+    else if (this.downloadedThemes[existing].version < theme.version) this.downloadedThemes[existing] = theme
+  },
+
+  saveLocalTheme() {
+    this.localThemeSaved = true
+    this.storeTheme(THEME_LOCAL_KEY, { followPhone: this.followPhoneTheme, followToken: this.themeFollowToken, theme: this.localTheme })
   },
 
   refreshTheme(now = new Date()) {
@@ -1052,7 +1098,7 @@ export function createGaragePage(options = {}) {
     const detail = config.themeId === 'classic' && !config.online ? name : name + ' · ' + (this.themeNight ? '夜景' : '日景')
     this.themeSummary = (followsPhone ? '跟随手机 · ' : '') + detail
     const phoneName = this.phoneTheme.online ? this.phoneTheme.online.title : THEME_NAMES[THEME_IDS.indexOf(this.phoneTheme.themeId)]
-    this.themePhoneSummary = '手机主题 · ' + phoneName
+    this.themePhoneSummary = '手机的穿戴主题 · ' + phoneName
     const wait = themeDelay(config, now, variant)
     if (this.visible && wait > 0) this.themeTimer = setTimeout(() => this.refreshTheme(), wait)
   },
@@ -1066,7 +1112,12 @@ export function createGaragePage(options = {}) {
 
   openThemeEditor() {
     if (!this.canEditTheme) return
-    this.themeDraftChoice = this.followPhoneTheme ? 0 : THEME_IDS.indexOf(this.localTheme.themeId) + 1
+    const localOnline = this.localTheme.online
+    this.themeDraftOnline = this.downloadedThemes.map(theme => localOnline && localOnline.id === theme.id ? localOnline : theme)
+    if (localOnline && !this.themeDraftOnline.includes(localOnline)) this.themeDraftOnline.push(localOnline)
+    this.themeNames = ['跟随手机'].concat(THEME_NAMES, this.themeDraftOnline.map(theme => theme.title))
+    this.themeDraftChoice = this.followPhoneTheme ? 0 : localOnline
+      ? THEME_IDS.length + 1 + this.themeDraftOnline.indexOf(localOnline) : THEME_IDS.indexOf(this.localTheme.themeId) + 1
     this.themeDraftMode = this.localTheme.mode === 'fixed' ? (this.localTheme.variant === 'night' ? 2 : 1) : 0
     this.themeTimesExpanded = false
     this.themeDraftDay = themeTimeLabel(this.localTheme.dayStartMinute)
@@ -1083,7 +1134,7 @@ export function createGaragePage(options = {}) {
 
   changeThemeChoice(event) {
     const index = Number(event.newSelected)
-    if (isInt(index) && index >= 0 && index <= THEME_IDS.length) this.themeDraftChoice = index
+    if (isInt(index) && index >= 0 && index < this.themeNames.length) this.themeDraftChoice = index
     this.themeTimesExpanded = false
     this.themeEditorError = ''
   },
@@ -1120,8 +1171,9 @@ export function createGaragePage(options = {}) {
     const follow = this.themeDraftChoice === 0
     if (!follow) {
       const toMinute = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
+      const online = this.themeDraftOnline[this.themeDraftChoice - THEME_IDS.length - 1]
       const next = this.themeDraftChoice === 1 ? CLASSIC_THEME : readTheme({
-        themeId: THEME_IDS[this.themeDraftChoice - 1], mode: this.themeDraftMode === 0 ? 'schedule' : 'fixed',
+        themeId: online ? 'classic' : THEME_IDS[this.themeDraftChoice - 1], online, mode: this.themeDraftMode === 0 ? 'schedule' : 'fixed',
         variant: this.themeDraftMode === 2 ? 'night' : 'day', dayStartMinute: toMinute(this.themeDraftDay),
         nightStartMinute: toMinute(this.themeDraftNight)
       })
@@ -1132,10 +1184,10 @@ export function createGaragePage(options = {}) {
       this.localTheme = next
     }
     this.followPhoneTheme = follow
-    this.localThemeSaved = true
-    this.storeTheme(THEME_LOCAL_KEY, { followPhone: this.followPhoneTheme, theme: this.localTheme })
+    this.saveLocalTheme()
     this.refreshTheme()
     this.closeThemeEditor()
+    if (follow && this.linked && !this.pending && !this.controlPending && !this.confirmTitle) this.syncStatus()
   },
 
   loadHapticsSetting() {
@@ -2153,6 +2205,8 @@ export function createGaragePage(options = {}) {
         else {
           this.themeSync = null
           this.failedThemeArt = ''
+          this.rememberDownloadedTheme(transfer.config.online)
+          this.storeTheme(THEME_LIBRARY_KEY, this.downloadedThemes)
           this.applyPhoneTheme(transfer.config)
         }
         if (!this.pending && !this.controlPending && !this.confirmTitle) this.continueAssetSync()
