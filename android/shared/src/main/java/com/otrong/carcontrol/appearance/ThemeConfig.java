@@ -13,6 +13,7 @@ public record ThemeConfig(Scene scene, Mode mode, Variant variant, int dayStartM
     public static final String PHONE_SYSTEM_LABEL = "跟随手机系统";
     private static final int MINUTES_PER_DAY = 1440;
     public static final ThemeConfig CLASSIC = new ThemeConfig(Scene.CLASSIC, Mode.SCHEDULE, Variant.DAY, 360, 1080);
+    public static final ThemeConfig CLASSIC_SYSTEM = new ThemeConfig(Scene.CLASSIC, Mode.SYSTEM, Variant.DAY, 360, 1080);
 
     public enum Scene {
         CLASSIC("经典"), SKY("蓝天与星空"), RIDGE("山脊营地"), CITY("城市天际线"),

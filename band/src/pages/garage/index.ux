@@ -159,7 +159,7 @@
       </div>
     </div>
     <div id="flatSingleShell"
-         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
+         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
          focusable="true" if="{{ showFlatSingle }}">
       <div class="square-header">
         <div class="square-header-tools">
@@ -2103,6 +2103,12 @@ export default createGaragePage({ lite: false })
 }
 .square-shell-day {
   background-color: rgba(229, 244, 246, 0.83);
+}
+.square-shell-online-night {
+  background-color: rgba(11, 20, 30, 0.56);
+}
+.square-shell-online-day {
+  background-color: rgba(229, 244, 246, 0.65);
 }
 .square-header {
   width: 306px;

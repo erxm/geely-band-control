@@ -213,7 +213,7 @@ public final class ThemeEditor {
         modeButton.setText(modes[modeIndex()]);
         dayButton.setText("日景 " + ThemeConfig.timeLabel(day));
         nightButton.setText("夜景 " + ThemeConfig.timeLabel(night));
-        boolean showOptions = !followPhone && (syncToWearables || scene != Scene.CLASSIC || online != null);
+        boolean showOptions = !followPhone && (!wearable || scene != Scene.CLASSIC || online != null);
         show(modeButton, showOptions);
         boolean scheduled = showOptions && mode == Mode.SCHEDULE;
         timesButton.setText(showTimes ? "收起时间设置"
@@ -226,7 +226,7 @@ public final class ThemeEditor {
 
     private ThemeConfig draft() {
         if (followPhone) return initial;
-        if (scene == Scene.CLASSIC && !syncToWearables && online == null) return ThemeConfig.CLASSIC;
+        if (wearable && scene == Scene.CLASSIC && online == null) return ThemeConfig.CLASSIC;
         if (mode == Mode.SCHEDULE && day == night) return null;
         return new ThemeConfig(scene, mode, variant, day, night, online);
     }

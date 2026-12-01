@@ -347,6 +347,7 @@ export function createGaragePage(options = {}) {
       { id: 'fuel', value: '—\u00a0km', percent: null }
     ],
     themeArt: '',
+    onlineThemeVisible: false,
     solidTheme: false,
     themeNight: false,
     themeSummary: '跟随手机 · 经典',
@@ -1044,6 +1045,7 @@ export function createGaragePage(options = {}) {
       const asset = themeImage(config, variant, this.layoutProfile)
       this.themeArt = asset === this.failedThemeArt ? '' : asset
     }
+    this.onlineThemeVisible = !!config.online && !!this.themeArt
     this.themeNight = variant === 'night'
     this.updateRows()
     const name = config.online ? config.online.title : THEME_NAMES[THEME_IDS.indexOf(config.themeId)]
@@ -1058,6 +1060,7 @@ export function createGaragePage(options = {}) {
   onThemeImageError() {
     this.failedThemeArt = this.themeArt
     this.themeArt = ''
+    this.onlineThemeVisible = false
     this.updateRows()
   },
 
@@ -2139,7 +2142,7 @@ export function createGaragePage(options = {}) {
       if (!transfer || reply.v !== PROTOCOL || reply.type !== 'theme_asset_reply') throw new Error('Unexpected theme reply')
       const image = acceptThemeChunk(transfer, reply)
       if (!image) {
-        if (++this.themeChunksSinceStatus >= 12) this.scheduleStatus()
+        if (++this.themeChunksSinceStatus >= 12) this.syncStatus()
         else this.continueAssetSync()
         return
       }
@@ -2165,9 +2168,9 @@ export function createGaragePage(options = {}) {
 
   continueAssetSync() {
     if (this.startNextControlIconSync()) return
-    if (this.imageSync) this.request('car_image')
-    else if (!LITE && this.themeSync && !this.themeSync.saving && this.supportsRequest(THEME_ASSET)
+    if (!LITE && this.themeSync && !this.themeSync.saving && this.supportsRequest(THEME_ASSET)
         && (this.followPhoneTheme || !this.canEditTheme)) this.request(THEME_ASSET)
+    else if (this.imageSync) this.request('car_image')
     else this.scheduleStatus()
   },
 

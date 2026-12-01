@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
 import com.otrong.carcontrol.appearance.OnlineTheme;
@@ -42,22 +43,46 @@ final class OnlineThemes {
 
     record Resource(String path, String sha256, int bytes, int width, int height) {}
     record Entry(OnlineTheme theme, Map<Asset, Resource> assets, JSONObject source) {}
-    record Option(Entry entry, boolean downloaded) {}
+    record Option(Entry entry, boolean downloaded, boolean updateAvailable) {}
     record Library(List<Option> options, boolean online) {}
 
     Library list() {
-        var options = new LinkedHashMap<OnlineTheme, Option>();
-        for (Entry entry : saved()) options.put(entry.theme(), new Option(entry, true));
+        var installed = new LinkedHashMap<OnlineTheme, Entry>();
+        var recent = new LinkedHashMap<String, Entry>();
+        for (Entry entry : saved()) {
+            OnlineTheme theme = entry.theme();
+            installed.put(theme, entry);
+            Entry prior = recent.get(theme.id());
+            if (prior == null || prior.theme().version() < theme.version()) recent.put(theme.id(), entry);
+        }
+        var options = new ArrayList<Option>();
         boolean online = false;
         try {
             for (Entry remote : readCatalog(fetch(catalog, CATALOG_LIMIT, false))) {
-                options.putIfAbsent(remote.theme(), new Option(remote, false));
+                OnlineTheme theme = remote.theme();
+                Entry prior = recent.remove(theme.id());
+                boolean downloaded = installed.containsKey(theme);
+                options.add(new Option(remote, downloaded,
+                        !downloaded && prior != null && prior.theme().version() < theme.version()));
             }
             online = true;
         } catch (IOException | JSONException ignored) {
             // The local library remains available during an outage.
         }
-        return new Library(List.copyOf(options.values()), online);
+        for (Entry entry : recent.values()) options.add(new Option(entry, true, false));
+        return new Library(List.copyOf(options), online);
+    }
+
+    Bitmap preview(Entry entry, Asset role) throws IOException {
+        var resource = entry.assets().get(role);
+        byte[] image = readAsset(entry, role, resource);
+        var options = new BitmapFactory.Options();
+        int maxDimension = Math.max(resource.width(), resource.height());
+        options.inSampleSize = 1;
+        while (maxDimension / (2 * options.inSampleSize) >= 360) options.inSampleSize *= 2;
+        Bitmap preview = BitmapFactory.decodeByteArray(image, 0, image.length, options);
+        if (preview == null) throw new IOException("Unable to decode theme preview");
+        return preview;
     }
 
     void download(Entry entry) throws IOException {
@@ -65,20 +90,27 @@ final class OnlineThemes {
             Asset role = item.getKey();
             Resource resource = item.getValue();
             File target = ThemeFiles.asset(context, entry.theme(), role);
-            if (matches(target, resource)) continue;
-            byte[] data = fetch(catalog.resolve(resource.path()), resource.bytes(), true);
-            if (data.length != resource.bytes() || !ThemeFiles.sha256(data).equals(resource.sha256())) {
-                throw new IOException("Theme checksum mismatch");
-            }
-            var options = new BitmapFactory.Options();
-            options.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, options);
-            String mime = role.filename.endsWith(".png") ? "image/png" : "image/webp";
-            if (options.outWidth != resource.width() || options.outHeight != resource.height()
-                    || !mime.equals(options.outMimeType)) throw new IOException("Invalid theme image");
-            ThemeFiles.write(target, data);
+            if (verifiedLocal(target, resource) != null) continue;
+            ThemeFiles.write(target, fetchAsset(role, resource));
         }
         ThemeFiles.write(index(entry.theme()), entry.source().toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private byte[] readAsset(Entry entry, Asset role, Resource resource) throws IOException {
+        byte[] local = verifiedLocal(ThemeFiles.asset(context, entry.theme(), role), resource);
+        return local == null ? fetchAsset(role, resource) : local;
+    }
+
+    private byte[] fetchAsset(Asset role, Resource resource) throws IOException {
+        byte[] data = fetch(catalog.resolve(resource.path()), resource.bytes(), true);
+        if (!matches(data, resource)) throw new IOException("Theme checksum mismatch");
+        var options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        String mime = role.filename.endsWith(".png") ? "image/png" : "image/webp";
+        if (options.outWidth != resource.width() || options.outHeight != resource.height()
+                || !mime.equals(options.outMimeType)) throw new IOException("Invalid theme image");
+        return data;
     }
 
     Entry installed(OnlineTheme theme) {
@@ -178,8 +210,13 @@ final class OnlineThemes {
         }
     }
 
-    private static boolean matches(File file, Resource resource) throws IOException {
-        return file.isFile() && file.length() == resource.bytes()
-                && ThemeFiles.sha256(Files.readAllBytes(file.toPath())).equals(resource.sha256());
+    private static byte[] verifiedLocal(File file, Resource resource) throws IOException {
+        if (!file.isFile() || file.length() != resource.bytes()) return null;
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        return matches(bytes, resource) ? bytes : null;
+    }
+
+    private static boolean matches(byte[] bytes, Resource resource) {
+        return bytes.length == resource.bytes() && ThemeFiles.sha256(bytes).equals(resource.sha256());
     }
 }

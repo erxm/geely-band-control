@@ -23,6 +23,15 @@ final class OnlineThemeSmoke {
         if (!catalog.online() || catalog.options().size() != count) throw new AssertionError("Unexpected theme catalog");
         var entry = catalog.options().stream().map(OnlineThemes.Option::entry)
                 .filter(item -> item.theme().id().equals(themeId)).findFirst().orElseThrow();
+        boolean downloadedBeforePreview = library.installed(entry.theme()) != null;
+        for (Asset role : new Asset[]{Asset.PHONE_DAY, Asset.WATCH_DAY, Asset.WATCH_NIGHT}) {
+            var image = library.preview(entry, role);
+            if (image.getWidth() == 0 || image.getHeight() == 0) throw new AssertionError("Missing preview " + role);
+            image.recycle();
+        }
+        if (downloadedBeforePreview != (library.installed(entry.theme()) != null)) {
+            throw new AssertionError("Preview changed the downloaded library");
+        }
         library.download(entry);
         if (library.installed(entry.theme()) == null) throw new AssertionError("Theme was not committed");
         var picker = ThemeConfig.CLASSIC.withOnline(entry.theme());

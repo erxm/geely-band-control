@@ -717,10 +717,13 @@ public final class MainActivity extends Activity {
     }
 
     private void openOnlineThemes(boolean wearable) {
-        new OnlineThemePicker(this, dialogs).open(wearable, selection -> {
-            if (wearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
-            else app.setPhoneTheme(app.phoneTheme().withOnline(selection));
+        var current = wearable ? app.wearableTheme() : app.phoneTheme();
+        Runnable back = wearable ? this::openWearableTheme : this::openPhoneTheme;
+        new OnlineThemePicker(this, dialogs).open(wearable, current.online(), back, (selection, syncWearable) -> {
+            if (!wearable) app.setPhoneTheme(app.phoneTheme().withOnline(selection));
+            if (syncWearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
             themeClock.refresh();
+            if (syncWearable) Toast.makeText(this, "请在穿戴端打开腕上车控同步主题", Toast.LENGTH_SHORT).show();
         });
     }
 

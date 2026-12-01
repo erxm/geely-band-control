@@ -677,7 +677,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     onlineThemeTransfer.clear();
                     savePhoneTheme(completed);
                 }
-                if (++themeChunksSinceStatus >= 12) schedulePoll();
+                if (++themeChunksSinceStatus >= 12) syncStatus();
                 else continueAssetSync();
             } catch (java.io.IOException | IllegalArgumentException invalid) {
                 failAssetSync(request.type());

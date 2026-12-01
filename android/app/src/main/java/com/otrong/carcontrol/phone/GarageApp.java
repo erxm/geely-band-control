@@ -31,6 +31,7 @@ public final class GarageApp extends Application {
     private static final String ARMED_BRAND = "armedBrand";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
     private static final String PHONE_THEME_KEY = "phoneTheme";
+    private static final String PHONE_THEME_DEFAULT_MIGRATED = "phoneThemeSystemDefaultMigrated";
     private static final String HIDE_FROM_RECENTS_KEY = "hideFromRecents";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
@@ -54,8 +55,8 @@ public final class GarageApp extends Application {
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
     private String vehicleName = DEFAULT_VEHICLE_NAME;
-    private ThemeConfig phoneTheme = ThemeConfig.CLASSIC;
-    private ThemeConfig wearableTheme = ThemeConfig.CLASSIC;
+    private ThemeConfig phoneTheme = ThemeConfig.CLASSIC_SYSTEM;
+    private ThemeConfig wearableTheme = ThemeConfig.CLASSIC_SYSTEM;
     private ThemeAssetReplies themeAssetReplies;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
@@ -79,13 +80,16 @@ public final class GarageApp extends Application {
         ThemeConfig savedWearableTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
         if (savedWearableTheme != null) wearableTheme = savedWearableTheme;
         ThemeConfig savedPhoneTheme = ThemeConfig.parse(prefs.getString(PHONE_THEME_KEY, ""));
-        if (savedPhoneTheme != null) {
-            phoneTheme = savedPhoneTheme;
-        } else if (!prefs.contains(PHONE_THEME_KEY)) {
-            // The old shared choice was saved under the wearable key. Copy it once on upgrade.
-            phoneTheme = wearableTheme;
-            prefs.edit().putString(PHONE_THEME_KEY, phoneTheme.encode()).apply();
+        if (!prefs.getBoolean(PHONE_THEME_DEFAULT_MIGRATED, false)) {
+            // Older versions saved the classic phone theme with a preset schedule and hid its mode.
+            if (ThemeConfig.CLASSIC.equals(savedPhoneTheme)) savedPhoneTheme = ThemeConfig.CLASSIC_SYSTEM;
+            // Preserve a previously shared choice from versions with only a wearable theme key.
+            if (!prefs.contains(PHONE_THEME_KEY)) savedPhoneTheme = savedWearableTheme;
+            var edit = prefs.edit().putBoolean(PHONE_THEME_DEFAULT_MIGRATED, true);
+            if (savedPhoneTheme != null) edit.putString(PHONE_THEME_KEY, savedPhoneTheme.encode());
+            edit.apply();
         }
+        if (savedPhoneTheme != null) phoneTheme = savedPhoneTheme;
         bandDisplay = new BandDisplay(prefs.getBoolean(BAND_DISPLAY_TWO_PAGE, false), prefs.getLong(BAND_DISPLAY_REV, 0));
         wearableHaptics = prefs.getBoolean(HAPTICS_ENABLED_KEY, true);
         try {
@@ -546,10 +550,12 @@ public final class GarageApp extends Application {
             if (request == null) return;
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
-                case "hello" -> send(session, request.id(), () -> {
+                case "hello" -> sendReply(session, request.id(), () -> {
                     JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.brand.name())
-                            .put("haptics", wearableHaptics);
+                            .put("haptics", wearableHaptics)
+                            .put("theme", wearableTheme.forWearableSync(ThemeStyles.systemVariant(this)).json());
+                    if (session.transport() == ModuleRegistry.Wear.VELA) hello.put("bandDisplay", bandDisplay.json());
                     hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK);
                     return hello;
                 });

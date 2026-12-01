@@ -2125,10 +2125,13 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
 const { createHash } = require('node:crypto')
 const onlineFixtureFile = process.env.ONLINE_THEME_WIRE_FILE
 
-test('downloaded themes commit both images, survive page reopen, and use the local day/night files', () => {
-  const values = {}
+test('Band 10 Pro uses both downloaded theme images and keeps them after reopening', () => {
+  const values = { 'rect-two-page': 'off' }
   const files = {}
   const native = {
+    '@app-module/system.device': {
+      getInfo({ success }) { success({ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }) }
+    },
     '@app-module/system.storage': {
       get({ key, success }) { success(values[key]) },
       set({ key, value, success }) { values[key] = value; success?.() }
@@ -2138,6 +2141,9 @@ test('downloaded themes commit both images, survive page reopen, and use the loc
     }
   }
   const link = start({ native, now: new Date(2026, 11, 1, 12).getTime() })
+  assert.equal(link.page.layoutProfile, 'rect')
+  assert.equal(link.page.showFlatSingle, true)
+  assert.equal(link.page.flatSingleTall, true)
   const preset = { themeId: 'ridge', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
   link.hello({ features: ['refresh', 'theme_asset'], theme: preset })
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9G0AAAAASUVORK5CYII=', 'base64')
@@ -2151,6 +2157,7 @@ test('downloaded themes commit both images, survive page reopen, and use the loc
   const fixture = onlineFixtureFile ? JSON.parse(readFileSync(onlineFixtureFile, 'utf8')) : offlineFixture
   link.reply({ theme: fixture.theme })
   assert.match(link.page.themeArt, /ridge-day\.jpg$/)
+  assert.equal(link.page.onlineThemeVisible, false)
 
   let frameCount = 0
   for (let step = 0; step < 300; step++) {
@@ -2173,6 +2180,7 @@ test('downloaded themes commit both images, survive page reopen, and use the loc
   const base = 'internal://files/theme_' + fixture.theme.online.id + '_v' + fixture.theme.online.version
   const active = fixture.theme.mode === 'fixed' ? fixture.theme.variant : 'day'
   assert.equal(link.page.themeArt, base + '_' + active + '.png')
+  assert.equal(link.page.onlineThemeVisible, true)
   for (const phase of ['day', 'night']) {
     assert.equal(createHash('sha256').update(files[base + '_' + phase + '.png']).digest('hex'),
       fixture.assets['vela-' + phase][0].sha256)
@@ -2181,5 +2189,31 @@ test('downloaded themes commit both images, survive page reopen, and use the loc
   assert.ok(reopened.page.themeArt.startsWith(base))
   reopened.page.receiveTheme({ ...fixture.theme, mode: 'fixed', variant: 'night' })
   assert.equal(reopened.page.themeArt, base + '_night.png')
+  assert.equal(reopened.page.onlineThemeVisible, true)
   assert.equal(reopened.types().filter(type => type === 'theme_asset').length, 0)
+  reopened.page.onThemeImageError()
+  assert.equal(reopened.page.onlineThemeVisible, false)
+})
+
+test('online theme accepts the next batch without waiting for the normal status timer', () => {
+  const link = start()
+  link.hello({ features: ['refresh', 'theme_asset'] })
+  const theme = {
+    themeId: 'classic', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080,
+    online: { id: 'preview-asset', version: 1, title: 'Preview asset' }
+  }
+  link.reply({ theme })
+  for (let index = 0; index < 12; index++) {
+    const request = link.page.pending
+    assert.equal(request.type, 'theme_asset')
+    assert.equal(request.index, index)
+    link.receive({
+      id: request.id, v: 1, type: 'theme_asset_reply', index, bytes: 13000, total: 13,
+      sha256: '0'.repeat(64), data: 'A'.repeat(1400)
+    })
+  }
+  assert.equal(link.page.pending.type, 'status')
+  link.reply({ theme })
+  assert.equal(link.page.pending.type, 'theme_asset')
+  assert.equal(link.page.pending.index, 12)
 })
