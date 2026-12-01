@@ -2489,3 +2489,28 @@ test('auto-exit returns to watchface after 10 seconds hidden and can be toggled 
   reopened.advance(15000)
   assert.equal(exits, 2)
 })
+
+test('full app syncs duration without overriding its local auto-exit switch', () => {
+  const stored = new Map([['auto-exit', 'off']])
+  let loadAutoExit
+  const native = {
+    '@app-module/system.storage': {
+      get({ key, success }) {
+        if (key === 'auto-exit') loadAutoExit = () => success(stored.get(key))
+        else success(stored.get(key) || '')
+      },
+      set({ key, value, complete }) { stored.set(key, value); if (complete) complete() }
+    }
+  }
+  const link = start({ native })
+  link.hello({ autoExitSeconds: 30 })
+  loadAutoExit()
+  assert.equal(link.page.autoExitSeconds, 30)
+  assert.equal(link.page.autoExitEnabled, false)
+  assert.equal(stored.get('auto-exit'), 'off')
+  link.page.changeAutoExit({ checked: true })
+  assert.equal(stored.get('auto-exit'), '30')
+  link.reply({ autoExitSeconds: 0 })
+  assert.equal(link.page.autoExitEnabled, true)
+  assert.equal(link.page.autoExitSeconds, 30)
+})

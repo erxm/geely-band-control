@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -72,6 +73,21 @@ public final class BandMessageTest {
         JSONObject encoded = new JSONObject(BandMessage.encodeReply("hap_001",
                 () -> state, invalid -> fail(invalid.toString())));
         assertEquals(false, encoded.getBoolean("haptics"));
+    }
+
+    @Test public void dropsOptionalAutoExitBeforeExistingStateWhenReplyIsTooLarge() throws Exception {
+        String id = "exit-001";
+        JSONObject state = BandMessage.reply(id, "ready", "").put("autoExitSeconds", 0)
+                .put("bandDisplay", new BandDisplay(true, 3).json());
+        assertEquals(0, new JSONObject(BandMessage.encodeReply(id, () -> state,
+                invalid -> fail(invalid.toString()))).getInt("autoExitSeconds"));
+        state.remove("autoExitSeconds");
+        int room = BandMessage.MAX_BYTES - state.toString().getBytes(StandardCharsets.UTF_8).length;
+        state.put("message", "x".repeat(room)).put("autoExitSeconds", 30);
+        JSONObject bounded = new JSONObject(BandMessage.encodeReply(id, () -> state,
+                invalid -> fail(invalid.toString())));
+        assertFalse(bounded.has("autoExitSeconds"));
+        assertEquals(3, bounded.getJSONObject("bandDisplay").getInt("revision"));
     }
 
     @Test public void decodesCarImageChunkRequestAndEncodesBoundedReply() throws Exception {

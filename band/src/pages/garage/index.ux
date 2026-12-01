@@ -319,7 +319,7 @@
           <switch class="{{ ui.hapticsSwitch }}" checked="{{ hapticsEnabled }}" @change="changeHaptics"></switch>
         </div>
         <div class="{{ ui.hapticsSetting + themeControl }}">
-          <text class="{{ ui.hapticsLabel + themeInk }}">息屏10秒退出</text>
+          <text class="{{ ui.hapticsLabel + themeInk }}">{{ '息屏' + autoExitSeconds + '秒退出' }}</text>
           <switch class="{{ ui.hapticsSwitch }}" checked="{{ autoExitEnabled }}" @change="changeAutoExit"></switch>
         </div>
         <div class="{{ ui.hapticsSetting + themeControl }}" if="{{ canChangeDisplay }}">

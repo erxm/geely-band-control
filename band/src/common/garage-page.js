@@ -41,7 +41,9 @@ const EVENT_LOG_KEY = 'connection-events'
 const EVENT_LOG_LIMIT = 20
 const HAPTICS_KEY = 'control-haptics'
 const AUTO_EXIT_KEY = 'auto-exit'
-const AUTO_EXIT_DELAY_MS = 10000
+const AUTO_EXIT_MIN_SECONDS = 10
+const AUTO_EXIT_MAX_SECONDS = 60
+const DEFAULT_AUTO_EXIT_SECONDS = 10
 const THEME_LOCAL_KEY = 'theme-local'
 const THEME_PHONE_KEY = 'theme-phone'
 const THEME_LIBRARY_KEY = 'theme-library'
@@ -368,6 +370,7 @@ export function createGaragePage(options = {}) {
     diagnosticLines: [],
     hapticsEnabled: true,
     autoExitEnabled: true,
+    autoExitSeconds: DEFAULT_AUTO_EXIT_SECONDS,
     rectTwoPage: false,
     circleTwoPage: true,
     toastText: '',
@@ -562,6 +565,7 @@ export function createGaragePage(options = {}) {
     this.eventLogDirty = false
     this.hapticsLoaded = false
     this.autoExitLoaded = false
+    this.phoneAutoExitSeconds = null
     this.hiddenAt = 0
     this.autoExitTimer = null
     this.rectTwoPageLoaded = false
@@ -598,6 +602,10 @@ export function createGaragePage(options = {}) {
     this.layoutAssetsExpired = false
     this.layoutReadyTimer = setTimeout(() => {
       this.layoutAssetsExpired = true
+      if (LITE && !this.layoutResolved) {
+        this.layoutResolved = true
+        this.applyLayoutProfile(INITIAL_LAYOUT, 'standard')
+      }
       this.updateHomeLayoutReady()
     }, STARTUP_ASSET_WAIT_MS)
     this.localTheme = CLASSIC_THEME
@@ -1318,9 +1326,15 @@ export function createGaragePage(options = {}) {
     if (this.autoExitLoaded) return
     const loaded = value => {
       if (this.autoExitLoaded) return
+      const savedSeconds = /^\d+$/.test(value) ? Number(value) : 0
       this.autoExitEnabled = value !== 'off'
+      if (this.phoneAutoExitSeconds !== null) this.autoExitSeconds = this.phoneAutoExitSeconds
+      else if (savedSeconds >= AUTO_EXIT_MIN_SECONDS && savedSeconds <= AUTO_EXIT_MAX_SECONDS) {
+        this.autoExitSeconds = savedSeconds
+      }
       this.autoExitLoaded = true
       if (!this.autoExitEnabled) this.clearAutoExit()
+      else if (this.phoneAutoExitSeconds !== null && savedSeconds !== this.autoExitSeconds) this.saveAutoExit()
     }
     try {
       const storage = this.eventStorage || this.themeStorage || require('@system.storage')
@@ -1330,6 +1344,27 @@ export function createGaragePage(options = {}) {
     }
   },
 
+  receiveAutoExit(seconds) {
+    if (!isNonNegativeInt(seconds)) return
+    const clamped = seconds === 0 ? 0 : Math.max(AUTO_EXIT_MIN_SECONDS, Math.min(AUTO_EXIT_MAX_SECONDS, seconds))
+    if (!LITE) {
+      if (clamped === 0) return
+      this.phoneAutoExitSeconds = clamped
+      if (this.autoExitSeconds === clamped) return
+      this.autoExitSeconds = clamped
+      if (this.autoExitLoaded && this.autoExitEnabled) this.saveAutoExit()
+      return
+    }
+    const nextEnabled = clamped > 0
+    const nextSeconds = nextEnabled ? clamped : this.autoExitSeconds
+    const changed = !this.autoExitLoaded || this.autoExitEnabled !== nextEnabled || this.autoExitSeconds !== nextSeconds
+    this.autoExitLoaded = true
+    this.autoExitEnabled = nextEnabled
+    this.autoExitSeconds = nextSeconds
+    if (!nextEnabled) this.clearAutoExit()
+    if (changed) this.saveAutoExit()
+  },
+
   changeAutoExit(event) {
     if (LITE) return
     const enabled = event.checked === true
@@ -1337,12 +1372,20 @@ export function createGaragePage(options = {}) {
     this.autoExitLoaded = true
     this.autoExitEnabled = enabled
     if (!enabled) this.clearAutoExit()
+    this.saveAutoExit()
+  },
+
+  saveAutoExit() {
     try {
       const storage = this.eventStorage || this.themeStorage || require('@system.storage')
-      storage.set({ key: AUTO_EXIT_KEY, value: enabled ? 'on' : 'off' })
+      storage.set({ key: AUTO_EXIT_KEY, value: this.autoExitEnabled ? String(this.autoExitSeconds) : 'off' })
     } catch (_) {
       // The setting still applies while this page is open.
     }
+  },
+
+  autoExitDelayMs() {
+    return this.autoExitSeconds * 1000
   },
 
   clearAutoExit() {
@@ -1353,7 +1396,7 @@ export function createGaragePage(options = {}) {
 
   shouldAutoExitOnShow() {
     if (!this.autoExitEnabled || !this.hiddenAt) return false
-    return Date.now() - this.hiddenAt >= AUTO_EXIT_DELAY_MS
+    return Date.now() - this.hiddenAt >= this.autoExitDelayMs()
   },
 
   scheduleAutoExit() {
@@ -1365,7 +1408,7 @@ export function createGaragePage(options = {}) {
       if (!this.visible && this.autoExitEnabled && !this.destroyed) {
         this.exitToWatchface()
       }
-    }, AUTO_EXIT_DELAY_MS)
+    }, this.autoExitDelayMs())
   },
 
   exitToWatchface() {
@@ -1754,6 +1797,7 @@ export function createGaragePage(options = {}) {
       if (validBandDisplay(reply.bandDisplay) || !this.features.includes(BAND_DISPLAY_FEATURE)) this.finishStartupDisplay()
       this.receiveTheme(reply.theme)
       this.receiveHaptics(reply.haptics)
+      this.receiveAutoExit(reply.autoExitSeconds)
     }
     this.handshakeComplete = true
     this.syncStatus()
@@ -2221,6 +2265,7 @@ export function createGaragePage(options = {}) {
     this.applyBrand(reply.brand)
     this.receiveTheme(reply.theme)
     this.receiveHaptics(reply.haptics)
+    this.receiveAutoExit(reply.autoExitSeconds)
     this.receiveBandDisplay(reply.bandDisplay, request.bandDisplay)
     const firstReply = !this.linked || this.mode !== reply.mode
     this.clearRequest()

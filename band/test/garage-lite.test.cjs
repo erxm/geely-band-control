@@ -125,6 +125,50 @@ test('Lite waits for the phone layout before showing cached data', () => {
   assert.equal(link.page.useTwoPageShell, true)
 })
 
+test('Lite opens the phone layout when device and storage callbacks stall', () => {
+  const link = startLite({ native: {
+    '@app-module/system.device': { getInfo() {} },
+    '@app-module/system.storage': { get() {}, set() {} }
+  } })
+  link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+  link.reply({ vehicle: { totalKm: 320 } })
+  assert.equal(link.page.homePhase, 'loading')
+  link.advance(350)
+  assert.equal(link.page.layoutResolved, true)
+  assert.equal(link.page.layoutProfile, 'rect')
+  assert.equal(link.page.homePhase, 'loading')
+  link.advance(3200)
+  assert.equal(link.page.homePhase, 'ready')
+  assert.equal(link.page.useTwoPageShell, true)
+})
+
+test('Lite syncs and persists screen-off exit duration and switch', () => {
+  let exits = 0
+  const link = startLite({ now: 1700000000000 })
+  link.page.$app = { exit() { exits += 1 } }
+  assert.equal(link.page.autoExitSeconds, 10)
+  link.hello({ autoExitSeconds: 25 })
+  link.reply()
+  assert.equal(link.page.autoExitEnabled, true)
+  assert.equal(link.stored.get('auto-exit'), '25')
+  link.page.onHide()
+  link.advance(24999)
+  assert.equal(exits, 0)
+  link.advance(1)
+  assert.equal(exits, 1)
+
+  const reopened = startLite({ now: 1700000100000, stored: { 'auto-exit': '25' } })
+  reopened.page.$app = { exit() { exits += 1 } }
+  assert.equal(reopened.page.autoExitSeconds, 25)
+  reopened.hello()
+  reopened.reply({ autoExitSeconds: 0 })
+  assert.equal(reopened.page.autoExitEnabled, false)
+  assert.equal(reopened.stored.get('auto-exit'), 'off')
+  reopened.page.onHide()
+  reopened.advance(60000)
+  assert.equal(exits, 1)
+})
+
 test('Lite acknowledges the applied palette without requesting theme images', () => {
   const link = startLite()
   const token = '00000000-0000-0000-0000-000000000001'
@@ -218,6 +262,7 @@ test('lite settings show the installed version and sync other preferences from t
 
   const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:/.test(liteSource), false)
+  assert.match(liteSource, /正在载入车况…/)
   const { package: appPackage, versionName } = require('../src/manifest.json')
   assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
 })

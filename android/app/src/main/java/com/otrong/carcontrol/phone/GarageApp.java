@@ -41,6 +41,10 @@ public final class GarageApp extends Application {
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
     private static final String BAND_DISPLAY_TWO_PAGE = "bandDisplayTwoPage";
     private static final String HAPTICS_ENABLED_KEY = "wearableHapticsEnabled";
+    private static final String AUTO_EXIT_SECONDS_KEY = "wearableAutoExitSeconds";
+    static final int DEFAULT_AUTO_EXIT_SECONDS = 10;
+    static final int MIN_AUTO_EXIT_SECONDS = 10;
+    static final int MAX_AUTO_EXIT_SECONDS = 60;
     static final int MAX_VEHICLE_NAME_LENGTH = 10;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -68,6 +72,7 @@ public final class GarageApp extends Application {
     private final Runnable expireThemeSync = this::expireThemeSyncDevices;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
+    private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
     record UiEvent(long time, String title, String detail, boolean warning) {}
     private final List<UiEvent> uiEvents = new ArrayList<>();
@@ -107,6 +112,7 @@ public final class GarageApp extends Application {
         if (savedPhoneTheme != null) phoneTheme = savedPhoneTheme;
         bandDisplay = new BandDisplay(prefs.getBoolean(BAND_DISPLAY_TWO_PAGE, false), prefs.getLong(BAND_DISPLAY_REV, 0));
         wearableHaptics = prefs.getBoolean(HAPTICS_ENABLED_KEY, true);
+        wearableAutoExitSeconds = normalizeAutoExitSeconds(prefs.getInt(AUTO_EXIT_SECONDS_KEY, DEFAULT_AUTO_EXIT_SECONDS));
         try {
             JSONArray saved = new JSONArray(prefs.getString("uiEvents", "[]"));
             for (int i = Math.max(0, saved.length() - 40); i < saved.length(); i++) {
@@ -284,6 +290,20 @@ public final class GarageApp extends Application {
         if (wearableHaptics == enabled) return;
         wearableHaptics = enabled;
         prefs.edit().putBoolean(HAPTICS_ENABLED_KEY, enabled).apply();
+        changed();
+    }
+
+    static int normalizeAutoExitSeconds(int seconds) {
+        return seconds <= 0 ? 0 : Math.max(MIN_AUTO_EXIT_SECONDS, Math.min(MAX_AUTO_EXIT_SECONDS, seconds));
+    }
+
+    int wearableAutoExitSeconds() { return wearableAutoExitSeconds; }
+
+    void setWearableAutoExitSeconds(int seconds) {
+        int next = normalizeAutoExitSeconds(seconds);
+        if (wearableAutoExitSeconds == next) return;
+        wearableAutoExitSeconds = next;
+        prefs.edit().putInt(AUTO_EXIT_SECONDS_KEY, next).apply();
         changed();
     }
 
@@ -623,7 +643,9 @@ public final class GarageApp extends Application {
                             .put("brand", brand.brand.name())
                             .put("haptics", wearableHaptics)
                             .put("theme", wearableThemeReply());
-                    if (session.transport() == ModuleRegistry.Wear.VELA) hello.put("bandDisplay", bandDisplay.json());
+                    if (session.transport() == ModuleRegistry.Wear.VELA) {
+                        hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
+                    }
                     hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
                     return hello;
                 });
@@ -701,7 +723,9 @@ public final class GarageApp extends Application {
         Boolean themeDay = nodeThemeDay.get(session);
         sendReply(session, id, () -> {
             JSONObject response = withState(builder.build(), themeDay);
-            if (session.transport() == ModuleRegistry.Wear.VELA) response.put("bandDisplay", bandDisplay.json());
+            if (session.transport() == ModuleRegistry.Wear.VELA) {
+                response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
+            }
             return response;
         });
     }

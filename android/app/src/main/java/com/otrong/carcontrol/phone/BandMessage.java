@@ -141,6 +141,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
+            if (reply.remove("autoExitSeconds") != null) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (reply.remove("actionIcons") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
