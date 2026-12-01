@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.time.LocalDateTime;
@@ -49,7 +50,32 @@ public final class GalaxyUnlockProfilesTest {
     }
 
     private static GalaxyUnlockProfiles.Profile profile(String name, int dbm, List<GalaxyUnlockProfiles.Period> periods) {
-        return new GalaxyUnlockProfiles.Profile(name, name, AREA, dbm, periods);
+        return new GalaxyUnlockProfiles.Profile(name, name, AREA, dbm, periods, "", true);
+    }
+
+    @Test public void nearbyAddressSurvivesSaveWithoutReplacingCustomName() throws Exception {
+        var profile = new GalaxyUnlockProfiles.Profile("home", "家里", AREA, -65, List.of(), "附近小区", true);
+        assertEquals(profile, GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(profile)));
+    }
+
+    @Test public void oldProfileWithoutAddressRetainsLocationAndName() throws Exception {
+        JSONObject saved = new JSONObject().put("id", "home").put("name", "家里")
+                .put("lat", AREA.latitude()).put("lon", AREA.longitude()).put("accuracy", AREA.accuracy()).put("dbm", -65);
+        var loaded = GalaxyUnlockProfiles.decode(saved);
+        assertEquals("家里", loaded.name());
+        assertEquals(AREA, loaded.point());
+        assertEquals("", loaded.nearbyAddress());
+        assertTrue(loaded.enabled());
+    }
+
+    @Test public void uncheckedPlaceSurvivesSaveWithoutMatchingOrCreatingAnOverlap() throws Exception {
+        var home = profile("家里", -65, List.of()).withEnabled(false);
+        var loaded = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(home));
+        assertEquals(home, loaded);
+        assertEquals("其他地点", choose(List.of(loaded), AREA, MONDAY_NOON).name());
+        var work = profile("公司", -78, List.of());
+        assertEquals("公司", choose(List.of(loaded, work), AREA, MONDAY_NOON).name());
+        assertEquals("其他地点", choose(List.of(loaded.withEnabled(true), work), AREA, MONDAY_NOON).name());
     }
 
     private static GalaxyUnlockProfiles.Choice choose(List<GalaxyUnlockProfiles.Profile> profiles,

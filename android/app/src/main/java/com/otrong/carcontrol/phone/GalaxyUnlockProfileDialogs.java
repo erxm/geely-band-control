@@ -4,17 +4,31 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.CancellationSignal;
+import android.provider.Settings;
 import android.text.InputFilter;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +45,7 @@ final class GalaxyUnlockProfileDialogs {
     private final GalaxyUnlockProfiles profiles;
     private final Runnable onChanged;
     private Runnable afterLocationPermission;
+    private int listScrollY;
 
     GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles, Runnable onChanged) {
         this.activity = activity;
@@ -40,49 +55,133 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     void show() {
-        List<GalaxyUnlockProfiles.Profile> saved = profiles.profiles();
-        String[] choices = new String[saved.size() + 1];
-        choices[0] = "其他地点（默认） · " + profiles.defaultDbm() + " dBm";
-        for (int i = 0; i < saved.size(); i++) {
-            var profile = saved.get(i);
-            String schedule = profile.periods().isEmpty() ? "全天" : profile.periods().size() + " 个启用时段";
-            choices[i + 1] = profile.name() + " · " + profile.dbm() + " dBm · " + schedule;
+        LinearLayout content = column();
+        LinearLayout fallback = surface();
+        add(fallback, valueRow("其他地点", thresholdLabel(profiles.defaultDbm())), 0);
+        LinearLayout fallbackFooter = row();
+        fallbackFooter.addView(label("未匹配地点与时段时使用"), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView editFallback = summary("编辑  ›");
+        LinearLayout.LayoutParams editBounds = new LinearLayout.LayoutParams(-2, -2);
+        editBounds.setMarginStart(dp(8));
+        fallbackFooter.addView(editFallback, editBounds);
+        add(fallback, fallbackFooter, 6);
+        add(content, heading("默认方案"), 0);
+        add(content, fallback, 8);
+
+        List<GalaxyUnlockProfiles.Profile> places = profiles.profiles();
+        TextView enabledCount = summary("");
+        LinearLayout placesTitle = row();
+        placesTitle.addView(heading("地点方案"), new LinearLayout.LayoutParams(0, -2, 1));
+        placesTitle.addView(enabledCount);
+        add(content, placesTitle, 20);
+        if (places.isEmpty()) {
+            LinearLayout empty = surface();
+            add(empty, label("添加地点后，可为它单独设置解锁距离和生效时间。"), 0);
+            add(content, empty, 8);
+        } else {
+            updateEnabledCount(enabledCount);
         }
-        dialogs.builder().setTitle("解锁灵敏度配置").setItems(choices, (dialog, index) -> {
-            if (index == 0) editDefault();
-            else editProfile(saved.get(index - 1));
-        }).setNegativeButton("关闭", null).setPositiveButton("新建地点", (dialog, which) -> editProfile(null)).show();
+
+        ScrollView scroll = scroll(content);
+        AlertDialog list = dialogs.builder().setTitle("解锁方案").setView(scroll).setNegativeButton("关闭", null)
+                .setPositiveButton("新建方案", (dialog, which) -> {
+                    listScrollY = scroll.getScrollY();
+                    editProfile(null);
+                }).show();
+        clickable(fallback, () -> {
+            listScrollY = scroll.getScrollY();
+            list.dismiss();
+            editDefault();
+        });
+        for (var profile : places) {
+            add(content, profileRow(profile, enabledCount, () -> {
+                listScrollY = scroll.getScrollY();
+                list.dismiss();
+            }), 8);
+        }
+        scroll.post(() -> scroll.scrollTo(0, listScrollY));
+    }
+
+    private LinearLayout profileRow(GalaxyUnlockProfiles.Profile profile, TextView enabledCount, Runnable closeList) {
+        LinearLayout card = surface();
+        LinearLayout top = row();
+        LinearLayout edit = group();
+        add(edit, label(profile.name(), 16, true, dialogs.palette().ink()), 0);
+        String schedule = switch (profile.periods().size()) {
+            case 0 -> "全天生效";
+            case 1 -> periodLabel(profile.periods().get(0));
+            default -> profile.periods().size() + " 个生效时段";
+        };
+        add(edit, label(thresholdLabel(profile.dbm()) + "  ·  " + schedule), 3);
+        if (!profile.nearbyAddress().isEmpty()) {
+            TextView address = label(profile.nearbyAddress());
+            address.setMaxLines(2);
+            address.setEllipsize(TextUtils.TruncateAt.END);
+            add(edit, address, 3);
+        }
+        edit.setMinimumHeight(dp(48));
+        edit.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(edit, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch enabled = new Switch(dialogs.context());
+        enabled.setContentDescription("启用" + profile.name());
+        enabled.setMinimumHeight(dp(48));
+        enabled.setChecked(profile.enabled());
+        enabled.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{dialogs.palette().accent(), dialogs.palette().muted()}));
+        enabled.setOnCheckedChangeListener((view, checked) -> {
+            profiles.setEnabled(profile.id(), checked);
+            updateEnabledCount(enabledCount);
+            onChanged.run();
+        });
+        LinearLayout.LayoutParams switchBounds = new LinearLayout.LayoutParams(-2, -2);
+        switchBounds.setMarginStart(dp(12));
+        top.addView(enabled, switchBounds);
+        add(card, top, 0);
+
+        TextView editLabel = summary("编辑  ›");
+        add(edit, editLabel, 7);
+        clickable(edit, () -> {
+            closeList.run();
+            editProfile(profile.withEnabled(enabled.isChecked()));
+        });
+        return card;
+    }
+
+    private void updateEnabledCount(TextView count) {
+        long enabled = profiles.profiles().stream().filter(GalaxyUnlockProfiles.Profile::enabled).count();
+        count.setText("已启用 " + enabled + " 项");
     }
 
     void locationPermissionResult() {
         Runnable pending = afterLocationPermission;
         afterLocationPermission = null;
-        if (pending == null) return;
-        if (GalaxyUnlockLocation.allowed(activity)) pending.run();
-        else message("位置不可用时会使用其他地点的默认档");
+        if (pending != null) pending.run();
     }
 
     private void editDefault() {
         LinearLayout content = column();
-        content.addView(label("地点、时段未匹配或位置不可用时使用这档。"));
+        add(content, label("未命中地点方案或无法定位时，使用这里的解锁距离。"), 0);
         SeekBar slider = addSensitivity(content, profiles.defaultDbm());
-        dialogs.builder().setTitle("其他地点（默认）").setView(scroll(content))
+        AlertDialog editor = dialogs.builder().setTitle("默认解锁方案").setView(scroll(content))
                 .setNegativeButton("返回", (dialog, which) -> show())
                 .setPositiveButton("保存", (dialog, which) -> {
                     profiles.setDefaultDbm(readSensitivity(slider));
                     onChanged.run();
                     show();
                 }).show();
+        returnToListOnBack(editor);
     }
 
     private static final class Draft {
         GalaxyUnlockProfiles.Point point;
+        String nearbyAddress = "";
         final List<GalaxyUnlockProfiles.Period> periods = new ArrayList<>();
         CancellationSignal capture;
 
         Draft(GalaxyUnlockProfiles.Profile original) {
             if (original != null) {
                 point = original.point();
+                nearbyAddress = original.nearbyAddress();
                 periods.addAll(original.periods());
             }
         }
@@ -93,36 +192,55 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout content = column();
         EditText name = new EditText(dialogs.context());
         name.setSingleLine(true);
-        name.setHint("地点名称，如家里或公司");
+        name.setHint("例如 家里");
+        name.setContentDescription("方案名称");
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
         if (original != null) name.setText(original.name());
-        content.addView(name);
-        TextView pointLabel = label(draft.point == null ? "待标记地点" : "已保存近似位置");
-        content.addView(pointLabel);
-        Button mark = button("用当前位置标记", null);
-        content.addView(mark);
+        dialogs.styleInput(name);
+        add(content, heading("方案名称"), 0);
+        add(content, name, 7);
+
+        LinearLayout location = surface();
+        TextView pointLabel = label(draft.point == null ? "尚未标记" : locationSummary("已标记", draft.point));
+        add(location, valueRow("地点", null), 0);
+        add(location, pointLabel, 5);
+        TextView address = label(draft.nearbyAddress);
+        address.setVisibility(draft.nearbyAddress.isEmpty() ? View.GONE : View.VISIBLE);
+        add(location, address, 4);
+        Button mark = button(draft.point == null ? "使用当前位置" : "更新当前位置", null);
+        mark.setTextColor(dialogs.palette().accent());
+        add(location, mark, 8);
+        Button locationHelp = button("", null);
+        locationHelp.setVisibility(View.GONE);
+        add(location, locationHelp, 6);
+        add(content, location, 12);
+
         SeekBar slider = addSensitivity(content, original == null ? profiles.defaultDbm() : original.dbm());
-        content.addView(label("启用时段 · 未设置时全天生效"));
-        LinearLayout periods = new LinearLayout(dialogs.context());
-        periods.setOrientation(LinearLayout.VERTICAL);
-        content.addView(periods);
+        add(content, heading("生效时段"), 17);
+        LinearLayout periods = group();
+        add(content, periods, 4);
         Runnable refreshPeriods = () -> showPeriods(periods, draft);
         refreshPeriods.run();
-        content.addView(button("添加启用时段", () -> editPeriod(null, period -> {
+        add(content, button("添加时段", () -> editPeriod(null, period -> {
             draft.periods.add(period);
             refreshPeriods.run();
-        }, null)));
+        }, null)), 6);
+        Button remove = original == null ? null : button("删除方案", null);
+        if (remove != null) {
+            remove.setTextColor(dialogs.palette() == ThemeStyles.DAY ? 0xff9f3543 : 0xffffb1b8);
+            add(content, remove, 12);
+        }
 
-        AlertDialog.Builder builder = dialogs.builder().setTitle(original == null ? "新建地点配置" : "编辑地点配置")
-                .setView(scroll(content)).setNegativeButton("返回", (dialog, which) -> show()).setPositiveButton("保存", null);
-        if (original != null) builder.setNeutralButton("删除配置", null);
-        AlertDialog editor = builder.show();
+        AlertDialog editor = dialogs.builder().setTitle(original == null ? "新建解锁方案" : "编辑解锁方案")
+                .setView(scroll(content)).setNegativeButton("返回", (dialog, which) -> show())
+                .setPositiveButton("保存", null).show();
+        returnToListOnBack(editor);
         editor.setOnDismissListener(dialog -> {
             afterLocationPermission = null;
             if (draft.capture != null) draft.capture.cancel();
         });
+        Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel, locationHelp, address);
         mark.setOnClickListener(view -> {
-            Runnable capture = () -> capturePoint(editor, draft, mark, pointLabel);
             if (GalaxyUnlockLocation.allowed(activity)) capture.run();
             else {
                 afterLocationPermission = capture;
@@ -136,7 +254,8 @@ final class GalaxyUnlockProfileDialogs {
             }
             String label = name.getText().toString().trim();
             if (label.isEmpty()) {
-                name.setError("请填写地点名称");
+                name.setError("请填写方案名称");
+                name.requestFocus();
                 return;
             }
             if (draft.point == null) {
@@ -144,48 +263,114 @@ final class GalaxyUnlockProfileDialogs {
                 return;
             }
             String id = original == null ? UUID.randomUUID().toString() : original.id();
-            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, readSensitivity(slider), draft.periods));
+            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, readSensitivity(slider),
+                    draft.periods, draft.nearbyAddress, original != null && original.enabled()));
             editor.dismiss();
             onChanged.run();
             show();
         });
-        if (original != null) editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> dialogs.builder()
-                .setTitle("删除地点配置").setMessage("删除「" + original.name() + "」的地点、灵敏度和启用时段？")
+        if (remove != null) remove.setOnClickListener(view -> dialogs.builder()
+                .setTitle("删除解锁方案").setMessage("删除「" + original.name() + "」的地点、RSSI 阈值和启用时段？")
                 .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, which) -> {
                     profiles.remove(original.id());
                     editor.dismiss();
                     onChanged.run();
                     show();
                 }).show());
+        if (draft.point != null && draft.nearbyAddress.isEmpty()) lookupAddress(editor, draft, address);
     }
 
-    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status) {
-        if (!editor.isShowing()) return;
-        draft.capture = new CancellationSignal();
+    private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status, Button help, TextView address) {
+        if (!editor.isShowing() || draft.capture != null) return;
+        CancellationSignal capture = new CancellationSignal();
+        draft.capture = capture;
         mark.setEnabled(false);
-        status.setText("正在获取近似位置…");
-        GalaxyUnlockLocation.capture(activity, draft.capture, point -> {
-            if (!editor.isShowing()) return;
+        help.setVisibility(View.GONE);
+        status.setText("正在获取当前位置…");
+        GalaxyUnlockLocation.capture(activity, capture, result -> {
+            if (!editor.isShowing() || draft.capture != capture) return;
             draft.capture = null;
             mark.setEnabled(true);
-            if (point != null) draft.point = point;
-            status.setText(point != null ? "已标记当前位置" : draft.point == null
-                    ? "暂时没有可用位置，可以重试" : "定位未更新，仍使用已保存地点");
+            if (result.reading() != null) {
+                draft.point = result.reading().point();
+                draft.nearbyAddress = "";
+                status.setText(locationSummary("已标记", draft.point));
+                mark.setText("更新当前位置");
+                lookupAddress(editor, draft, address);
+                return;
+            }
+            String detail = switch (result.failure()) {
+                case PERMISSION -> "请允许口袋车控访问位置。";
+                case LOCATION_DISABLED -> "系统定位已关闭。";
+                case NO_PROVIDER -> "当前没有可用的系统定位来源。";
+                case NO_FIX -> "暂未获取到可用位置。可开启 Wi-Fi，或到空旷处重试。";
+            };
+            status.setText(draft.point == null ? detail : detail + "已保存的地点仍可使用。");
+            updateLocationHelp(result.failure(), help, () -> capturePoint(editor, draft, mark, status, help, address));
         });
+    }
+
+    private void lookupAddress(AlertDialog editor, Draft draft, TextView address) {
+        GalaxyUnlockProfiles.Point point = draft.point;
+        address.setText("正在查询附近地址…");
+        address.setVisibility(View.VISIBLE);
+        GalaxyPlaceAddress.lookup(activity, point, nearby -> {
+            if (!editor.isShowing() || activity.isDestroyed() || draft.point != point) return;
+            draft.nearbyAddress = nearby;
+            address.setText(nearby);
+            address.setVisibility(nearby.isEmpty() ? View.GONE : View.VISIBLE);
+        });
+    }
+
+    private static String locationSummary(String status, GalaxyUnlockProfiles.Point point) {
+        return status + " · 精度约 " + Math.round(point.accuracy()) + " 米";
+    }
+
+    private void updateLocationHelp(GalaxyUnlockLocation.Failure failure, Button help, Runnable retry) {
+        switch (failure) {
+            case PERMISSION -> {
+                help.setText("打开应用权限设置");
+                help.setOnClickListener(view -> openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", activity.getPackageName(), null))));
+            }
+            case LOCATION_DISABLED -> {
+                help.setText("打开系统定位设置");
+                help.setOnClickListener(view -> openSettings(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+            }
+            case NO_PROVIDER, NO_FIX -> {
+                if (GalaxyUnlockLocation.preciseAllowed(activity)) return;
+                help.setText("允许精确位置并重试");
+                help.setOnClickListener(view -> {
+                    afterLocationPermission = retry;
+                    activity.requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_REQUEST);
+                });
+            }
+        }
+        help.setVisibility(View.VISIBLE);
+    }
+
+    private void openSettings(Intent intent) {
+        try {
+            activity.startActivity(intent);
+        } catch (ActivityNotFoundException unavailable) {
+            message("请在系统设置中打开定位或检查口袋车控的位置权限");
+        }
     }
 
     private void showPeriods(LinearLayout container, Draft draft) {
         container.removeAllViews();
+        if (draft.periods.isEmpty()) add(container, label("全天生效"), 2);
         for (int i = 0; i < draft.periods.size(); i++) {
             int index = i;
             GalaxyUnlockProfiles.Period period = draft.periods.get(index);
-            container.addView(button(periodLabel(period), () -> editPeriod(period, updated -> {
+            add(container, button(periodLabel(period) + "  ›", () -> editPeriod(period, updated -> {
                 draft.periods.set(index, updated);
                 showPeriods(container, draft);
             }, () -> {
                 draft.periods.remove(index);
                 showPeriods(container, draft);
-            })));
+            })), 6);
         }
     }
 
@@ -199,11 +384,12 @@ final class GalaxyUnlockProfileDialogs {
             days[0] = selected;
             weekdays.setText(dayLabel(selected));
         }));
-        fields.addView(weekdays);
+        add(fields, heading("开始日期"), 0);
+        add(fields, weekdays, 6);
         addTime(fields, "开始", start);
         addTime(fields, "结束", end);
-        fields.addView(label("结束早于开始时，时段延续到次日。"));
-        AlertDialog.Builder builder = dialogs.builder().setTitle("配置启用时段").setView(fields)
+        add(fields, label("结束早于开始时，延续到次日。"), 8);
+        AlertDialog.Builder builder = dialogs.builder().setTitle("生效时段").setView(scroll(fields))
                 .setNegativeButton("取消", null).setPositiveButton("确定", null);
         if (remove != null) builder.setNeutralButton("移除此时段", (dialog, which) -> remove.run());
         AlertDialog editor = builder.show();
@@ -236,27 +422,40 @@ final class GalaxyUnlockProfileDialogs {
             value[0] = hour * 60 + minute;
             button.setText(name + " " + clock(value[0]));
         }, value[0] / 60, value[0] % 60, true).show());
-        fields.addView(button);
+        add(fields, button, 7);
     }
 
     private SeekBar addSensitivity(LinearLayout content, int initial) {
-        TextView current = label("解锁灵敏度 · " + initial + " dBm");
-        content.addView(current);
+        LinearLayout card = surface();
+        TextView current = summary(thresholdLabel(initial));
+        LinearLayout header = row();
+        header.addView(label("解锁距离", 15, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(current);
+        add(card, header, 0);
+
         SeekBar slider = new SeekBar(dialogs.context());
-        slider.setContentDescription("解锁灵敏度，更早至更贴近");
+        slider.setContentDescription("解锁距离阈值");
         slider.setMax(GalaxyUnlockProfiles.MAX_DBM - GalaxyUnlockProfiles.MIN_DBM);
         slider.setProgress(initial - GalaxyUnlockProfiles.MIN_DBM);
+        slider.setThumbTintList(ColorStateList.valueOf(dialogs.palette().accent()));
+        slider.setProgressTintList(ColorStateList.valueOf(dialogs.palette().accent()));
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                current.setText("解锁灵敏度 · " + readSensitivity(view) + " dBm");
+                current.setText(thresholdLabel(readSensitivity(view)));
             }
             @Override public void onStartTrackingTouch(SeekBar view) {}
             @Override public void onStopTrackingTouch(SeekBar view) {}
         });
-        content.addView(slider);
-        content.addView(label("更早 ← 滑动调节 → 更贴近"));
+        card.addView(slider, new LinearLayout.LayoutParams(-1, dp(44)));
+        LinearLayout endpoints = row();
+        endpoints.addView(label("较远触发"), new LinearLayout.LayoutParams(0, -2, 1));
+        endpoints.addView(label("更近触发"));
+        add(card, endpoints, 0);
+        add(content, card, 12);
         return slider;
     }
+
+    private static String thresholdLabel(int dbm) { return String.valueOf(dbm).replace('-', '−') + " dBm"; }
 
     private static int readSensitivity(SeekBar slider) { return GalaxyUnlockProfiles.MIN_DBM + slider.getProgress(); }
 
@@ -275,29 +474,96 @@ final class GalaxyUnlockProfileDialogs {
     private static String clock(int minute) { return String.format(Locale.ROOT, "%02d:%02d", minute / 60, minute % 60); }
 
     private LinearLayout column() {
-        LinearLayout content = new LinearLayout(dialogs.context());
-        content.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
-        content.setPadding(padding, 0, padding, padding / 2);
+        LinearLayout content = group();
+        content.setPadding(dp(20), dp(2), dp(20), dp(16));
         return content;
     }
 
+    private LinearLayout group() {
+        LinearLayout view = new LinearLayout(dialogs.context());
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+
+    private LinearLayout row() {
+        LinearLayout view = new LinearLayout(dialogs.context());
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        return view;
+    }
+
+    private LinearLayout valueRow(String title, String value) {
+        LinearLayout row = row();
+        row.addView(label(title, 16, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
+        if (value != null) row.addView(summary(value));
+        return row;
+    }
+
+    private LinearLayout surface() {
+        LinearLayout panel = group();
+        panel.setBackground(rounded(dialogs.palette().control(), 14));
+        panel.setPadding(dp(13), dp(11), dp(13), dp(11));
+        return panel;
+    }
+
+    private void clickable(View view, Runnable action) {
+        int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x28000000;
+        view.setForeground(new RippleDrawable(ColorStateList.valueOf(ripple), null, rounded(Color.WHITE, 12)));
+        view.setFocusable(true);
+        view.setOnClickListener(ignored -> action.run());
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private void add(LinearLayout parent, View child, int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
+        parent.addView(child, params);
+    }
+
+    private int dp(int value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }
+
     private ScrollView scroll(LinearLayout content) {
         ScrollView scroll = new ScrollView(dialogs.context());
+        scroll.setClipToPadding(false);
         scroll.addView(content);
         return scroll;
     }
 
-    private TextView label(String value) {
+    private void returnToListOnBack(AlertDialog editor) {
+        editor.setCanceledOnTouchOutside(false);
+        editor.setOnCancelListener(dialog -> show());
+    }
+
+    private TextView heading(String value) {
+        TextView view = label(value, 14, true, dialogs.palette().ink());
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    private TextView summary(String value) { return label(value, 13, true, dialogs.palette().accent()); }
+
+    private TextView label(String value) { return label(value, 13, false, dialogs.palette().muted()); }
+
+    private TextView label(String value, int size, boolean bold, int color) {
         TextView text = new TextView(dialogs.context());
         text.setText(value);
-        text.setTextSize(14);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        text.setLineSpacing(dp(2), 1f);
+        if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return text;
     }
 
     private Button button(String title, Runnable click) {
         Button button = new Button(dialogs.context());
+        dialogs.styleField(button);
         button.setAllCaps(false);
+        button.setLetterSpacing(0);
         button.setText(title);
         if (click != null) button.setOnClickListener(view -> click.run());
         return button;

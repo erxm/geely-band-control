@@ -37,6 +37,28 @@ public final class GalaxyProximityPolicyTest {
         assertNull(policy.pending(11_100));
     }
 
+    @Test public void sameVehicleSourceChangeKeepsArmingButRequiresNewNearSamples() {
+        GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
+        samples(policy, -90, 0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000);
+        policy.changeSampleSource();
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, policy.visit());
+        samples(policy, -70, 8_500, 9_000);
+        assertNull(policy.pending(9_000));
+        samples(policy, -70, 9_500);
+        assertEquals(ControlDirection.UNLOCK, policy.pending(9_500).direction());
+    }
+
+    @Test public void sourceChangeDiscardsPendingActionUntilNewSamplesConfirmIt() {
+        GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
+        samples(policy, -90, 0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000);
+        samples(policy, -70, 9_000, 10_000, 11_000, 12_000);
+        assertEquals(ControlDirection.UNLOCK, policy.pending(12_000).direction());
+        policy.changeSampleSource();
+        assertNull(policy.pending(12_000));
+        samples(policy, -70, 12_500, 13_000, 13_500);
+        assertEquals(ControlDirection.UNLOCK, policy.pending(13_500).direction());
+    }
+
     @Test public void departureNeedsContinuousFarEvidenceAndCancelsOnReturn() {
         GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
         samples(policy, -70, 0, 500, 1_000);

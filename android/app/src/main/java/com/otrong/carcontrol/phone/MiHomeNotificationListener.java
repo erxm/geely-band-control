@@ -10,27 +10,90 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
 public class MiHomeNotificationListener extends NotificationListenerService {
+    private static MiHomeNotificationListener bound;
+    private boolean readingGalaxyKey;
+
     static boolean hasAccess(Context context) {
         return context.getSystemService(NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(context, com.garage.bandcontrol.MiHomeNotificationListener.class));
     }
 
+    static void syncBinding(GarageApp app) {
+        MiHomeNotificationListener current = bound;
+        if (!app.needsNotificationListener()) {
+            if (current != null) current.unbindWhenIdle();
+            return;
+        }
+        if (current != null) {
+            current.syncGalaxyKey();
+        } else if (hasAccess(app)) {
+            requestRebind(new ComponentName(app, com.garage.bandcontrol.MiHomeNotificationListener.class));
+        }
+    }
+
     @Override public void onListenerConnected() {
+        bound = this;
+        if (!app().needsNotificationListener()) {
+            unbindWhenIdle();
+            return;
+        }
         app().setVoiceListenerConnected(true);
+        syncGalaxyKey();
+    }
+
+    private void syncGalaxyKey() {
+        boolean needed = app().usesGalaxyKeyNotifications();
+        if (readingGalaxyKey == needed) return;
+        readingGalaxyKey = needed;
+        if (needed) refreshGalaxyKeyNotifications();
+        else app().galaxyKeyNotifications.clear();
+    }
+
+    private void unbindWhenIdle() {
+        clearBinding();
+        requestUnbind();
+    }
+
+    static void refreshGalaxyKeyNotifications() {
+        MiHomeNotificationListener current = bound;
+        if (current == null || !current.readingGalaxyKey || !current.app().usesGalaxyKeyNotifications()) return;
+        GalaxyKeyNotifications notices = current.app().galaxyKeyNotifications;
+        try {
+            StatusBarNotification[] active = current.getActiveNotifications();
+            notices.clear();
+            if (active != null) {
+                for (StatusBarNotification notice : active) notices.update(current, notice);
+            }
+        } catch (SecurityException | IllegalStateException unavailable) {
+            notices.clear();
+        }
     }
 
     @Override public void onListenerDisconnected() {
-        app().setVoiceListenerConnected(false);
+        clearBinding();
     }
 
     @Override public void onDestroy() {
-        app().setVoiceListenerConnected(false);
+        clearBinding();
         super.onDestroy();
     }
 
+    private void clearBinding() {
+        if (bound != this) return;
+        bound = null;
+        readingGalaxyKey = false;
+        app().galaxyKeyNotifications.clear();
+        app().setVoiceListenerConnected(false);
+    }
+
     @Override public void onNotificationPosted(StatusBarNotification posted) {
+        if (bound != this) return;
         GarageApp app = app();
         String source = posted.getPackageName();
+        if (BrandConfig.GALAXY.packageName.equals(source)) {
+            if (readingGalaxyKey && app.usesGalaxyKeyNotifications()) app.galaxyKeyNotifications.update(this, posted);
+            return;
+        }
         if (!app.listensForVoice(source)) return;
         if (OppoVoiceAdapter.PACKAGE.equals(source) && Build.VERSION.SDK_INT >= 29
                 && (!source.equals(posted.getOpPkg()) || !ModuleRegistry.Voice.OPPO.matchesUid(this, posted.getUid()))) return;
@@ -40,6 +103,12 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
                 extras.getCharSequence(Notification.EXTRA_TEXT), extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
                 extras.getCharSequence(Notification.EXTRA_TITLE)));
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification removed) {
+        if (bound == this && readingGalaxyKey && BrandConfig.GALAXY.packageName.equals(removed.getPackageName())) {
+            app().galaxyKeyNotifications.remove(removed.getKey());
+        }
     }
 
     private GarageApp app() { return (GarageApp) getApplication(); }

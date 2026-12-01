@@ -30,6 +30,8 @@ final class XiaomiLink implements WearTransport {
     private static final String MI_HEALTH_PACKAGE = "com.mi.health";
     private static final String LEGACY_WEARABLE_PACKAGE = "com.xiaomi.wearable";
     private static final long AUTHORIZE_TIMEOUT_MS = 15_000;
+    private static final long NODE_POLL_MS = 5_000;
+    private static final long MAX_IDLE_POLL_MS = 30_000;
 
     private final Context context;
     private final Handler main;
@@ -49,6 +51,8 @@ final class XiaomiLink implements WearTransport {
             main.post(() -> {
                 if (!active) return;
                 diagnostics.log("小米穿戴服务已绑定", environmentSummary, false);
+                idlePollMs = NODE_POLL_MS;
+                schedulePoll(0);
             });
         }
 
@@ -66,6 +70,8 @@ final class XiaomiLink implements WearTransport {
                 lastPollResult = pollSequence;
                 connectedDevices = List.of();
                 setStatus("等待小米运动健康连接");
+                idlePollMs = NODE_POLL_MS;
+                schedulePoll(NODE_POLL_MS);
                 diagnostics.log("小米穿戴服务连接断开", "小米运动健康服务可能被系统回收或重启", true);
             });
         }
@@ -82,6 +88,7 @@ final class XiaomiLink implements WearTransport {
     private int authorizeGeneration;
     private int pollSequence;
     private int lastPollResult;
+    private long idlePollMs = NODE_POLL_MS;
     private String status = "通信服务未启动";
     private String environmentSummary = "未检查";
     private String lastPollError = "";
@@ -316,6 +323,7 @@ final class XiaomiLink implements WearTransport {
         if (!active) return;
         int requestGeneration = generation;
         int sequence = ++pollSequence;
+        schedulePoll(idlePollMs);
         try {
             nodes.getConnectedNodes()
                     .addOnSuccessListener(result -> main.post(() -> {
@@ -328,7 +336,16 @@ final class XiaomiLink implements WearTransport {
         } catch (RuntimeException unavailable) {
             if (acceptPollResult(requestGeneration, sequence)) pollFailed(unavailable);
         }
-        main.postDelayed(poll, 5_000);
+    }
+
+    private void schedulePoll(long delay) {
+        main.removeCallbacks(poll);
+        main.postDelayed(poll, delay);
+    }
+
+    private void backOffPoll() {
+        schedulePoll(idlePollMs);
+        idlePollMs = Math.min(MAX_IDLE_POLL_MS, idlePollMs * 2);
     }
 
     private boolean acceptPollResult(int requestGeneration, int sequence) {
@@ -338,6 +355,7 @@ final class XiaomiLink implements WearTransport {
     }
 
     private void pollFailed(Throwable error) {
+        backOffPoll();
         connectedDevices = List.of();
         String detail = WearDiagnostics.describeSdkError(error);
         if (!detail.equals(lastPollError)) {
@@ -375,6 +393,10 @@ final class XiaomiLink implements WearTransport {
         permissionNeeded.retainAll(current);
         registering.retainAll(current);
         checkedWearApp.retainAll(current);
+        // A connected SDK does not expose a node-connect event. Keep discovery prompt
+        // even when the last device has gone offline.
+        idlePollMs = NODE_POLL_MS;
+        schedulePoll(NODE_POLL_MS);
         devices.sort(String::compareTo);
         updateConnectedDevices(devices);
         if (current.isEmpty()) {

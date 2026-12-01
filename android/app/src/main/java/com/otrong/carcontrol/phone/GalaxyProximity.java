@@ -13,17 +13,45 @@ import android.os.Build;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Owner-selected card and paired device for the single-car trial, with no automatic restarts. */
+/** Owner-confirmed card and vehicle address for the single-car trial, with no automatic restarts. */
 final class GalaxyProximity {
     private static final String CARD = "galaxyProximity.card";
     private static final String SIGNATURE = "galaxyProximity.signature";
     private static final String DEVICE = "galaxyProximity.device";
+    private static final String DEVICE_NAME = "galaxyProximity.deviceName";
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
+    private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
-    record PairedKey(String address, String label) {}
+
+    enum KeyConnectionState {
+        READY(""),
+        PERMISSION_REQUIRED("请授予附近设备权限后重新检测。"),
+        BLUETOOTH_OFF("手机蓝牙已关闭。开启后重新检测。"),
+        UNAVAILABLE("暂时无法读取 Android 蓝牙连接。请重新检测。"),
+        NO_GATT_CONNECTION("Android 暂未报告已连接的蓝牙设备。如果银河已显示钥匙连接，请重新检测。"),
+        NO_RECOGNIZED_VEHICLE("Android 有蓝牙连接，但暂未识别到吉利车机。请核对目标车钥匙连接后重新检测。"),
+        MULTIPLE_VEHICLES("检测到多台吉利车机，请仅连接目标车钥匙后重新检测。"),
+        NO_USABLE_ADDRESS("Android 有蓝牙连接，但未提供可用的设备地址。请重新检测。");
+
+        final String detail;
+
+        KeyConnectionState(String detail) { this.detail = detail; }
+
+        boolean canOpenGalaxy() {
+            return this == NO_GATT_CONNECTION || this == NO_RECOGNIZED_VEHICLE || this == NO_USABLE_ADDRESS;
+        }
+    }
+
+    record KeyCandidate(KeyConnectionState state, GalaxyKeyPeer peer) {
+        KeyCandidate(KeyConnectionState state) { this(state, null); }
+    }
+
+    private record KeyConnections(KeyConnectionState state, List<GalaxyKeyPeer> peers) {
+        KeyConnections(KeyConnectionState state) { this(state, List.of()); }
+    }
 
     private final GarageApp app;
     private final SharedPreferences prefs;
@@ -31,7 +59,8 @@ final class GalaxyProximity {
     private Binding binding;
     private long session;
     private long revision;
-    private String status = "监测未启动";
+    private String status = "";
+    private String monitoringDetails = "";
 
     GalaxyProximity(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -47,10 +76,18 @@ final class GalaxyProximity {
     static boolean supported() { return Build.VERSION.SDK_INT >= 31; }
 
     Binding binding() { return binding; }
+    String savedKeyLabel() {
+        String address = binding.address();
+        String name = prefs.getString(DEVICE_NAME, "");
+        return (name.isEmpty() ? "车机" : name + " ·") + " 尾号 " + address.substring(address.length() - 5);
+    }
+
     boolean running() { return session != 0; }
+    long sessionId() { return session; }
     boolean current(long id) { return id != 0 && session == id; }
     long revision() { return revision; }
     String status() { return status; }
+    String monitoringDetails() { return monitoringDetails; }
 
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs);
@@ -67,6 +104,21 @@ final class GalaxyProximity {
 
     boolean hasEnabledAction() { return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK); }
 
+    boolean prefersNotification() { return prefs.getBoolean(PREFER_NOTIFICATION, false); }
+
+    void setPrefersNotification(boolean preferred) {
+        if (prefersNotification() == preferred) return;
+        prefs.edit().putBoolean(PREFER_NOTIFICATION, preferred).apply();
+        revision++;
+        app.galaxyProximityChanged();
+    }
+
+    boolean hasUniqueConnectedVehicle(Binding selected) {
+        if (!matchesAuthorizedCard(selected)) return false;
+        GalaxyKeyPeer peer = findKeyCandidate().peer();
+        return peer != null && selected.address().equals(peer.address());
+    }
+
     void setEnabled(ControlDirection direction, boolean value) {
         if (binding == null || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)
                 || enabled(direction) == value) return;
@@ -78,7 +130,7 @@ final class GalaxyProximity {
 
     void onOtherLockAction() { revision++; }
 
-    String bind(PairedKey key, int reviewedCardId, String reviewedSignature) {
+    String bind(String reviewedAddress, int reviewedCardId, String reviewedSignature) {
         if (!app.phoneVisible() || app.brand != BrandConfig.GALAXY || !app.isArmed()) {
             return "请在手机确认目标车辆并开启允许车控";
         }
@@ -86,14 +138,19 @@ final class GalaxyProximity {
         String signature = app.widgets.galaxyKeyCardSignature();
         if (card == null || signature.isEmpty()) return "请刷新能显示车辆图的银河官方卡片";
         if (card.id != reviewedCardId || !signature.equals(reviewedSignature)) return "车辆卡片已变化，请重新核对绑定";
-        if (!hasConnectedKey(key.address())) return "系统已配对钥匙已断开，请在银河 App 重新核对";
+        KeyCandidate candidate = findKeyCandidate();
+        if (candidate.peer() == null) return candidate.state().detail;
+        String address = candidate.peer().address();
+        if (!address.equals(reviewedAddress)) return "车机连接已变化，请重新核对绑定";
         stop();
-        binding = new Binding(card.id, signature, key.address());
-        prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, key.address())
+        binding = new Binding(card.id, signature, address);
+        status = "";
+        prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
+                .putString(DEVICE_NAME, candidate.peer().name())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).apply();
         revision++;
-        app.note("银河自动车锁已绑定", "本地单车小组件与系统已配对钥匙已关联", false);
-        return "绑定完成，选择要试用的自动动作";
+        app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
+        return "钥匙档案已保存，选择要启用的自动动作";
     }
 
     boolean matchesAuthorizedCard(Binding selected) {
@@ -126,7 +183,7 @@ final class GalaxyProximity {
 
     void stop() {
         if (!running()) return;
-        ended(session, "监测已停止");
+        ended(session, "监测已暂停");
         app.stopService(new Intent(app, GalaxyProximityService.class));
     }
 
@@ -140,45 +197,93 @@ final class GalaxyProximity {
 
     static void revokeSavedBinding(SharedPreferences prefs) {
         if (!prefs.contains(CARD)) return;
-        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(UNLOCK).remove(LOCK).apply();
+        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME)
+                .remove(UNLOCK).remove(LOCK).apply();
     }
 
     void ended(long id, String reason) {
         if (!current(id)) return;
         session = 0;
         status = reason;
+        monitoringDetails = "";
         app.galaxyProximityChanged();
     }
 
-    void showStatus(long id, String value) {
-        if (current(id) && !status.equals(value)) {
+    void showStatus(long id, String value, String details) {
+        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details))) {
             status = value;
+            monitoringDetails = details;
             app.changed();
         }
     }
 
-    @SuppressLint("MissingPermission")
-    List<PairedKey> connectedKeys() {
-        List<PairedKey> result = new ArrayList<>();
-        if (!supported() || GalaxyKeyScan.missingPermissions(app).length != 0) return result;
-        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
-        if (manager == null) return result;
-        try {
-            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
-                if (device.getBondState() != BluetoothDevice.BOND_BONDED) continue;
-                String address = device.getAddress();
-                if (!BluetoothAdapter.checkBluetoothAddress(address)) continue;
-                String name = device.getName();
-                String label = name == null || name.trim().isEmpty() ? "未命名的已配对设备" : name;
-                result.add(new PairedKey(address, label + " · 尾号 " + address.substring(address.length() - 5)));
-            }
-        } catch (SecurityException | IllegalStateException unavailable) {
-            result.clear();
-        }
-        return result;
+    KeyCandidate findKeyCandidate() {
+        KeyConnections connections = readKeyConnections();
+        if (connections.state() != KeyConnectionState.READY) return new KeyCandidate(connections.state());
+        List<GalaxyKeyPeer> vehicles = GalaxyKeyPeer.vehicleCandidates(connections.peers());
+        return switch (vehicles.size()) {
+            case 0 -> new KeyCandidate(KeyConnectionState.NO_RECOGNIZED_VEHICLE);
+            case 1 -> new KeyCandidate(KeyConnectionState.READY, vehicles.get(0));
+            default -> new KeyCandidate(KeyConnectionState.MULTIPLE_VEHICLES);
+        };
     }
 
+    @SuppressLint("MissingPermission")
+    private KeyConnections readKeyConnections() {
+        if (!supported()) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
+        if (GalaxyKeyScan.missingPermissions(app).length != 0) {
+            return new KeyConnections(KeyConnectionState.PERMISSION_REQUIRED);
+        }
+        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
+        if (manager == null) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
+        try {
+            BluetoothAdapter adapter = manager.getAdapter();
+            if (adapter == null) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
+            if (!adapter.isEnabled()) return new KeyConnections(KeyConnectionState.BLUETOOTH_OFF);
+            List<BluetoothDevice> connected = new ArrayList<>(manager.getConnectedDevices(BluetoothProfile.GATT));
+            connected.addAll(manager.getConnectedDevices(BluetoothProfile.GATT_SERVER));
+            if (connected.isEmpty()) return new KeyConnections(KeyConnectionState.NO_GATT_CONNECTION);
+            List<GalaxyKeyPeer> peers = new ArrayList<>();
+            for (BluetoothDevice device : connected) {
+                String address = device.getAddress();
+                if (!BluetoothAdapter.checkBluetoothAddress(address)) continue;
+                peers.add(new GalaxyKeyPeer(address, device.getName(), device.getType() == BluetoothDevice.DEVICE_TYPE_LE));
+            }
+            return peers.isEmpty() ? new KeyConnections(KeyConnectionState.NO_USABLE_ADDRESS)
+                    : new KeyConnections(KeyConnectionState.READY, peers);
+        } catch (SecurityException denied) {
+            return new KeyConnections(KeyConnectionState.PERMISSION_REQUIRED);
+        } catch (IllegalStateException unavailable) {
+            return new KeyConnections(KeyConnectionState.UNAVAILABLE);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     boolean hasConnectedKey(String address) {
-        return connectedKeys().stream().anyMatch(key -> key.address().equals(address));
+        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
+        if (manager == null || !BluetoothAdapter.checkBluetoothAddress(address)) return false;
+        try {
+            BluetoothAdapter adapter = manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) return false;
+            BluetoothDevice device = adapter.getRemoteDevice(address);
+            return profileConnected(manager, device, BluetoothProfile.GATT)
+                    || profileConnected(manager, device, BluetoothProfile.GATT_SERVER);
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            return false;
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private static boolean profileConnected(BluetoothManager manager, BluetoothDevice device, int profile) {
+        try {
+            if (manager.getConnectionState(device, profile) == BluetoothProfile.STATE_CONNECTED) return true;
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            // Some devices expose one profile query while rejecting another.
+        }
+        try {
+            return manager.getConnectedDevices(profile).contains(device);
+        } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
+            return false;
+        }
     }
 }

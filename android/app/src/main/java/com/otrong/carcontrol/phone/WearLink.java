@@ -25,6 +25,7 @@ final class WearLink {
     private final Runnable onChange;
     private final WearTransport.DiagnosticSink diagnostics;
     private final Map<ModuleRegistry.Wear, WearTransport> active = new EnumMap<>(ModuleRegistry.Wear.class);
+    private final Map<ModuleRegistry.Wear, Long> generations = new EnumMap<>(ModuleRegistry.Wear.class);
     private final Map<Device, WearTransport.Session> sessions = new HashMap<>();
     private long connectionGeneration;
     private long sessionGeneration;
@@ -75,37 +76,49 @@ final class WearLink {
         if (xiaomi != null) xiaomi.authorize();
     }
 
-    void start() {
-        if (!active.isEmpty()) return;
-        long generation = ++connectionGeneration;
-        // The existing "启动通信" opt-in covers both of the built-in transports.
-        for (ModuleRegistry.Wear entry : ModuleRegistry.Wear.values()) {
-            active.put(entry, entry.open(context, main, (node, data) -> {
-                if (generation != connectionGeneration) return;
-                Device device = new Device(entry, node);
-                WearTransport.Session session = sessions.computeIfAbsent(device,
-                        ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
-                receiver.accept(session, data);
-            }, node -> {
-                if (generation != connectionGeneration) return;
-                WearTransport.Session session = sessions.remove(new Device(entry, node));
-                if (session != null) onDisconnect.accept(session);
-            }, () -> {
-                if (generation == connectionGeneration) refreshStatus();
-            }, diagnostics));
+    void start(ModuleSettings.WearMode mode) {
+        for (ModuleRegistry.Wear entry : List.copyOf(active.keySet())) {
+            if (!mode.transports.contains(entry)) close(entry);
         }
-        vela().setPreferBluetoothWatch(preferBluetoothWatch);
-        for (WearTransport transport : active.values()) transport.connect();
+        for (ModuleRegistry.Wear entry : mode.transports) {
+            if (!active.containsKey(entry)) open(entry);
+        }
         refreshStatus();
     }
 
+    private void open(ModuleRegistry.Wear entry) {
+        long generation = ++connectionGeneration;
+        generations.put(entry, generation);
+        WearTransport transport = entry.open(context, main, (node, data) -> {
+            if (generations.getOrDefault(entry, 0L) != generation) return;
+            Device device = new Device(entry, node);
+            WearTransport.Session session = sessions.computeIfAbsent(device,
+                    ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
+            receiver.accept(session, data);
+        }, node -> {
+            if (generations.getOrDefault(entry, 0L) != generation) return;
+            WearTransport.Session session = sessions.remove(new Device(entry, node));
+            if (session != null) onDisconnect.accept(session);
+        }, () -> {
+            if (generations.getOrDefault(entry, 0L) == generation) refreshStatus();
+        }, diagnostics);
+        active.put(entry, transport);
+        if (transport instanceof XiaomiLink xiaomi) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
+        transport.connect();
+    }
+
+    private void close(ModuleRegistry.Wear entry) {
+        if (entry == ModuleRegistry.Wear.VELA) lastVelaEnvironment = diagnosticSummary();
+        generations.remove(entry);
+        WearTransport transport = active.remove(entry);
+        for (Device device : List.copyOf(sessions.keySet())) {
+            if (device.transport() == entry) onDisconnect.accept(sessions.remove(device));
+        }
+        transport.close();
+    }
+
     void stop() {
-        connectionGeneration++;
-        lastVelaEnvironment = diagnosticSummary();
-        sessions.values().forEach(onDisconnect);
-        sessions.clear();
-        for (WearTransport transport : active.values()) transport.close();
-        active.clear();
+        for (ModuleRegistry.Wear entry : List.copyOf(active.keySet())) close(entry);
         refreshStatus();
     }
 
@@ -142,7 +155,10 @@ final class WearLink {
             prefs.edit().putBoolean(PREF_PREFER_BLUETOOTH_WATCH, nextPrefer).apply();
         }
         if (xiaomi != null) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
-        String combined = combineStatus(x, watch == null ? "" : watch.status(), btConnected, preferBluetoothWatch);
+        String bluetooth = watch == null ? "" : watch.status();
+        String combined = xiaomi == null && watch != null
+                ? (bluetooth.isEmpty() ? "等待手表重连（蓝牙直连）" : bluetooth)
+                : combineStatus(x, bluetooth, btConnected, watch != null && preferBluetoothWatch);
         List<String> devices = new ArrayList<>();
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();

@@ -89,12 +89,23 @@ final class GalaxyProximityPolicy {
 
     void consume() { pending = null; }
 
+    /** A new source must establish its own dwell. Keep the confirmed visit for the same vehicle. */
+    void changeSampleSource() {
+        if (pending != null) visit = pending.direction() == ControlDirection.UNLOCK ? Visit.AWAY : Visit.NEAR;
+        clearSampleWindow();
+    }
+
     private void resetEvidence() {
-        samples.clear();
         lastNearAt = -1;
+        visit = Visit.WAITING;
+        clearSampleWindow();
+    }
+
+    private void clearSampleWindow() {
+        samples.clear();
+        lastSampleAt = -1;
         band = Band.MIDDLE;
         bandCount = 0;
-        visit = Visit.WAITING;
         pending = null;
     }
 }
