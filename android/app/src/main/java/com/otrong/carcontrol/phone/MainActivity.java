@@ -145,7 +145,6 @@ public final class MainActivity extends Activity {
     private TextView mappingStatus;
     private TextView lynkIconStatus;
     private TextView batteryStatus;
-    private TextView wearModeSetting;
     private TextView voiceStatus;
     private Button voiceSetup;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
@@ -615,7 +614,6 @@ public final class MainActivity extends Activity {
 
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
         add(background, buildHideFromRecentsSetting(), 8);
-        wearModeSetting = addSettingsRow(background, "穿戴通信方式", "", () -> chooseWearMode(false));
         batteryStatus = addSettingsRow(background, "省电策略设置", "", this::showBatteryGuide);
         lockGuideStatus = addSettingsRow(background, "应用锁定引导", "", this::showLockGuide);
         return page;
@@ -727,7 +725,6 @@ public final class MainActivity extends Activity {
         launcherIconSetting.setText(LauncherIcons.currentTitle(this, DEFAULT_LAUNCHER_ALIAS));
         PowerManager power = getSystemService(PowerManager.class);
         boolean exempt = power.isIgnoringBatteryOptimizations(getPackageName());
-        wearModeSetting.setText(app.wearMode().label);
         batteryStatus.setText(exempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免");
         hideFromRecentsSwitch.setChecked(app.hideFromRecents());
         updateLockGuideStatus();
@@ -1806,23 +1803,7 @@ public final class MainActivity extends Activity {
             stopService(new Intent(this, BandService.class));
             return;
         }
-        if (!app.hasWearMode() && !app.wearServiceEnabled()) {
-            chooseWearMode(true);
-        } else {
-            requestWearCommunication();
-        }
-    }
-
-    private void chooseWearMode(boolean start) {
-        ModuleSettings.WearMode[] modes = ModuleSettings.WearMode.values();
-        String[] labels = java.util.Arrays.stream(modes).map(mode -> mode.label).toArray(String[]::new);
-        int selected = app.hasWearMode() || app.wearServiceEnabled() ? app.wearMode().ordinal() : -1;
-        dialogs.builder().setTitle("穿戴通信方式").setSingleChoiceItems(labels, selected, (dialog, index) -> {
-            dialog.dismiss();
-            app.setWearMode(modes[index]);
-            updateSettingsSummary();
-            if (start) requestWearCommunication();
-        }).setNegativeButton("取消", null).show();
+        requestWearCommunication();
     }
 
     private void requestWearCommunication() {

@@ -35,17 +35,16 @@ public final class ModuleSettingsTest {
         assertFalse(new ModuleSettings(preferences()).wearEnabled());
     }
 
-    @Test public void wearModePersistsOnlySelectedTransportsAndKeepsLegacyCompatibility() {
-        ModuleSettings settings = new ModuleSettings(preferences());
-        assertFalse(settings.hasWearMode());
-        assertEquals(java.util.List.of(ModuleRegistry.Wear.VELA, ModuleRegistry.Wear.SPP), settings.wearMode().transports);
-        settings.setWearMode(ModuleSettings.WearMode.WATCH);
-        ModuleSettings restored = new ModuleSettings(preferences());
-        assertTrue(restored.hasWearMode());
-        assertEquals(java.util.List.of(ModuleRegistry.Wear.SPP), restored.wearMode().transports);
-        restored.setWearMode(ModuleSettings.WearMode.VELA);
-        assertEquals(java.util.List.of(ModuleRegistry.Wear.VELA), settings.wearMode().transports);
-        assertFalse(settings.wearEnabled());
+    @Test public void removesManualWearModeAndKeepsCommunicationEnabled() {
+        for (String legacyMode : new String[]{"VELA", "WATCH", "BOTH"}) {
+            saved.put("wearCommunicationMode", legacyMode);
+            saved.put("wearServiceEnabled", true);
+
+            ModuleSettings settings = new ModuleSettings(preferences());
+
+            assertFalse(saved.containsKey("wearCommunicationMode"));
+            assertTrue(settings.wearEnabled());
+        }
     }
 
     @Test public void selectingAnotherBrandClearsMiHomeAndUsesThatBrandsOppoConsent() {

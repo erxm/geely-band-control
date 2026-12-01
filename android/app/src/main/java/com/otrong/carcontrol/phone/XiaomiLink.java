@@ -44,6 +44,7 @@ final class XiaomiLink implements WearTransport {
     private final Set<String> permissionNeeded = new HashSet<>();
     private final Set<String> registering = new HashSet<>();
     private final Set<String> checkedWearApp = new HashSet<>();
+    private final Set<String> verifiedWearApps = new HashSet<>();
     private final Runnable poll = this::poll;
     private final Runnable authorizeTimeout = this::onAuthorizeTimeout;
     private final OnServiceConnectionListener serviceListener = new OnServiceConnectionListener() {
@@ -65,6 +66,7 @@ final class XiaomiLink implements WearTransport {
                 listening.clear();
                 registering.clear();
                 checkedWearApp.clear();
+                verifiedWearApps.clear();
                 permissionNeeded.clear();
                 cancelAuthorizationWait();
                 lastPollResult = pollSequence;
@@ -127,6 +129,8 @@ final class XiaomiLink implements WearTransport {
     boolean isAuthorizing() {
         return active && authorizing;
     }
+
+    boolean hasVerifiedWearApp() { return !verifiedWearApps.isEmpty(); }
 
     boolean canAuthorize() {
         return active && !permissionNeeded.isEmpty() && !authorizing;
@@ -272,6 +276,7 @@ final class XiaomiLink implements WearTransport {
         permissionNeeded.clear();
         registering.clear();
         checkedWearApp.clear();
+        verifiedWearApps.clear();
         messages = null;
         nodes = null;
         auth = null;
@@ -393,12 +398,14 @@ final class XiaomiLink implements WearTransport {
         permissionNeeded.retainAll(current);
         registering.retainAll(current);
         checkedWearApp.retainAll(current);
+        boolean verifiedAppsChanged = verifiedWearApps.retainAll(current);
         // A connected SDK does not expose a node-connect event. Keep discovery prompt
         // even when the last device has gone offline.
         idlePollMs = NODE_POLL_MS;
         schedulePoll(NODE_POLL_MS);
         devices.sort(String::compareTo);
         updateConnectedDevices(devices);
+        if (verifiedAppsChanged) onChange.run();
         if (current.isEmpty()) {
             lastNodeSignature = "";
             if (!emptyNodesLogged) {
@@ -484,6 +491,7 @@ final class XiaomiLink implements WearTransport {
                     .addOnSuccessListener(installed -> main.post(() -> {
                         if (!active || generation != requestGeneration || !connected.contains(id)) return;
                         if (Boolean.TRUE.equals(installed)) {
+                            if (verifiedWearApps.add(id)) onChange.run();
                             diagnostics.log("穿戴端应用已就绪", "手表/手环已安装腕上车控 RPK", false);
                         } else {
                             diagnostics.log("穿戴端未检测到腕上车控",
