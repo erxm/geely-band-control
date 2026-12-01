@@ -213,15 +213,9 @@ final class CarProximityEngine {
         transitions.clear();
     }
 
-    String appendUnlockDetails(String baseStatus) {
-        if (upcoming == null) return baseStatus;
-        GalaxyUnlockProfiles.Choice effective = unlockPolicy.visit() == GalaxyProximityPolicy.Visit.WAITING
+    GalaxyUnlockProfiles.Choice effectiveUnlockProfile() {
+        return upcoming == null || unlockPolicy.visit() == GalaxyProximityPolicy.Visit.WAITING
                 ? upcoming : unlockPolicy.sensitivity();
-        String status = baseStatus + "\n解锁方案 · " + effective.name() + " · " + effective.dbm() + " dBm";
-        if (!effective.equals(upcoming)) {
-            status += "\n下次方案 · " + upcoming.name() + " · " + upcoming.dbm() + " dBm";
-        }
-        return status;
     }
 
     private void clearRefreshState() {

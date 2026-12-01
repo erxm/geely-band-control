@@ -26,6 +26,15 @@ final class GalaxyProximity {
 
     record Binding(int cardId, String cardSignature, String address) {}
 
+    enum ScanState {
+        STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"),
+        BALANCED("平衡扫描"), FAST("快速扫描");
+
+        final String label;
+
+        ScanState(String label) { this.label = label; }
+    }
+
     enum KeyConnectionState {
         READY(""),
         PERMISSION_REQUIRED("请授予附近设备权限后重新检测。"),
@@ -61,7 +70,8 @@ final class GalaxyProximity {
     private long session;
     private long revision;
     private String status = "";
-    private boolean scanPaused;
+    private ScanState scanState = ScanState.STOPPED;
+    private String matchingProfile = "";
     private Runnable monitoringObserver;
     private String monitoringDetails = "";
     private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
@@ -91,8 +101,13 @@ final class GalaxyProximity {
     boolean current(long id) { return id != 0 && session == id; }
     long revision() { return revision; }
     String status() { return status; }
-    boolean scanPaused() { return scanPaused; }
-    String monitoringDetails() { return monitoringDetails; }
+    ScanState scanState() { return scanState; }
+    String monitoringSummary() {
+        String text = status;
+        if (!matchingProfile.isEmpty()) text += "\n当前匹配方案 · " + matchingProfile;
+        if (!monitoringDetails.isEmpty()) text += "\n" + monitoringDetails;
+        return text;
+    }
     List<CarProximityEngine.TransitionEntry> recentTransitions() { return recentTransitions; }
 
     void updateTransitions(long id, List<CarProximityEngine.TransitionEntry> transitions) {
@@ -191,6 +206,7 @@ final class GalaxyProximity {
             activity.startForegroundService(new Intent(activity, GalaxyProximityService.class)
                     .putExtra(GalaxyProximityService.SESSION, session));
             status = "正在启动监测";
+            scanState = ScanState.STARTING;
             app.galaxyProximityChanged();
             return status;
         } catch (RuntimeException unavailable) {
@@ -223,16 +239,19 @@ final class GalaxyProximity {
         if (!current(id)) return;
         session = 0;
         status = reason;
-        scanPaused = false;
+        scanState = ScanState.STOPPED;
+        matchingProfile = "";
         monitoringDetails = "";
         app.galaxyProximityChanged();
     }
 
-    void showStatus(long id, String value, String details, boolean paused) {
-        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details) || scanPaused != paused)) {
+    void showStatus(long id, String value, String details, ScanState scan, String profile) {
+        if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details)
+                || scanState != scan || !matchingProfile.equals(profile))) {
             status = value;
             monitoringDetails = details;
-            scanPaused = paused;
+            scanState = scan;
+            matchingProfile = profile;
             app.changed();
         }
     }
