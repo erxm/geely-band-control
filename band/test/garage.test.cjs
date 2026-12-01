@@ -112,7 +112,7 @@ test('square single screen renders the larger car, number-only range and every m
     getInfo({ success }) { success({ screenWidth: 400, screenHeight: 400, screenShape: 'rect' }) }
   }
   const link = start(fixture)
-  const square = () => shellElements(link, 'squareSingleShell')
+  const square = () => shellElements(link, 'flatSingleShell')
   const theme = { themeId: 'coast', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
   const status = { vehicleName: '银河星耀 8',
     vehicle: { totalKm: 682, electricKm: 114, fuelKm: 568, electricPercent: 72, fuelPercent: 63,
@@ -157,6 +157,53 @@ test('square single screen renders the larger car, number-only range and every m
     node.text === '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）'))
   link.page.closeSettings()
   assert.ok(square().length > 0)
+})
+
+test('non-square rectangular single screens use the flat dashboard and preserve mapped slot order', () => {
+  for (const height of [396, 480]) {
+    const fixture = hapticsFixture(new Map([['rect-two-page', 'off']]))
+    fixture.native['@app-module/system.device'] = {
+      getInfo({ success }) { success({ screenWidth: 336, screenHeight: height, screenShape: 'rect' }) }
+    }
+    const link = start(fixture)
+    assert.equal(link.page.layoutProfile, 'rect')
+    assert.equal(link.page.showFlatSingle, true)
+    assert.equal(link.page.flatSingleTall, height === 480)
+    const home = () => shellElements(link, 'flatSingleShell')
+    assert.equal(home().find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
+    assert.ok(home().some(node => node.classes.includes('flat-hero-rect')))
+
+    const theme = { themeId: 'coast', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+    link.hello({ features: ['confirm', 'cancel', 'refresh', 'theme_v1'], theme })
+    for (const mapped of [
+      ['lock', 'find', 'climate', 'trunk'],
+      ['lock', 'find', 'climate']
+    ]) {
+      const fixtureStatus = { mapped, available: mapped, theme,
+        controlDirections: { lock: 'unlock', climate: 'open' },
+        vehicle: { totalKm: 698, electricPercent: 49, fuelKm: 656, fuelPercent: 68, motion: '已驻车' } }
+      if (!link.page.pending) link.page.syncStatus()
+      link.reply(fixtureStatus)
+      const nodes = home()
+      assert.ok(nodes.some(node => node.text === '698'))
+      assert.ok(nodes.some(node => node.text === '49%'))
+      assert.ok(nodes.some(node => node.text === '656\u00a0km'))
+      assert.ok(nodes.every(node => !['油', '电', '总续航', '总里程'].includes(node.text)))
+      const tiles = nodes.filter(node => node.classes.includes('square-tile'))
+      assert.equal(tiles.length, mapped.length)
+      assert.equal(tiles.filter(node => node.classes.includes('square-tile-trio')).length, mapped.length === 3 ? 3 : 0)
+      assert.equal(nodes.filter(node => node.classes.includes('square-row')).length, mapped.length === 3 ? 1 : 2)
+      for (const [index, tile] of tiles.entries()) {
+        tile.events.click({})
+        assert.equal(link.sent.at(-1).data.type, 'prepare')
+        assert.equal(link.sent.at(-1).data.action, mapped[index])
+        link.reply(fixtureStatus)
+      }
+    }
+    link.page.changeRectTwoPage({ checked: true })
+    assert.equal(link.page.useTwoPageShell, true)
+    assert.equal(link.page.showFlatSingle, false)
+  }
 })
 
 function roundSingleFixture() {
@@ -1726,9 +1773,9 @@ test('crown focus follows homeLayoutReady, settings, confirmation, and two-page 
   rect.page.homeLayoutReady = false
   rect.page.rectTwoPageLoaded = true
   rect.page.updateHomeLayoutReady()
-  assert.deepEqual(focused, [['homeScroll', true]])
+  assert.deepEqual(focused, [['flatSingleShell', true]])
   rect.advance(60)
-  assert.deepEqual(focused, [['homeScroll', true], ['homeScroll', true]])
+  assert.deepEqual(focused, [['flatSingleShell', true], ['flatSingleShell', true]])
 
   focused.length = 0
   rect.page.openSettings()

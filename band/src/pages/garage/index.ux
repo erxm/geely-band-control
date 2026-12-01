@@ -4,7 +4,7 @@
       <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
     <div class="home-layout-pending" if="{{ !homeLayoutReady && !showRoundSingle }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
-    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell }}">
+    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -152,7 +152,9 @@
         </div>
       </div>
     </div>
-    <div id="squareSingleShell" class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) }}" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && layoutProfile === 'square' }}">
+    <div id="flatSingleShell"
+         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
+         focusable="true" if="{{ showFlatSingle }}">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
@@ -169,8 +171,8 @@
           <image class="square-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
         </div>
       </div>
-      <stack class="square-hero">
-        <image class="square-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
+      <stack class="{{ 'square-hero' + (layoutProfile === 'rect' ? ' flat-hero-rect' : '') }}">
+        <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" src="{{ displayCarImage }}" @error="onCarImageError"></image>
         <div class="square-motion" if="{{ motion && motion !== '等待车况' }}">
           <image class="square-icon square-motion-icon" if="{{ motion === '已驻车' }}" src="{{ themeIconPath + 'parking-status.png' }}"></image>
           <text class="{{ 'square-status' + themeMuted }}">{{ motion === '已驻车' ? '驻车' : motion }}</text>
@@ -194,9 +196,9 @@
         </div>
       </div>
       <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}"></div>
-      <div class="square-grid">
+      <div class="{{ 'square-grid' + (layoutProfile === 'rect' ? ' flat-grid-rect' : '') + (flatSingleTall ? ' flat-grid-tall' : '') }}">
         <div class="{{ 'square-row' + (rowIndex > 0 ? ' square-row-lower' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'square-tile' + (row.tiles.length === 3 ? ' square-tile-trio' : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isAvailable && ($item.id === 'lock' || $item.isActive) ? (themeDay ? ' square-key-day' : ' square-key') : '') }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (row.tiles.length === 3 ? (flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isAvailable && ($item.id === 'lock' || $item.isActive) ? (themeDay ? ' square-key-day' : ' square-key') : '') }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 ? ' square-tile-copy-trio' : '') }}">
               <text class="{{ 'square-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
@@ -2351,6 +2353,39 @@ export default createGaragePage({ lite: false })
   font-size: 13px;
   text-align: center;
   lines: 3;
+}
+.flat-shell-rect {
+  padding-bottom: 12px;
+}
+.flat-shell-tall {
+  padding-top: 18px;
+  padding-bottom: 20px;
+  justify-content: space-between;
+}
+.flat-hero-rect {
+  flex-grow: 1;
+  max-height: 184px;
+}
+.flat-car-rect {
+  top: 0;
+  height: 131px;
+}
+.flat-car-tall {
+  top: 29px;
+  height: 154px;
+}
+.flat-grid-rect {
+  min-height: 103px;
+  justify-content: center;
+}
+.flat-grid-tall {
+  min-height: 129px;
+}
+.flat-tile-tall {
+  height: 61px;
+}
+.flat-trio-tall {
+  height: 129px;
 }
 .theme-ink-day {
   color: #152c3c;

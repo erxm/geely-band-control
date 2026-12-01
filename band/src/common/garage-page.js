@@ -292,6 +292,7 @@ export function createGaragePage(options = {}) {
     layoutProfile: INITIAL_LAYOUT,
     ui: layoutClasses(INITIAL_LAYOUT),
     watchHomeSize: 'standard',
+    shortRect: false,
     watchHomeUi: watchHomeClasses('standard', INITIAL_LAYOUT),
     watchControlsUi: watchControlsClasses(INITIAL_LAYOUT),
     watchPage: 0,
@@ -365,6 +366,13 @@ export function createGaragePage(options = {}) {
     useTwoPageShell() {
       return this.isTwoPageShell()
     },
+    showFlatSingle() {
+      return !LITE && this.homeLayoutReady && !this.settingsOpen && !this.useTwoPageShell
+        && (this.layoutProfile === 'square' || this.layoutProfile === 'rect')
+    },
+    flatSingleTall() {
+      return this.layoutProfile === 'rect' && !this.shortRect
+    },
     showRoundSingle() {
       return this.layoutProfile === 'circle' && !this.circleTwoPage && !this.settingsOpen
     },
@@ -384,6 +392,15 @@ export function createGaragePage(options = {}) {
     },
     singleControlRows() {
       if (this.compatibilityNotice) return []
+      if (this.layoutProfile === 'rect') {
+        const tiles = this.displayRows.map(row => row.first)
+        const columns = tiles.length === 3 ? 3 : 2
+        const rows = []
+        for (let index = 0; index < tiles.length; index += columns) {
+          rows.push({ id: tiles[index].id, tiles: tiles.slice(index, index + columns) })
+        }
+        return rows
+      }
       return this.displayRows.map(row => ({
         id: row.id,
         tiles: [row.first, row.second, row.third].filter(tile => tile && tile.id)
@@ -740,7 +757,7 @@ export function createGaragePage(options = {}) {
         : this.showRoundSingle ? 'circleSingleShell'
           : !this.homeLayoutReady || LITE ? ''
             : this.isTwoPageShell() ? 'watchSwiper'
-              : this.layoutProfile === 'square' ? 'squareSingleShell' : 'homeScroll'
+              : this.showFlatSingle ? 'flatSingleShell' : 'homeScroll'
     clearTimeout(this.focusTimer)
     this.focusTimer = null
     if (!targetId) return

@@ -18,8 +18,8 @@ android {
         applicationId 'com.otrong.carcontrol.watch'
         minSdk 28
         targetSdk 35
-        versionCode 78
-        versionName '0.4.17'
+        versionCode 79
+        versionName '0.4.18'
     }
 
     signingConfigs {
