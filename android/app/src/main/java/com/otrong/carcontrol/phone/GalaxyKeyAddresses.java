@@ -1,0 +1,36 @@
+package com.otrong.carcontrol.phone;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Recent verified addresses scoped to one vehicle card, most recent first. */
+final class GalaxyKeyAddresses {
+    private static final int LIMIT = 4;
+    private static final Pattern ADDRESS = Pattern.compile("[0-9A-F]{2}(:[0-9A-F]{2}){5}");
+    private final List<String> confirmed;
+
+    GalaxyKeyAddresses(String active, String saved) {
+        List<String> addresses = new ArrayList<>(LIMIT);
+        add(addresses, active);
+        for (String address : saved.split(",")) {
+            if (addresses.size() == LIMIT) break;
+            add(addresses, address);
+        }
+        confirmed = List.copyOf(addresses);
+    }
+
+    private static void add(List<String> addresses, String address) {
+        String normalized = address.toUpperCase(Locale.ROOT);
+        if (ADDRESS.matcher(normalized).matches() && !addresses.contains(normalized)) addresses.add(normalized);
+    }
+
+    boolean canRestore(GalaxyKeyPeer live, String savedName, boolean officialConfirmsAddress) {
+        if (GalaxyKeyPeer.namesConflict(savedName, live.name())) return false;
+        return confirmed.contains(live.address()) || officialConfirmsAddress && live.hasVehicleSuffix()
+                && live.name().equalsIgnoreCase(savedName);
+    }
+
+    String encode() { return String.join(",", confirmed); }
+}

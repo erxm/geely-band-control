@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Notification;
 import android.app.PendingIntent;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -38,7 +39,12 @@ final class GalaxyKeyNotifications {
         }
     }
 
-    record KeyNotice(Button unlock, Button lock, boolean ready) {
+    record KeyNotice(Button unlock, Button lock, boolean ready, String deviceAddress, long postedAt) {
+        boolean identifies(String address, long now) {
+            return ready && !deviceAddress.isEmpty() && deviceAddress.equalsIgnoreCase(address)
+                    && postedAt > 0 && now >= postedAt && now - postedAt <= 30_000L;
+        }
+
         Button button(ControlDirection direction) {
             if (!ready || unlock != null && lock != null && unlock.intent() != null
                     && unlock.intent().equals(lock.intent())) return null;
@@ -90,8 +96,11 @@ final class GalaxyKeyNotifications {
                 }
             }
             boolean ready = fields.ready && !fields.disconnected;
+            // Some notifications carry only a status label. Only an explicit device identifies the peer.
+            Object device = notification.extras == null ? null : notification.extras.getParcelable(BluetoothDevice.EXTRA_DEVICE);
             notices.put(posted.getKey(), new KeyNotice(fields.choose(ControlDirection.UNLOCK, actions),
-                    fields.choose(ControlDirection.LOCK, actions), ready));
+                    fields.choose(ControlDirection.LOCK, actions), ready,
+                    device instanceof BluetoothDevice peer ? peer.getAddress() : "", posted.getPostTime()));
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
             // A missing, replaced or incompatible official app cannot supply a control.
         }
@@ -118,6 +127,11 @@ final class GalaxyKeyNotifications {
     boolean ready() {
         KeyNotice notice = singleNotice();
         return notice != null && notice.ready();
+    }
+
+    boolean identifies(String address, long now) {
+        KeyNotice notice = singleNotice();
+        return notice != null && notice.identifies(address, now);
     }
 
     String status() {

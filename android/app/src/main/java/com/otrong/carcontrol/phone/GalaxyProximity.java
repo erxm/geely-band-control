@@ -12,6 +12,7 @@ import android.os.Build;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** Owner-confirmed card and vehicle address for the single-car trial, with no automatic restarts. */
 final class GalaxyProximity {
@@ -19,6 +20,7 @@ final class GalaxyProximity {
     private static final String SIGNATURE = "galaxyProximity.signature";
     private static final String DEVICE = "galaxyProximity.device";
     private static final String DEVICE_NAME = "galaxyProximity.deviceName";
+    private static final String CONFIRMED_ADDRESSES = "galaxyProximity.confirmedAddresses";
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
     private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
@@ -58,15 +60,19 @@ final class GalaxyProximity {
         KeyCandidate(KeyConnectionState state) { this(state, null); }
     }
 
-    private record KeyConnections(KeyConnectionState state, List<GalaxyKeyPeer> peers) {
+    record KeyConnections(KeyConnectionState state, List<GalaxyKeyPeer> peers) {
         KeyConnections(KeyConnectionState state) { this(state, List.of()); }
+
+        boolean includes(String address) { return peers.stream().anyMatch(peer -> peer.address().equals(address)); }
     }
 
     private final GarageApp app;
     private final SharedPreferences prefs;
+    private final Supplier<KeyConnections> connections;
     private final CarTransport transport = new BleCarTransport();
     private GalaxyUnlockProfiles unlockProfiles;
     private Binding binding;
+    private GalaxyKeyAddresses addresses;
     private long session;
     private long revision;
     private String status = "";
@@ -77,13 +83,19 @@ final class GalaxyProximity {
     private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
 
     GalaxyProximity(GarageApp app, SharedPreferences prefs) {
+        this(app, prefs, () -> readKeyConnections(app));
+    }
+
+    GalaxyProximity(GarageApp app, SharedPreferences prefs, Supplier<KeyConnections> connections) {
         this.app = app;
         this.prefs = prefs;
+        this.connections = connections;
         int cardId = prefs.getInt(CARD, -1);
         String signature = prefs.getString(SIGNATURE, "");
         String address = prefs.getString(DEVICE, "");
         if (cardId >= 0 && !signature.isEmpty() && BluetoothAdapter.checkBluetoothAddress(address)) {
             binding = new Binding(cardId, signature, address);
+            addresses = new GalaxyKeyAddresses(address, prefs.getString(CONFIRMED_ADDRESSES, ""));
         }
     }
 
@@ -142,7 +154,103 @@ final class GalaxyProximity {
     boolean hasUniqueConnectedVehicle(Binding selected) {
         if (!matchesAuthorizedCard(selected)) return false;
         GalaxyKeyPeer peer = findKeyCandidate().peer();
-        return peer != null && selected.address().equals(peer.address());
+        return peer != null && selected.address().equals(peer.address()) && !conflictsWithBoundName(peer.name());
+    }
+
+    private String savedDeviceName() { return prefs.getString(DEVICE_NAME, ""); }
+
+    boolean conflictsWithBoundName(String name) { return name != null && GalaxyKeyPeer.namesConflict(savedDeviceName(), name); }
+
+    boolean hasConflictingVehicle(Binding selected, boolean rangingOnOriginalBond) {
+        KeyCandidate live = findKeyCandidate();
+        return switch (live.state()) {
+            case READY -> conflictsWithBoundName(live.peer().name())
+                    || !rangingOnOriginalBond && !selected.address().equals(live.peer().address());
+            case MULTIPLE_VEHICLES, PERMISSION_REQUIRED, BLUETOOTH_OFF, UNAVAILABLE -> true;
+            default -> false;
+        };
+    }
+
+    boolean canUpdateAddress(Binding previous, GalaxyKeyPeer peer) {
+        return matchesCardSignature(previous) && !conflictsWithBoundName(peer.name());
+    }
+
+    /** A new GATT address is only a candidate until the owner confirms the current vehicle on screen. */
+    String confirmAddress(Binding reviewed, GalaxyKeyPeer reviewedPeer) {
+        if (!app.phoneVisible() || !canUpdateAddress(reviewed, reviewedPeer)) return "车辆档案已变化，请重新核对";
+        KeyConnections snapshot = connections.get();
+        KeyCandidate live = candidate(snapshot);
+        if (live.peer() == null) return live.state().detail;
+        if (!reviewedPeer.equals(live.peer())) return "车机连接已变化，请重新核对";
+        if (!reviewed.address().equals(live.peer().address()) && (snapshot.includes(reviewed.address()) || hasConnectedKey(reviewed.address()))) {
+            return "原车机仍在线，请只连接要核对的车辆";
+        }
+        if (reviewed.address().equals(live.peer().address())) return "当前连接与已绑定的车机地址一致";
+        activateAddress(live.peer());
+        recheckMonitoring();
+        return "已更新同车地址，继续使用原有自动动作和方案";
+    }
+
+    record AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck) {
+        AddressCheck(String detail) { this(detail, GalaxyKeyAcl.GattState.UNKNOWN); }
+        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink) { this(detail, boundLink, ""); }
+    }
+
+    /** Called only while ranging is eligible. Discovery alone cannot change the active address. */
+    AddressCheck checkConnectedAddress(Binding selected) {
+        KeyConnections snapshot = connections.get();
+        if (snapshot.state() == KeyConnectionState.NO_GATT_CONNECTION) {
+            return new AddressCheck("等待绑定车机重新连接", GalaxyKeyAcl.GattState.ABSENT);
+        }
+        if (snapshot.state() != KeyConnectionState.READY) return new AddressCheck(snapshot.state().detail);
+        KeyCandidate live = candidate(snapshot);
+        if (live.state() == KeyConnectionState.MULTIPLE_VEHICLES) return new AddressCheck("检测到多个车机连接，等待唯一的本车连接");
+        GalaxyKeyPeer peer = live.peer();
+        if (snapshot.includes(selected.address())) {
+            if (peer != null && (!selected.address().equals(peer.address()) || conflictsWithBoundName(peer.name()))) {
+                return new AddressCheck("连接信息与档案不符，请核对车辆");
+            }
+            return new AddressCheck("绑定地址在线", GalaxyKeyAcl.GattState.PRESENT);
+        }
+        if (peer == null) return new AddressCheck("等待绑定车机连接", GalaxyKeyAcl.GattState.ABSENT);
+        if (conflictsWithBoundName(peer.name())) return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
+        boolean officialConfirmsAddress = prefersNotification() && app.voiceListenerConnected()
+                && app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis());
+        if (!addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress)) {
+            if (hasSystemBond(selected.address())) {
+                return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address());
+            }
+            return new AddressCheck("发现新连接「" + peer.label() + "」，请在钥匙设置中核对车机", GalaxyKeyAcl.GattState.ABSENT);
+        }
+        if (!matchesCardSignature(selected)) return new AddressCheck("车辆卡片已变化，请重新核对绑定");
+        if (hasConnectedKey(selected.address())) return new AddressCheck("原车机仍在线，等待唯一的本车连接");
+        activateAddress(peer);
+        return new AddressCheck("已切换到核实的同车地址", GalaxyKeyAcl.GattState.PRESENT);
+    }
+
+    @SuppressLint("MissingPermission")
+    private boolean hasSystemBond(String address) {
+        // Android 16 exposes a protected, peer-specific encryption change event for verifying the original bond.
+        if (Build.VERSION.SDK_INT < 36) return false;
+        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null) return false;
+        try {
+            return adapter.getRemoteDevice(address).getBondState() == BluetoothDevice.BOND_BONDED;
+        } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
+            return false;
+        }
+    }
+
+    private void activateAddress(GalaxyKeyPeer peer) {
+        addresses = new GalaxyKeyAddresses(peer.address(), addresses.encode());
+        binding = new Binding(binding.cardId(), binding.cardSignature(), peer.address());
+        SharedPreferences.Editor edit = prefs.edit().putString(DEVICE, peer.address())
+                .putString(CONFIRMED_ADDRESSES, addresses.encode());
+        if (peer.hasVehicleSuffix() || savedDeviceName().isEmpty()) edit.putString(DEVICE_NAME, peer.name());
+        edit.apply();
+        revision++;
+        app.note("银河车机地址已更新", "已切换同车地址，重新开始测距", false);
     }
 
     void setEnabled(ControlDirection direction, boolean value) {
@@ -163,7 +271,7 @@ final class GalaxyProximity {
 
     void onOtherLockAction() { revision++; }
 
-    String bind(String reviewedAddress, int reviewedCardId, String reviewedSignature) {
+    String bind(GalaxyKeyPeer reviewedPeer, int reviewedCardId, String reviewedSignature) {
         if (!app.phoneVisible() || app.brand != BrandConfig.GALAXY || !app.isArmed()) {
             return "请在手机确认目标车辆并开启允许车控";
         }
@@ -174,12 +282,13 @@ final class GalaxyProximity {
         KeyCandidate candidate = findKeyCandidate();
         if (candidate.peer() == null) return candidate.state().detail;
         String address = candidate.peer().address();
-        if (!address.equals(reviewedAddress)) return "车机连接已变化，请重新核对绑定";
+        if (!reviewedPeer.equals(candidate.peer())) return "车机连接已变化，请重新核对绑定";
         stop();
         binding = new Binding(card.id, signature, address);
+        addresses = new GalaxyKeyAddresses(address, "");
         status = "";
         prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
-                .putString(DEVICE_NAME, candidate.peer().name())
+                .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).apply();
         revision++;
         app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
@@ -225,13 +334,14 @@ final class GalaxyProximity {
         stop();
         if (binding == null) return;
         binding = null;
+        addresses = null;
         revision++;
         revokeSavedBinding(prefs);
     }
 
     static void revokeSavedBinding(SharedPreferences prefs) {
         if (!prefs.contains(CARD)) return;
-        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME)
+        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES)
                 .remove(UNLOCK).remove(LOCK).apply();
     }
 
@@ -257,7 +367,10 @@ final class GalaxyProximity {
     }
 
     KeyCandidate findKeyCandidate() {
-        KeyConnections connections = readKeyConnections();
+        return candidate(connections.get());
+    }
+
+    private static KeyCandidate candidate(KeyConnections connections) {
         if (connections.state() != KeyConnectionState.READY) return new KeyCandidate(connections.state());
         List<GalaxyKeyPeer> vehicles = GalaxyKeyPeer.vehicleCandidates(connections.peers());
         return switch (vehicles.size()) {
@@ -268,7 +381,7 @@ final class GalaxyProximity {
     }
 
     @SuppressLint("MissingPermission")
-    private KeyConnections readKeyConnections() {
+    private static KeyConnections readKeyConnections(GarageApp app) {
         if (!supported()) return new KeyConnections(KeyConnectionState.UNAVAILABLE);
         if (GalaxyKeyScan.missingPermissions(app).length != 0) {
             return new KeyConnections(KeyConnectionState.PERMISSION_REQUIRED);

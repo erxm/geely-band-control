@@ -1731,7 +1731,7 @@ public final class MainActivity extends Activity {
                             updateGalaxyNotificationAccess((AlertDialog) dialog, proximity);
                         })
                 .setNeutralButton("通知授权", (dialog, which) -> openNotificationAccess())
-                .setPositiveButton(bound ? "重新绑定" : "解锁方案", (dialog, which) -> {
+                .setPositiveButton(bound ? "核对车机" : "解锁方案", (dialog, which) -> {
                     dialog.dismiss();
                     if (bound) chooseGalaxyProximityKey(proximity);
                     else showUnlockProfiles(proximity);
@@ -1835,13 +1835,35 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmGalaxyKeyBinding(GalaxyKeyBindingReview review, GalaxyKeyPeer key) {
+        GalaxyProximity proximity = review.proximity();
+        if (proximity.canUpdateAddress(review.previousBinding(), key)) {
+            boolean changed = !review.previousBinding().address().equals(key.address());
+            String message = changed
+                    ? "已保存：" + proximity.savedKeyLabel() + "\n当前连接：" + key.label()
+                            + "\n\n请核对当前连接是否属于小组件中的这辆车。确认同车后会保留已有开关和解锁方案。"
+                    : "当前连接「" + key.label() + "」与已保存的车机地址一致。";
+            AlertDialog.Builder check = dialogs.builder().setTitle(changed ? "核对新的车机地址" : "车机地址一致")
+                    .setMessage(message).setNegativeButton("返回", null)
+                    .setNeutralButton("更换车辆", (dialog, which) -> confirmNewGalaxyKeyBinding(review, key));
+            if (changed) check.setPositiveButton("确认同车", (dialog, which) -> {
+                String result = isCurrentGalaxyKeyReview(review) ? proximity.confirmAddress(review.previousBinding(), key)
+                        : "车辆卡片或授权已变化，请重新核对";
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+            });
+            check.show();
+            return;
+        }
+        confirmNewGalaxyKeyBinding(review, key);
+    }
+
+    private void confirmNewGalaxyKeyBinding(GalaxyKeyBindingReview review, GalaxyKeyPeer key) {
         dialogs.builder().setTitle("确认是同一辆车")
                 .setMessage("请确认「" + key.label() + "」对应当前银河小组件里的车辆。"
                         + "无法确认设备归属时请取消。试测期间请保持当前账号下的单车配置。"
-                        + (review.previousBinding() != null ? "重新绑定后需要重新开启自动动作。" : ""))
+                        + (review.previousBinding() != null ? "更换车辆后清除原车地址，并关闭两个自动动作。" : ""))
                 .setNegativeButton("取消", null).setPositiveButton("确认绑定", (dialog, which) -> {
                     if (isCurrentGalaxyKeyReview(review)) {
-                        Toast.makeText(this, review.proximity().bind(key.address(), review.cardId(), review.signature()),
+                        Toast.makeText(this, review.proximity().bind(key, review.cardId(), review.signature()),
                                 Toast.LENGTH_LONG).show();
                     } else {
                         toast("车辆卡片或授权已变化，请重新核对绑定");

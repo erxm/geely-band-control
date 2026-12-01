@@ -33,11 +33,22 @@ public final class GalaxyKeyNotificationsTest {
     @Test public void usesOnlyTheRequestedDirectionOnAReadyNotice() {
         var unlock = new GalaxyKeyNotifications.Button(null, null);
         var lock = new GalaxyKeyNotifications.Button(null, null);
-        var ready = new GalaxyKeyNotifications.KeyNotice(unlock, lock, true);
+        var ready = new GalaxyKeyNotifications.KeyNotice(unlock, lock, true, "", 1000);
         assertSame(unlock, ready.button(ControlDirection.UNLOCK));
         assertSame(lock, ready.button(ControlDirection.LOCK));
-        assertNull(new GalaxyKeyNotifications.KeyNotice(null, lock, true).button(ControlDirection.UNLOCK));
-        assertNull(new GalaxyKeyNotifications.KeyNotice(unlock, lock, false).button(ControlDirection.UNLOCK));
+        assertNull(new GalaxyKeyNotifications.KeyNotice(null, lock, true, "", 1000).button(ControlDirection.UNLOCK));
+        assertNull(new GalaxyKeyNotifications.KeyNotice(unlock, lock, false, "", 1000).button(ControlDirection.UNLOCK));
+    }
+
+    @Test public void onlyFreshConnectedNoticesWithTheExactDeviceCanIdentifyAPeer() {
+        String address = "02:00:00:00:12:AB";
+        var ready = new GalaxyKeyNotifications.KeyNotice(null, null, true, address, 1_000);
+        assertTrue(ready.identifies(address, 2_000));
+        assertFalse(ready.identifies(address, 31_001));
+        assertFalse(ready.identifies(address, 999));
+        assertFalse(ready.identifies("02:00:00:00:12:CD", 2_000));
+        assertFalse(new GalaxyKeyNotifications.KeyNotice(null, null, false, address, 1_000).identifies(address, 2_000));
+        assertFalse(new GalaxyKeyNotifications.KeyNotice(null, null, true, "", 1_000).identifies(address, 2_000));
     }
 
     @Test public void conflictingResourceAndLabelCannotSupplyADirection() {
