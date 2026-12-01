@@ -99,6 +99,20 @@ function startLite(options = {}) {
   return { page, sent, stored, pulses, advance, receive, hello, reply }
 }
 
+test('Lite waits for vehicle data and accepts a zero reading after retry', () => {
+  const link = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })
+  assert.equal(link.page.homePhase, 'loading')
+  link.hello()
+  assert.equal(link.page.homePhase, 'loading')
+  link.reply({ vehicle: { motion: '状态未知' } })
+  assert.equal(link.page.homePhase, 'unavailable')
+  link.page.retryVehicle()
+  assert.equal(link.page.homePhase, 'loading')
+  assert.equal(link.sent.at(-1).data.type, 'refresh')
+  link.reply({ vehicle: { electricPercent: 0 } })
+  assert.equal(link.page.homePhase, 'ready')
+})
+
 test('Lite acknowledges the applied palette without requesting theme images', () => {
   const link = startLite()
   const token = '00000000-0000-0000-0000-000000000001'

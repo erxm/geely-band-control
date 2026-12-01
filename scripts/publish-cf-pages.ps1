@@ -64,10 +64,11 @@ function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
 
 $companionNames = @('pocket-car-control.apk','wrist-car-control-watch.apk','wrist-car-control.rpk','wrist-car-control-lite.rpk')
 $assets = @(Copy-VerifiedRelease $tag $companionNames)
-$iconLink = ''
-if ('vela-icon-variants.zip' -in $assets.name) {
-    $iconLink = "<li><a href=`"./$tag/vela-icon-variants.zip`">Vela 可选桌面图标</a></li>"
-    $assets = @($assets | Where-Object { $_.name -ne 'vela-icon-variants.zip' })
+$iconAsset = 'vela-icon-variants.zip'
+$iconTags = @{}
+if ($iconAsset -in $assets.name) {
+    $iconTags[$tag] = $true
+    $assets = @($assets | Where-Object { $_.name -ne $iconAsset })
 }
 if ($InstallerTag -eq $tag) {
     $installerAssets = @($assets | Where-Object { $_.name -eq $installerName })
@@ -87,6 +88,9 @@ foreach ($archiveTag in ($ArchiveTags | Select-Object -Unique)) {
     }
     $archivedAssets = @(Copy-VerifiedRelease $archiveTag $required)
     if ($archiveTag -match '^(phone|wear)-') {
+        if ($archiveTag.StartsWith('wear-') -and $iconAsset -in $archivedAssets.name) {
+            $iconTags[$archiveTag] = $true
+        }
         $targetNames = if ($archiveTag.StartsWith('phone-')) { $companionNames[0] } else { $companionNames[1..3] }
         $channelAssets = @($archivedAssets | Where-Object { $_.name -in $targetNames })
         if ($channelAssets.Count -eq 0) { throw "No compatible packages in $archiveTag" }
@@ -142,6 +146,13 @@ foreach ($entry in $byVersion) {
         }
     }
 }
+$iconLink = ''
+$velaTag = $shownAssets[$companionNames[2]].tag
+if ($iconTags.ContainsKey($velaTag)) {
+    $iconLink = "<li><a href=`"./$velaTag/$iconAsset`">Vela 可选桌面图标</a></li>"
+} elseif ($iconTags.ContainsKey($tag)) {
+    $iconLink = "<li><a href=`"./$tag/$iconAsset`">Vela 可选桌面图标</a></li>"
+}
 $activeTags = @($shownAssets.Values.tag) + @($tag)
 $catalog = @{ releases = @($byVersion | Where-Object { $_.tag_name -in $activeTags }) }
 [IO.File]::WriteAllText((Join-Path $updateDir 'latest.json'),
@@ -196,7 +207,7 @@ $indexHtml = @"
       $(PackageLink $companionNames[2] 'Vela 完整版 RPK')
       $(PackageLink $companionNames[3] 'Vela Lite RPK')
       $iconLink
-      <li><a href="./$($shownAssets[$companionNames[0]].tag)/SHA256SUMS.txt">手机端 SHA-256</a> · <a href="./$tag/SHA256SUMS.txt">配套版 SHA-256</a> · <a href="./$InstallerTag/SHA256SUMS.txt">安装助手 SHA-256</a></li>
+      <li><a href="./$($shownAssets[$companionNames[0]].tag)/SHA256SUMS.txt">手机端 SHA-256</a> · <a href="./$velaTag/SHA256SUMS.txt">穿戴端 SHA-256</a> · <a href="./$InstallerTag/SHA256SUMS.txt">安装助手 SHA-256</a></li>
       <li><a href="./latest.json">latest.json</a></li>
     </ul>
   </div>

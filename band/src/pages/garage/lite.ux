@@ -1,7 +1,11 @@
 <template>
   <stack class="page">
-    <div class="home-layout-pending" if="{{ !homeLayoutReady }}"></div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell }}">
+    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
+      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '正在载入' : homeStatusMessage }}</text>
+      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
+      <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+    </div>
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -77,7 +81,7 @@
         <text class="{{ 'lite-settings-button lite-settings-home' + themeInk + themeControl }}" @click="openSettings">设置</text>
       </div>
     </scroll>
-    <stack class="{{ hasThemeSurface ? 'watch-shell' + themeStage : 'watch-shell watch-shell-classic' }}" if="{{ homeLayoutReady && !settingsOpen && useTwoPageShell }}">
+    <stack class="{{ hasThemeSurface ? 'watch-shell' + themeStage : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (hasThemeSurface ? themeStage : ' watch-mileage-page-classic') }}">
           <div class="watch-home-top">
@@ -190,7 +194,7 @@ export default createGaragePage({ lite: true })
   height: 100%;
   background-color: #10161b;
 }
-.home-layout-pending,
+.startup-screen,
 .confirm-overlay {
   width: 100%;
   height: 100%;
@@ -198,9 +202,22 @@ export default createGaragePage({ lite: true })
   align-items: center;
   justify-content: center;
 }
-.home-layout-pending-text {
+.startup-screen {
+  padding: 0 10px;
+}
+.startup-text {
   color: #ebf2fc;
   font-size: 20px;
+  text-align: center;
+}
+.startup-button {
+  color: #ebf2fc;
+  font-size: 16px;
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 4px 14px;
+  border-radius: 12px;
+  background-color: #293744;
   text-align: center;
 }
 .confirm-overlay {

@@ -378,6 +378,15 @@ final class WatchProtocol {
         return percent >= 0 ? percent + "%" : MISSING_ENERGY;
     }
 
+    static boolean hasVehicleData(JSONObject vehicle) {
+        if (vehicle == null) return false;
+        String motion = vehicle.optString("motion").trim();
+        EnergyBreakdown energy = energyBreakdown(vehicle);
+        return vehicle.optLong("updatedAt") > 0 || !"—".equals(rangeText(vehicle, "totalKm"))
+                || !MISSING_ENERGY.equals(energy.electric()) || !MISSING_ENERGY.equals(energy.fuel())
+                || !List.of("", "状态未知", "未知", "--", "—", "等待车况").contains(motion);
+    }
+
     static String heroDisplay(JSONObject vehicle) {
         String total = rangeText(vehicle, "totalKm");
         if (!"—".equals(total)) return total + " km";

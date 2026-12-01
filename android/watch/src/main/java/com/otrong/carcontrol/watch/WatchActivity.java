@@ -83,6 +83,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final int FUEL = Color.rgb(116, 183, 255);
     private static final String DEFAULT_VEHICLE_NAME = "我的座驾";
 
+    private static final long STARTUP_WAIT_MS = 11_000;
+    private static final long STARTUP_REFRESH_WAIT_MS = 14_000;
     private static final long STATUS_INTERVAL_MS = 12_000;
     private static final long CONTROL_STATUS_INTERVAL_MS = 1_500;
     private static final long PHONE_CONFIRM_INTERVAL_MS = 2_500;
@@ -120,6 +122,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private Vibrator vibrator;
 
     private FrameLayout homeShell;
+    private LinearLayout startupScreen;
+    private TextView startupMessage;
+    private TextView startupRetry;
+    private boolean vehicleReady;
+    private boolean vehicleReceived;
+    private boolean vehicleWaitExpired;
     private VerticalPagerView homePager;
     private LinearLayout pagerDots;
     private View pagerDot0;
@@ -254,6 +262,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     };
     private final Runnable toastTask = this::clearToast;
     private final Runnable requestTimeoutTask = this::onRequestTimeout;
+    private final Runnable startupTimeoutTask = () -> {
+        vehicleWaitExpired = true;
+        renderScreens();
+    };
     private final Runnable confirmTimeoutTask = this::onConfirmTimeout;
     private final Runnable secondPulseTask = this::vibrateShort;
 
@@ -290,6 +302,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         super.onStart();
         visible = true;
         themeClock.start();
+        if (!vehicleReady && compatibilityNotice.isEmpty()) waitForVehicle(STARTUP_WAIT_MS);
         reconnectAttempt = 0;
         connectionError = "";
         statusOnly = hasReply || interruptedExecution;
@@ -304,6 +317,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     @Override protected void onStop() {
         visible = false;
         themeClock.stop();
+        main.removeCallbacks(startupTimeoutTask);
         stopSession();
         super.onStop();
     }
@@ -320,7 +334,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private boolean hasBackTarget() {
         return WatchProtocol.shouldInterceptBack(!confirmTitle.isEmpty(), settingsOpen,
-                useTwoPageShell(), homePager != null ? homePager.currentPage() : 0);
+                vehicleReady && useTwoPageShell(), homePager != null ? homePager.currentPage() : 0);
     }
 
     private boolean handleBackNavigation() {
@@ -333,7 +347,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             renderScreens();
             return true;
         }
-        if (useTwoPageShell() && homePager != null && homePager.currentPage() > 0) {
+        if (vehicleReady && useTwoPageShell() && homePager != null && homePager.currentPage() > 0) {
             homePager.setCurrentPage(0, true);
             updateBackInvokedCallback();
             return true;
@@ -503,7 +517,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     @Override public void onError(String message) {
         if (!visible) return;
         modeLabel = "未连接";
-        if (!message.equals(connectionError) && !receiptShowing) showToast(message);
+        if ((vehicleReady || settingsOpen) && !message.equals(connectionError) && !receiptShowing) showToast(message);
         connectionError = message;
         renderAll();
         scheduleReconnect();
@@ -552,6 +566,23 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private boolean isBusy() {
         return pending != null && !"status".equals(pending.type()) && !assetRequest(pending.type());
+    }
+
+    private void waitForVehicle(long timeout) {
+        vehicleReceived = false;
+        vehicleWaitExpired = false;
+        main.removeCallbacks(startupTimeoutTask);
+        main.postDelayed(startupTimeoutTask, timeout);
+        renderScreens();
+    }
+
+    private void retryVehicle() {
+        if (isBusy() || !compatibilityNotice.isEmpty()) return;
+        boolean refresh = handshakeComplete && client.isConnected() && supportsRequest("refresh") && !controlPending;
+        waitForVehicle(refresh ? STARTUP_REFRESH_WAIT_MS : STARTUP_WAIT_MS);
+        if (refresh) sendRequest("refresh", null, null, null);
+        else if (handshakeComplete && client.isConnected()) syncStatus();
+        else ensureBluetoothAndConnect();
     }
 
     private void triggerRefresh() {
@@ -658,7 +689,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             compatibilityNotice = WatchProtocol.compatibilityMessage(reply, BuildConfig.VERSION_NAME);
             if (!compatibilityNotice.isEmpty()) {
                 modeLabel = "版本不符";
-                showToast(compatibilityNotice);
+                if (vehicleReady || settingsOpen) showToast(compatibilityNotice);
                 renderAll();
                 return;
             }
@@ -843,6 +874,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         JSONObject vehicle = reply.optJSONObject("vehicle");
         applyVehicle(vehicle, cachedVehicle);
+        vehicleReceived = true;
+        main.removeCallbacks(startupTimeoutTask);
         if ("live".equals(mode) && vehicle != null && vehicle.optLong("updatedAt") > 0) {
             try {
                 JSONObject snapshot = new JSONObject(vehicle.toString());
@@ -1055,13 +1088,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         available.clear();
         if (controlInterrupted && !waitingForControl) vibrateFailure();
         if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "", "");
-        else if (!receiptShowing && !reconnectScheduled && reconnectAttempt == 0) showToast(message);
+        else if ((vehicleReady || settingsOpen) && !receiptShowing && !reconnectScheduled && reconnectAttempt == 0) showToast(message);
         renderAll();
         if (replyError) schedulePoll();
         else scheduleReconnect();
     }
 
     private void applyVehicle(JSONObject vehicle, boolean cached) {
+        vehicleReady = WatchProtocol.hasVehicleData(vehicle);
         String hero = WatchProtocol.heroDisplay(vehicle);
         if (roundScreen) {
             String unit = WatchProtocol.heroUnit(hero);
@@ -1429,7 +1463,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
         vehicleName = DEFAULT_VEHICLE_NAME;
-        applyVehicle(new JSONObject(), true);
+        applyVehicle(null, true);
     }
 
     private void loadSnapshot() {
@@ -1545,7 +1579,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean showConfirm = !confirmTitle.isEmpty();
         confirmScreen.setVisibility(showConfirm ? View.VISIBLE : View.GONE);
         settingsScroll.setVisibility(!showConfirm && settingsOpen ? View.VISIBLE : View.GONE);
-        homeShell.setVisibility(!showConfirm && !settingsOpen ? View.VISIBLE : View.GONE);
+        boolean showHome = !showConfirm && !settingsOpen;
+        boolean showStartup = showHome && !vehicleReady;
+        homeShell.setVisibility(showHome && vehicleReady ? View.VISIBLE : View.GONE);
+        startupScreen.setVisibility(showStartup ? View.VISIBLE : View.GONE);
+        if (showStartup) {
+            boolean unavailable = vehicleReceived || vehicleWaitExpired;
+            startupMessage.setText(!compatibilityNotice.isEmpty() ? compatibilityNotice
+                    : !unavailable ? "正在载入"
+                    : linked ? "暂无车况"
+                    : !connectionError.isEmpty() ? connectionError : "未收到手机车况");
+            startupRetry.setVisibility(unavailable && compatibilityNotice.isEmpty() ? View.VISIBLE : View.GONE);
+        }
         if (showConfirm) {
             confirmTitleView.setText(confirmTitle);
             Bitmap syncedConfirm = controlIconBitmap(confirmAction);
@@ -1567,10 +1612,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             renderDiagnostics();
             updatePhoneTargetLabel();
             settingsScroll.requestFocus();
-        } else if (useTwoPageShell()) {
-            homePager.requestFocus();
-        } else if (singlePage != null) {
-            singlePage.requestFocus();
+        } else if (!showStartup) {
+            if (useTwoPageShell()) homePager.requestFocus();
+            else if (singlePage != null) singlePage.requestFocus();
         }
         updateBackInvokedCallback();
     }
@@ -2038,12 +2082,37 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         toastBox.addView(toastView, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
 
         root.addView(homeShell, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(buildStartupScreen(), new FrameLayout.LayoutParams(-1, -1));
         root.addView(settingsScroll, new FrameLayout.LayoutParams(-1, -1));
         root.addView(confirmScreen, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout.LayoutParams toastParams = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
         toastParams.setMargins(safeInset, 0, safeInset, 0);
         root.addView(toastBox, toastParams);
         return root;
+    }
+
+    private View buildStartupScreen() {
+        startupScreen = new LinearLayout(this);
+        startupScreen.setOrientation(LinearLayout.VERTICAL);
+        startupScreen.setGravity(Gravity.CENTER);
+        startupScreen.setPadding(r(24), 0, r(24), 0);
+
+        startupMessage = text("正在载入", 22, 18, INK, true);
+        startupMessage.setGravity(Gravity.CENTER);
+        startupMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        startupScreen.addView(startupMessage, new LinearLayout.LayoutParams(-1, -2));
+
+        startupRetry = actionButton("重试", META, INK, false, view -> retryVehicle());
+        TextView settings = actionButton("设置", META, INK, false, view -> {
+            settingsOpen = true;
+            renderScreens();
+        });
+        for (TextView button : List.of(startupRetry, settings)) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(u(112, 104), u(38, 40));
+            params.topMargin = r(8);
+            startupScreen.addView(button, params);
+        }
+        return startupScreen;
     }
 
     private View buildMileagePage() {
