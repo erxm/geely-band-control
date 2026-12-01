@@ -166,12 +166,12 @@
           <div class="square-identity">
             <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
           </div>
-          <div class="{{ 'square-utility square-refresh' + (themeDay ? ' square-utility-day' : '') }}" @click="refresh">
+          <div class="square-utility square-refresh" @click="refresh">
             <image class="square-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
           </div>
           <div class="square-settings" @click="openSettings">
-            <div class="{{ 'square-utility square-settings-face' + (themeDay ? ' square-utility-day' : '') }}">
+            <div class="{{ 'square-utility square-settings-face' + (themeDay ? ' square-settings-face-day' : '') }}">
               <image class="square-icon square-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
             </div>
           </div>
@@ -2164,14 +2164,6 @@ export default createGaragePage({ lite: false })
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 11px;
-  border-width: 1px;
-  border-color: #2a3c4a;
-  background-color: #172934;
-}
-.square-utility-day {
-  border-color: #b6d0d5;
-  background-color: rgba(238, 248, 249, 0.88);
 }
 .square-refresh {
   margin-right: 5px;
@@ -2182,7 +2174,7 @@ export default createGaragePage({ lite: false })
   max-width: 76px;
   margin-left: 4px;
   color: #a9bac8;
-  font-size: 11px;
+  font-size: 10px;
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
@@ -2196,6 +2188,14 @@ export default createGaragePage({ lite: false })
 }
 .square-settings-face {
   width: 100%;
+  border-radius: 11px;
+  border-width: 1px;
+  border-color: #2a3c4a;
+  background-color: #172934;
+}
+.square-settings-face-day {
+  border-color: #b6d0d5;
+  background-color: rgba(238, 248, 249, 0.88);
 }
 .square-icon {
   width: 15px;
