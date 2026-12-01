@@ -9,6 +9,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -43,6 +44,7 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.CheckedTextView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -71,6 +73,7 @@ import java.util.Locale;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -97,7 +100,24 @@ public final class MainActivity extends Activity {
     private static final int LOG_VIEW_HEIGHT_DP = 220;
     private static final int[][] BUTTON_STATES = {{-android.R.attr.state_enabled}, {android.R.attr.state_activated}, {}};
 
+    private enum HomeFeature {
+        BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
+        VOICE("voice", "语音助手"),
+        WEARABLE("wearable", "穿戴设备"),
+        LOGS("logs", "运行日志");
+
+        final String key;
+        final String label;
+
+        HomeFeature(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+    }
+
     private GarageApp app;
+    private SharedPreferences homeDisplay;
+    private final Map<HomeFeature, View> homeFeaturePanels = new EnumMap<>(HomeFeature.class);
     private int pendingBind = NO_WIDGET;
     private WidgetPreview preview;
     private FrameLayout widgetContainer;
@@ -169,6 +189,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         app = (GarageApp) getApplication();
+        homeDisplay = getSharedPreferences("home_display", MODE_PRIVATE);
         if (state != null) pendingBind = state.getInt(BIND_ID, NO_WIDGET);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -422,7 +443,7 @@ public final class MainActivity extends Activity {
         add(screen, controlPanel, 14);
 
         galaxyKeyPanel = buildGalaxyKeyPanel();
-        add(screen, galaxyKeyPanel, 12);
+        addHomeFeature(screen, HomeFeature.BLUETOOTH_KEY, galaxyKeyPanel);
 
         LinearLayout voicePanel = panel();
         LinearLayout voiceHeader = row();
@@ -446,7 +467,7 @@ public final class MainActivity extends Activity {
         add(voicePanel, oppoTrial, 10);
         oppoConfirmation = button("查看小布确认请求", () -> showOppoConfirmation(null));
         add(voicePanel, oppoConfirmation, 8);
-        add(screen, voicePanel, 12);
+        addHomeFeature(screen, HomeFeature.VOICE, voicePanel);
 
         LinearLayout bandPanel = panel();
         add(bandPanel, text("穿戴设备", 18, INK, true), 0);
@@ -477,7 +498,7 @@ public final class MainActivity extends Activity {
         hapticsRow.setOnClickListener(view -> hapticsToggle.toggle());
         add(bandPanel, hapticsRow, 8);
         add(bandPanel, text("仅在搭配小米手环或手表端「腕上车控」时需要启动通信。", 13, MUTED, false), 8);
-        add(screen, bandPanel, 12);
+        addHomeFeature(screen, HomeFeature.WEARABLE, bandPanel);
 
         LinearLayout logs = panel();
         LinearLayout logHeader = row();
@@ -522,7 +543,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams logBounds = new LinearLayout.LayoutParams(-1, dp(LOG_VIEW_HEIGHT_DP));
         logBounds.topMargin = dp(6);
         logs.addView(logScroll, logBounds);
-        add(screen, logs, 12);
+        addHomeFeature(screen, HomeFeature.LOGS, logs);
 
         return homeRoot;
     }
@@ -566,12 +587,52 @@ public final class MainActivity extends Activity {
         phoneThemeSetting = addSettingsRow(appearance, "手机主题", "", this::openPhoneTheme);
         launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
 
+        LinearLayout homeDisplayGroup = addSettingsGroup(fields, "首页功能展示", 12);
+        for (HomeFeature feature : HomeFeature.values()) {
+            CheckBox option = new CheckBox(this);
+            option.setText(feature.label);
+            option.setTextSize(15);
+            option.setMinimumHeight(dp(48));
+            option.setCompoundDrawablePadding(dp(6));
+            option.setChecked(showsHomeFeature(feature));
+            themeStyles.bind(option, (view, palette) -> {
+                CheckBox check = (CheckBox) view;
+                check.setTextColor(foreground(INK, palette));
+                check.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{foreground(MINT, palette), foreground(MUTED, palette)}));
+            });
+            option.setOnCheckedChangeListener((view, checked) -> {
+                homeDisplay.edit().putBoolean(feature.key, checked).apply();
+                updateHomeFeature(feature);
+            });
+            add(homeDisplayGroup, option, 0);
+        }
+
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
         add(background, buildHideFromRecentsSetting(), 8);
         wearModeSetting = addSettingsRow(background, "穿戴通信方式", "", () -> chooseWearMode(false));
         batteryStatus = addSettingsRow(background, "省电策略设置", "", this::showBatteryGuide);
         lockGuideStatus = addSettingsRow(background, "应用锁定引导", "", this::showLockGuide);
         return page;
+    }
+
+    private boolean showsHomeFeature(HomeFeature feature) {
+        return homeDisplay.getBoolean(feature.key, false);
+    }
+
+    private void addHomeFeature(LinearLayout parent, HomeFeature feature, View card) {
+        homeFeaturePanels.put(feature, card);
+        updateHomeFeature(feature);
+        add(parent, card, 12);
+    }
+
+    private void updateHomeFeature(HomeFeature feature) {
+        if (feature == HomeFeature.BLUETOOTH_KEY && galaxyKeyStatusObserver != null) {
+            galaxyKeyStatusObserver.run();
+        } else {
+            boolean show = feature != HomeFeature.BLUETOOTH_KEY && showsHomeFeature(feature);
+            homeFeaturePanels.get(feature).setVisibility(show ? View.VISIBLE : View.GONE);
+        }
     }
 
     private LinearLayout addSettingsGroup(LinearLayout parent, String label, int top) {
@@ -1506,7 +1567,8 @@ public final class MainActivity extends Activity {
                 case INACTIVE -> "";
                 case UNSUPPORTED -> "自动监测需要 Android 12 或更新版本。";
             };
-            card.setVisibility(step == GalaxyKeyStep.INACTIVE ? View.GONE : View.VISIBLE);
+            card.setVisibility(showsHomeFeature(HomeFeature.BLUETOOTH_KEY) && step != GalaxyKeyStep.INACTIVE
+                    ? View.VISIBLE : View.GONE);
             state.setActivated(step == GalaxyKeyStep.MONITORING);
             updateGalaxyText(state, step.title);
             keyIdentity.setVisibility(bound ? View.VISIBLE : View.GONE);
