@@ -1,4 +1,4 @@
-export const DEFAULT_CAR_IMAGE = '/common/images/starshine-8.png'
+export const DEFAULT_CAR_IMAGE = '/common/images/default-car.png'
 const CACHE_KEY = 'car-image-cache'
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 

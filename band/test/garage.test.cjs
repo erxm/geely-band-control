@@ -5,6 +5,7 @@ const { test } = require('node:test')
 const vm = require('node:vm')
 
 const manifest = require('../src/manifest.json')
+const DEFAULT_CAR = '/common/images/default-car.png'
 const compiled = readFileSync(path.join(__dirname, '../build/pages/garage/index.js'), 'utf8')
   .trim().replace(/^export default /, '')
 
@@ -24,7 +25,22 @@ function start(options = {}) {
   let clock = 0
   let timerId = 0
   const timers = new Map()
+  const evaluate = value => typeof value === 'function' ? value() : value
   const runtime = {
+    aiot: {
+      __ce__(tag, { __opts__: opts }, children) {
+        return { tag, children, id: opts.id, classes: evaluate(opts.classList) || [],
+          text: evaluate(opts.value), src: evaluate(opts.src), events: opts.events }
+      },
+      __ci__({ __opts__: opts }, build) {
+        return evaluate(opts.shown) ? build() : []
+      },
+      __cf__({ __opts__: opts }, build) {
+        const items = evaluate(opts.exp)
+        return Array.from(items.__list__ || items).flatMap((item, index) => build(index, item))
+      }
+    },
+    $translateStyle$: value => value,
     ...(options.now === undefined ? {} : { Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : [options.now + clock])) }
       static now() { return options.now + clock }
@@ -75,8 +91,148 @@ function start(options = {}) {
     receive({ v: 1, id: sent.at(-1).data.id, type: 'reply', mode: 'live', status: 'ready',
       mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' }, ...overrides })
   }
-  return { page, connection, sent, advance, receive, hello, reply, types: () => sent.map(item => item.data.type) }
+  return { page, connection, sent, advance, receive, hello, reply,
+    types: () => sent.map(item => item.data.type), render: () => page.template(page) }
 }
+
+function shellElements(link, id) {
+  const walk = nodes => nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
+  const shell = walk([link.render()]).find(node => node.id === id)
+  assert.ok(shell, id + ' is visible')
+  return walk(shell.children)
+}
+
+function roundElements(link) {
+  return shellElements(link, 'circleSingleShell')
+}
+
+test('square single screen renders the larger car, number-only range and every mapped action', () => {
+  const fixture = hapticsFixture(new Map([['circle-two-page', 'off']]))
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 400, screenHeight: 400, screenShape: 'rect' }) }
+  }
+  const link = start(fixture)
+  const square = () => shellElements(link, 'squareSingleShell')
+  const theme = { themeId: 'coast', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  const status = { vehicleName: '银河星耀 8',
+    vehicle: { totalKm: 682, electricKm: 114, fuelKm: 568, electricPercent: 72, fuelPercent: 63,
+      motion: '已驻车', updatedLabel: '10:28' },
+    controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' } }
+
+  assert.equal(square().find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
+  link.hello({ features: ['confirm', 'cancel', 'refresh', 'theme_v1'], theme })
+  for (const mapped of [
+    ['lock', 'climate', 'window_vent', 'trunk'],
+    ['lock', 'climate', 'trunk']
+  ]) {
+    const reply = { ...status, mapped, available: mapped, theme }
+    if (!link.page.pending) link.page.syncStatus()
+    link.reply(reply)
+    const home = square()
+    assert.ok(home.some(node => node.classes.includes('square-dot-online')))
+    assert.ok(home.every(node => !['油', '电', '总续航'].includes(node.text)))
+    for (const label of ['银河星耀 8', '驻车', '682', '\u00a0km', '114\u00a0km', '568\u00a0km', '10:28']) {
+      assert.ok(home.some(node => node.text === label), label)
+    }
+    const icons = home.filter(node => /energy-(electric|fuel)\.png$/.test(node.src || ''))
+    assert.deepEqual(Array.from(icons, node => node.src), [
+      '/common/day-icons/energy-electric.png', '/common/day-icons/energy-fuel.png'
+    ])
+    const tiles = home.filter(node => node.classes.includes('square-tile'))
+    assert.equal(tiles.length, mapped.length)
+    assert.equal(tiles.filter(node => node.classes.includes('square-tile-trio')).length, mapped.length === 3 ? 3 : 0)
+    for (const [index, tile] of tiles.entries()) {
+      tile.events.click({})
+      assert.equal(link.sent.at(-1).data.type, 'prepare')
+      assert.equal(link.sent.at(-1).data.action, mapped[index])
+      link.reply(reply)
+    }
+  }
+  square().find(node => node.classes.includes('square-refresh')).events.click({})
+  assert.equal(link.types().at(-1), 'refresh')
+  link.reply(status)
+  square().find(node => node.classes.includes('square-settings')).events.click({})
+  assert.equal(link.page.settingsOpen, true)
+  assert.ok(shellElements(link, 'settingsScroll').some(node =>
+    node.text === '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）'))
+  link.page.closeSettings()
+  assert.ok(square().length > 0)
+})
+
+function roundSingleFixture() {
+  const fixture = hapticsFixture()
+  fixture.values.set('circle-two-page', 'off')
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }) }
+  }
+  return fixture
+}
+
+test('round single screen renders an inert skeleton, then every mapped tile in the original order', () => {
+  const vehicle = { totalKm: 641, electricKm: 124, fuelPercent: 70, motion: '已驻车', updatedLabel: '11/30 20:01' }
+  for (const mapped of [
+    ['lock', 'climate', 'window_vent', 'trunk'],
+    ['climate', 'find', 'trunk']
+  ]) {
+    const link = start(roundSingleFixture())
+    const skeleton = roundElements(link)
+    assert.equal(skeleton.filter(node => node.classes.includes('round-skeleton')).length, 9)
+    assert.ok(skeleton.every(node => !node.src && !node.events?.click))
+    link.hello()
+    const status = { mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' },
+      vehicleName: '吉利银河 L7', vehicle }
+    link.reply(status)
+    const ready = roundElements(link)
+    assert.ok(ready.every(node => node.tag !== 'scroll' && !node.classes.includes('round-skeleton')))
+    assert.equal(ready.find(node => node.classes.includes('round-car')).src, DEFAULT_CAR)
+    for (const label of ['续航 641 km', '124 km', '70%', '已驻车', '11/30 20:01']) {
+      assert.ok(ready.some(node => node.text === label), label)
+    }
+    const tiles = ready.filter(node => node.classes.includes('round-tile'))
+    assert.equal(tiles.length, mapped.length)
+    assert.equal(tiles.filter(node => node.classes.includes('round-tile-lower')).length, mapped.length === 4 ? 2 : 0)
+    for (const [index, tile] of tiles.entries()) {
+      tile.events.click({})
+      assert.equal(link.sent.at(-1).data.type, 'prepare')
+      assert.equal(link.sent.at(-1).data.action, mapped[index])
+      link.reply(status)
+    }
+  }
+})
+
+test('round single screen waits for its cached image, recovers from timeout and retries an empty reply', () => {
+  const fixture = roundSingleFixture()
+  const uri = 'internal://files/car_round-photo.png'
+  fixture.values.set('car-image-cache', JSON.stringify({ uri, hash: 'round-photo', brand: 'GALAXY' }))
+  const load = fixture.native['@app-module/system.storage'].get
+  let loadImage
+  fixture.native['@app-module/system.storage'].get = request => {
+    if (request.key === 'car-image-cache') loadImage = () => load(request)
+    else load(request)
+  }
+  const link = start(fixture)
+  link.hello()
+  link.reply()
+  assert.equal(link.page.roundSinglePhase, 'unavailable')
+  assert.ok(roundElements(link).some(node => node.text === '暂无车况'))
+  roundElements(link).find(node => node.classes.includes('round-refresh')).events.click({})
+  assert.equal(link.types().at(-1), 'refresh')
+  assert.equal(link.page.roundSinglePhase, 'loading')
+  link.reply({ vehicle: { updatedAt: 1700000000000, electricKm: 190 }, vehicleName: '吉利银河 E8' })
+  assert.equal(link.page.roundSinglePhase, 'loading')
+  loadImage()
+  const car = roundElements(link).find(node => node.classes.includes('round-car'))
+  assert.equal(car.src, uri)
+  car.events.error({})
+  assert.equal(roundElements(link).find(node => node.classes.includes('round-car')).src, DEFAULT_CAR)
+
+  const unresponsive = start(roundSingleFixture())
+  unresponsive.advance(12000)
+  assert.equal(unresponsive.page.roundSinglePhase, 'unavailable')
+  assert.ok(roundElements(unresponsive).some(node => node.text === '未收到手机车况'))
+  assert.ok(roundElements(unresponsive).some(node => node.text === '重试车况'))
+  assert.ok(roundElements(unresponsive).every(node => !node.classes.includes('round-car')))
+})
 
 test('a ready link negotiates before the first read and records the advertised capabilities', () => {
   const link = start({ alreadyOpen: false })
@@ -1109,7 +1265,7 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   link.page.cancel()
 
   link.page.onCarImageError()
-  assert.equal(link.page.carImageSrc, '/common/images/starshine-8.png')
+  assert.equal(link.page.carImageSrc, DEFAULT_CAR)
 })
 
 test('cold sync makes widget icons visible before requesting a large vehicle image', () => {
@@ -1263,7 +1419,7 @@ test('startup loads cached car image directly without flashing the bundled defau
 })
 
 test('both home layouts keep a vehicle image when themes change and recover a broken cache', () => {
-  const fallback = '/common/images/starshine-8.png'
+  const fallback = DEFAULT_CAR
   const cached = 'internal://files/car_theme888.png'
   const fixture = hapticsFixture()
   fixture.values.set('vehicle-snapshot', JSON.stringify({ brand: 'LYNKCO', updatedAt: 1700000000000, totalKm: 207 }))
@@ -1494,7 +1650,7 @@ test('Zeekr switches brand and requires confirmation before targeting its curren
   link.reply(state)
   assert.equal(link.page.brand, 'ZEEKR')
   assert.equal(link.page.carImageHash, '')
-  assert.equal(link.page.carImageSrc, '')
+  assert.equal(link.page.carImageSrc, DEFAULT_CAR)
   assert.match(link.page.emptyLabel, /极氪/)
   link.page.select('find')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
@@ -1854,7 +2010,6 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
     vehicle: { updatedAt: 1700000000000, updatedLabel: '11/26 20:01' }
   })
   assert.equal(circle.page.useTwoPageShell, true)
-  assert.equal(circle.page.singleCircleRangeText, '')
   assert.equal(circle.page.displayRows.length, 1)
   assert.equal(circle.page.displayRows[0].first.label, '车窗')
   assert.equal(circle.page.displayRows[0].second.label, '车锁')
@@ -1883,7 +2038,6 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
   })
   assert.equal(reopened.page.displayRows.length, 2)
   assert.equal(reopened.page.displayRows[0].third.id, '')
-  assert.equal(reopened.page.singleCircleRangeText, '641\u00a0km · 电 124\u00a0km · 油 517\u00a0km')
 
   reopened.page.openSettings()
   assert.equal(reopened.page.settingsOpen, true)

@@ -18,8 +18,8 @@ android {
         applicationId 'com.otrong.carcontrol.phone'
         minSdk 28
         targetSdk 35
-        versionCode 77
-        versionName '0.4.16'
+        versionCode 78
+        versionName '0.4.17'
         testInstrumentationRunner 'com.otrong.carcontrol.phone.LynkCardInstrumentation'
     }
 

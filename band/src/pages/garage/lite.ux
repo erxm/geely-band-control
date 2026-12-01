@@ -1,7 +1,7 @@
 <template>
   <stack class="page">
     <div class="home-layout-pending" if="{{ !homeLayoutReady }}"></div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !useTwoPageShell }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -71,9 +71,10 @@
           </div>
           <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
         </div>
+        <text class="{{ 'lite-settings-button lite-settings-home' + themeInk + themeControl }}" @click="openSettings">设置</text>
       </div>
     </scroll>
-    <stack class="{{ hasThemeSurface ? 'watch-shell' + themeStage : 'watch-shell watch-shell-classic' }}" if="{{ homeLayoutReady && useTwoPageShell }}">
+    <stack class="{{ hasThemeSurface ? 'watch-shell' + themeStage : 'watch-shell watch-shell-classic' }}" if="{{ homeLayoutReady && !settingsOpen && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (hasThemeSurface ? themeStage : ' watch-mileage-page-classic') }}">
           <div class="watch-home-top">
@@ -117,14 +118,17 @@
         </div>
         <div class="{{ watchControlsUi.controlsPage + (hasThemeSurface ? themeStage : ' watch-controls-page-classic') }}"
              @touchstart="startControlsPull" @touchmove="moveControlsPull" @touchend="endControlsPull">
-          <div class="{{ watchControlsUi.topPill }}" @click="refresh">
-            <div class="watch-top-pill-row">
-              <image class="{{ watchControlsUi.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
-              <text class="{{ watchControlsUi.topText + themeInk }}">{{ controlsPullText || refreshText }}</text>
+          <div class="lite-controls-header">
+            <div class="{{ watchControlsUi.topPill }}" @click="refresh">
+              <div class="watch-top-pill-row">
+                <image class="{{ watchControlsUi.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
+                <text class="{{ watchControlsUi.topText + themeInk }}">{{ controlsPullText || refreshText }}</text>
+              </div>
+              <div class="{{ 'watch-pull-progress' + (themeDay ? ' watch-pull-progress-day' : '') }}" if="{{ controlsPullProgress > 0 || refreshing }}">
+                <div class="{{ 'watch-pull-fill' + (themeDay ? ' watch-pull-fill-day' : '') }}" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
+              </div>
             </div>
-            <div class="{{ 'watch-pull-progress' + (themeDay ? ' watch-pull-progress-day' : '') }}" if="{{ controlsPullProgress > 0 || refreshing }}">
-              <div class="{{ 'watch-pull-fill' + (themeDay ? ' watch-pull-fill-day' : '') }}" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
-            </div>
+            <text class="{{ 'lite-settings-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
           </div>
           <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}">
@@ -148,6 +152,11 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' + (themeDay ? ' watch-pager-active-day' : '') : 'watch-pager-dot' + (themeDay ? ' watch-pager-dot-day' : '') }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <div id="settingsScroll" class="{{ 'lite-settings-screen' + themeStage }}" if="{{ settingsOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
+      <text class="{{ 'lite-settings-title' + themeInk }}">设置</text>
+      <text class="{{ 'lite-settings-version' + themeMuted }}">{{ appVersionText }}</text>
+      <text class="{{ 'lite-settings-button' + themeInk + themeControl }}" @click="closeSettings">返回</text>
+    </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
       <div class="{{ ui.confirmation + (themeDay ? ' theme-confirmation-day' : '') }}">
         <div class="{{ ui.confirmAction }}">
@@ -1394,5 +1403,43 @@ export default createGaragePage({ lite: true })
 }
 .watch-pager-active-day {
   background-color: #126052;
+}
+.lite-controls-header {
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+.lite-settings-screen {
+  width: 100%;
+  height: 100%;
+  padding: 18px 22px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.lite-settings-title {
+  color: #eef4fa;
+  font-size: 24px;
+  font-weight: bold;
+}
+.lite-settings-version {
+  color: #cbd9e5;
+  font-size: 18px;
+  margin: 12px 0 20px;
+  text-align: center;
+}
+.lite-settings-button {
+  height: 38px;
+  min-width: 62px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background-color: #203139;
+  color: #edf5fc;
+  font-size: 16px;
+  text-align: center;
+}
+.lite-settings-home {
+  margin-top: 10px;
+  align-self: center;
 }
 </style>

@@ -44,29 +44,6 @@ function Draw-Mark($graphics, [int]$size, [double]$paddingRatio = 0.10) {
 if (!$LynkControlsOnly) {
 # Fit Band 8 Pro (336x480) unscaled launcher slots while keeping transparent padding for round/squircle masks.
 Write-Png 'band/src/common/icon.png' 96 96 { param($g) Draw-Mark $g 96 0.10 }
-
-Write-Png 'band/src/common/images/starshine-8.png' 488 158 {
-    param($g)
-    $body = New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#B6D2D6'))
-    $glass = New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#35515D'))
-    $wheel = New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#172128'))
-    $rim = New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#79959E'))
-    $light = New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#ECF8E8'))
-    try {
-        $g.FillPolygon($body, [Drawing.Point[]]@([Drawing.Point]::new(22,83),[Drawing.Point]::new(92,68),[Drawing.Point]::new(164,23),[Drawing.Point]::new(297,23),[Drawing.Point]::new(366,64),[Drawing.Point]::new(450,78),[Drawing.Point]::new(466,111),[Drawing.Point]::new(438,126),[Drawing.Point]::new(42,126),[Drawing.Point]::new(18,109)))
-        $g.FillPolygon($glass, [Drawing.Point[]]@([Drawing.Point]::new(117,67),[Drawing.Point]::new(175,34),[Drawing.Point]::new(224,34),[Drawing.Point]::new(224,67)))
-        $g.FillPolygon($glass, [Drawing.Point[]]@([Drawing.Point]::new(237,34),[Drawing.Point]::new(291,34),[Drawing.Point]::new(345,67),[Drawing.Point]::new(237,67)))
-        foreach ($x in @(102,360)) {
-            $g.FillEllipse($wheel, $x - 31, 94, 62, 62)
-            $g.FillEllipse($rim, $x - 18, 107, 36, 36)
-            $g.FillEllipse($wheel, $x - 7, 118, 14, 14)
-        }
-        $g.FillRectangle($light, 28, 85, 46, 9)
-        $g.FillRectangle($light, 422, 85, 29, 9)
-    } finally {
-        $body.Dispose(); $glass.Dispose(); $wheel.Dispose(); $rim.Dispose(); $light.Dispose()
-    }
-}
 }
 
 $lynkControls = @('lynk-engine','lynk-sunroof','lynk-charge-port')

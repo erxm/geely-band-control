@@ -1,9 +1,9 @@
 <template>
   <stack class="page">
     <stack class="theme-layer">
-      <image class="{{ 'theme-background' + (isCircularShell && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
+      <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
-    <div class="home-layout-pending" if="{{ !homeLayoutReady }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
+    <div class="home-layout-pending" if="{{ !homeLayoutReady && !showRoundSingle }}"><text class="{{ 'home-layout-pending-text' + themeInk }}">正在载入车况…</text></div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && !isCircularShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
@@ -86,49 +86,125 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="{{ 'watch-page watch-single-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && isCircularShell }}">
-      <div class="watch-single-top" @click="refresh">
-        <image class="watch-single-refresh-icon" src="/common/images/refresh.png"></image>
-        <text class="watch-single-top-text">{{ refreshText }}</text>
+    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle }}">
+      <div class="round-dial" if="{{ roundSinglePhase === 'loading' }}">
+        <div class="{{ 'round-skeleton round-skeleton-name' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-car' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-status' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-energy' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="{{ 'round-skeleton round-skeleton-meta' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+        <div class="round-grid">
+          <div class="round-row">
+            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+            <div class="{{ 'round-skeleton round-tile' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+          </div>
+          <div class="round-row round-row-lower">
+            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+            <div class="{{ 'round-skeleton round-tile round-tile-lower' + (themeDay ? ' round-skeleton-day' : '') }}"></div>
+          </div>
+        </div>
       </div>
-      <text class="watch-single-range" if="{{ singleCircleRangeText }}">{{ singleCircleRangeText }}</text>
-      <image class="{{ displayRows.length > 1 ? 'watch-single-car watch-single-car-grid' : 'watch-single-car' }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-      <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
-      <div class="watch-single-grid" if="{{ !compatibilityNotice }}">
-        <div class="{{ displayRows.length > 1 ? 'watch-control-row watch-single-row-grid' : 'watch-control-row watch-single-row' }}" for="{{ displayRows }}" tid="id">
-          <div class="{{ $item.first.watchCellStyle + (displayRows.length > 1 ? ' watch-cell-single-grid' : ' watch-cell-single-compact') + themeTileClass + $item.first.watchCellStateStyle }}" @click="select($item.first.id)">
-            <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle + $item.first.watchOrbDayStyle }}">
-              <image class="{{ $item.first.watchOrbIconStyle + (displayRows.length > 1 ? ' watch-orb-icon-single-grid' : '') }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
+      <div class="round-dial round-dial-reveal" else>
+        <text class="{{ 'round-name' + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
+        <image class="round-car" if="{{ roundSinglePhase === 'ready' }}" src="{{ displayCarImage }}" @error="onCarImageError"></image>
+        <div class="round-car-message" else>
+          <text class="{{ 'round-message' + (themeDay ? ' round-ink-day' : '') }}">{{ roundStatusMessage }}</text>
+        </div>
+        <div class="round-summary">
+          <text class="{{ 'round-total' + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}" if="{{ motion && roundSinglePhase === 'ready' }}">{{ motion }}</text>
+        </div>
+        <div class="round-energy">
+          <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
+            <div class="round-energy-reading">
+              <image class="round-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
+              <text class="{{ 'round-energy-value' + (themeDay ? ' round-ink-day' : '') }}">{{ $item.value }}</text>
             </div>
-            <div class="{{ $item.first.watchCellCopyStyle }}">
-              <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-              <text if="{{ $item.first.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.first.displayHint }}</text>
-            </div>
-          </div>
-          <div if="{{ $item.second.id }}" class="{{ $item.second.watchCellStyle + (displayRows.length > 1 ? ' watch-cell-single-grid' : ' watch-cell-single-compact') + themeTileClass + $item.second.watchCellStateStyle }}" @click="select($item.second.id)">
-            <div class="{{ $item.second.watchOrbStyle + ' ' + $item.second.watchOrbSizeStyle + $item.second.watchOrbDayStyle }}">
-              <image class="{{ $item.second.watchOrbIconStyle + (displayRows.length > 1 ? ' watch-orb-icon-single-grid' : '') }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
-            </div>
-            <div class="{{ $item.second.watchCellCopyStyle }}">
-              <text class="{{ $item.second.watchCellLabelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-              <text if="{{ $item.second.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.second.displayHint }}</text>
-            </div>
-          </div>
-          <div if="{{ $item.third && $item.third.id }}" class="{{ $item.third.watchCellStyle + ' watch-cell-single-compact' + themeTileClass + $item.third.watchCellStateStyle }}" @click="select($item.third.id)">
-            <div class="{{ $item.third.watchOrbStyle + ' ' + $item.third.watchOrbSizeStyle + $item.third.watchOrbDayStyle }}">
-              <image class="{{ $item.third.watchOrbIconStyle }}" src="{{ $item.third.icon }}" @error="onControlIconError($item.third.id)"></image>
-            </div>
-            <div class="{{ $item.third.watchCellCopyStyle }}">
-              <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
-              <text if="{{ $item.third.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.third.displayHint }}</text>
+            <div class="{{ 'round-energy-track' + (themeDay ? ' round-energy-track-day' : '') }}" if="{{ $item.percent !== null }}">
+              <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" style="width: {{ $item.percent }}%"></div>
             </div>
           </div>
         </div>
-        <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+        <div class="round-meta">
+          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" if="{{ roundSinglePhase === 'ready' }}" @click="refresh">
+            <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
+            <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">{{ refreshText }}</text>
+          </div>
+          <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" elif="{{ !compatibilityNotice }}" @click="retryRoundVehicle">
+            <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
+            <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">重试车况</text>
+          </div>
+          <text class="{{ 'round-meta-text round-mode' + (themeDay ? ' round-ink-day' : '') }}">{{ modeLabel }}</text>
+        </div>
+        <div class="round-grid">
+          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+            <div class="{{ 'round-tile' + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+              <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+              <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+            </div>
+          </div>
+          <text class="{{ 'round-empty' + (themeDay ? ' round-ink-day' : '') }}" if="{{ !compatibilityNotice && singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
+        </div>
+        <div class="{{ 'watch-settings-pill round-settings' + (themeDay ? ' round-surface-day' : '') }}" @click="openSettings">
+          <image class="watch-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
+          <text class="{{ 'watch-settings-text' + themeInk }}">设置</text>
+        </div>
       </div>
-      <div class="{{ 'watch-settings-pill watch-single-settings-pill' + themeTileClass }}" @click="openSettings">
-        <image class="watch-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
-        <text class="{{ 'watch-settings-text' + themeInk }}">设置</text>
+    </div>
+    <div id="squareSingleShell" class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) }}" focusable="true" if="{{ homeLayoutReady && !settingsOpen && !useTwoPageShell && layoutProfile === 'square' }}">
+      <div class="square-header">
+        <div class="square-identity">
+          <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
+          <div class="square-connection">
+            <div class="{{ 'square-dot' + (modeLabel === '已连接' || modeLabel === '演示' ? ' square-dot-online' : '') }}"></div>
+            <text class="{{ 'square-status' + themeMuted }}">{{ modeLabel }}</text>
+          </div>
+        </div>
+        <div class="{{ 'square-utility square-refresh' + (themeDay ? ' square-utility-day' : '') }}" @click="refresh">
+          <image class="square-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
+          <text class="{{ 'square-status square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
+        </div>
+        <div class="{{ 'square-utility square-settings' + (themeDay ? ' square-utility-day' : '') }}" @click="openSettings">
+          <image class="square-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
+        </div>
+      </div>
+      <stack class="square-hero">
+        <image class="square-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
+        <div class="square-motion" if="{{ motion && motion !== '等待车况' }}">
+          <image class="square-icon square-motion-icon" if="{{ motion === '已驻车' }}" src="{{ themeIconPath + 'parking-status.png' }}"></image>
+          <text class="{{ 'square-status' + themeMuted }}">{{ motion === '已驻车' ? '驻车' : motion }}</text>
+        </div>
+      </stack>
+      <div class="square-summary">
+        <div class="square-total">
+          <text class="{{ 'square-range' + (total.length > 3 ? ' square-range-compact' : '') + themeInk }}">{{ total }}</text>
+          <text class="{{ 'square-unit' + themeMuted }}" if="{{ total !== '—' }}">{{ totalUnit }}</text>
+        </div>
+        <div class="square-energy">
+          <div class="square-energy-item" for="{{ rangeBreakdown }}" tid="id">
+            <div class="square-energy-reading">
+              <image class="square-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
+              <text class="{{ 'square-energy-value' + themeInk }}">{{ $item.value }}</text>
+            </div>
+            <div class="{{ 'square-track' + (themeDay ? ' square-track-day' : '') }}" if="{{ $item.percent !== null }}">
+              <div class="{{ 'square-fill square-fill-' + $item.id + (themeDay ? ' square-fill-' + $item.id + '-day' : '') }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}"></div>
+      <div class="square-grid">
+        <div class="{{ 'square-row' + (rowIndex > 0 ? ' square-row-lower' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+          <div class="{{ 'square-tile' + (row.tiles.length === 3 ? ' square-tile-trio' : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isAvailable && ($item.id === 'lock' || $item.isActive) ? (themeDay ? ' square-key-day' : ' square-key') : '') }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+            <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+            <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 ? ' square-tile-copy-trio' : '') }}">
+              <text class="{{ 'square-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'square-tile-hint' + themeMuted }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+            </div>
+          </div>
+        </div>
+        <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
       </div>
     </div>
     <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homeLayoutReady && !settingsOpen && useTwoPageShell }}">
@@ -160,7 +236,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ watchHomeUi.car }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ watchHomeUi.car }}" if="{{ layoutProfile !== 'circle' || circleTwoPageLoaded || hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
@@ -239,6 +315,7 @@
     <scroll id="settingsScroll" class="{{ ui.scrollPage + ' theme-settings-scroll' + themeStage }}" scroll-y="true" focusable="true" if="{{ settingsOpen && !themeEditorOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="{{ ui.settingsScreen }}">
         <text class="{{ ui.settingsTitle + themeInk }}">设置</text>
+        <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ appVersionText }}</text>
         <div class="{{ ui.diagnostics + ' theme-settings-entry' + themeControl }}" if="{{ canEditTheme }}" @click="openThemeEditor">
           <text class="{{ ui.diagnosticsTitle + themeInk }}">外观主题</text>
           <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ themeSummary }}</text>
@@ -1992,6 +2069,289 @@ export default createGaragePage({ lite: false })
   selected-color: #f4faf8;
   font-size: 22px;
 }
+.square-shell {
+  width: 100%;
+  height: 100%;
+  padding: 13px 15px 0;
+  flex-direction: column;
+  align-items: center;
+}
+.square-shell-classic {
+  background-color: #0b141e;
+  background: linear-gradient(to bottom, #172937, #0b141e);
+}
+.square-shell-night {
+  background-color: rgba(11, 20, 30, 0.79);
+}
+.square-shell-day {
+  background-color: rgba(229, 244, 246, 0.83);
+}
+.square-header {
+  width: 306px;
+  height: 37px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.square-identity {
+  flex: 1;
+  margin-right: 7px;
+  flex-direction: column;
+  justify-content: center;
+}
+.square-model {
+  width: 100%;
+  height: 19px;
+  color: #f2f7fa;
+  font-size: 15px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.square-connection {
+  height: 15px;
+  align-items: center;
+}
+.square-status {
+  color: #a9bac8;
+  font-size: 11px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.square-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background-color: #f0b77a;
+}
+.square-dot-online {
+  background-color: #62cba0;
+}
+.square-utility {
+  height: 37px;
+  flex-shrink: 0;
+  padding: 0 7px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  border-width: 1px;
+  border-color: #2a3c4a;
+  background-color: #172934;
+}
+.square-utility-day {
+  border-color: #b6d0d5;
+  background-color: rgba(238, 248, 249, 0.88);
+}
+.square-refresh {
+  margin-right: 6px;
+}
+.square-refresh-text {
+  min-width: 34px;
+  max-width: 84px;
+  margin-left: 4px;
+  text-align: center;
+}
+.square-settings {
+  width: 37px;
+  padding: 0;
+}
+.square-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+.square-hero {
+  width: 306px;
+  height: 113px;
+  flex-shrink: 0;
+}
+.square-car {
+  position: absolute;
+  left: -9px;
+  top: -11px;
+  width: 324px;
+  height: 131px;
+  object-fit: contain;
+}
+.square-motion {
+  position: absolute;
+  right: 0;
+  top: 10px;
+  height: 19px;
+  align-items: center;
+}
+.square-motion-icon {
+  margin-right: 3px;
+}
+.square-summary {
+  width: 306px;
+  height: 49px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.square-total {
+  width: 127px;
+  height: 49px;
+  margin-right: 2px;
+  align-items: flex-end;
+}
+.square-range {
+  color: #f2f7fa;
+  font-size: 42px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.square-range-compact {
+  max-width: 97px;
+  font-size: 34px;
+}
+.square-unit {
+  margin: 0 0 7px 3px;
+  color: #a9bac8;
+  font-size: 14px;
+}
+.square-energy {
+  flex: 1;
+  align-items: center;
+}
+.square-energy-item {
+  flex: 1;
+  margin-left: 10px;
+  flex-direction: column;
+}
+.square-energy-reading {
+  height: 20px;
+  align-items: center;
+}
+.square-energy-value {
+  margin-left: 4px;
+  flex: 1;
+  color: #f2f7fa;
+  font-size: 13px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.square-track {
+  width: 100%;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background-color: #29404d;
+}
+.square-track-day {
+  background-color: #bed1d6;
+}
+.square-fill {
+  height: 3px;
+  border-radius: 2px;
+}
+.square-fill-electric {
+  background-color: #86dced;
+}
+.square-fill-fuel {
+  background-color: #f4bd83;
+}
+.square-fill-electric-day {
+  background-color: #126d81;
+}
+.square-fill-fuel-day {
+  background-color: #aa631d;
+}
+.square-divider {
+  width: 306px;
+  height: 1px;
+  margin: 3px 0 4px;
+  flex-shrink: 0;
+  background-color: #243645;
+}
+.square-divider-day {
+  background-color: #b1c8cc;
+}
+.square-grid {
+  width: 306px;
+  flex-shrink: 0;
+  flex-direction: column;
+}
+.square-row {
+  width: 100%;
+  justify-content: space-between;
+}
+.square-row-lower {
+  margin-top: 7px;
+}
+.square-tile {
+  width: 149px;
+  height: 48px;
+  padding: 0 11px;
+  align-items: center;
+  border-radius: 13px;
+  border-width: 1px;
+  border-color: #2a3c4a;
+  background-color: #172531;
+}
+.square-tile-day {
+  border-color: #dfeeed;
+  background-color: rgba(239, 247, 248, 0.92);
+}
+.square-key {
+  border-color: #366475;
+  background-color: #193341;
+}
+.square-key-day {
+  border-color: #a4d6dc;
+  background-color: #d9f3f5;
+}
+.square-tile-single {
+  width: 100%;
+  justify-content: center;
+}
+.square-tile-trio {
+  width: 97px;
+  height: 103px;
+  padding: 0 5px;
+  flex-direction: column;
+  justify-content: center;
+}
+.square-tile-icon {
+  width: 23px;
+  height: 23px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+.square-tile-copy {
+  margin-left: 8px;
+  flex-direction: column;
+  justify-content: center;
+}
+.square-tile-copy-trio {
+  margin: 6px 0 0;
+  align-items: center;
+}
+.square-tile-label {
+  max-width: 88px;
+  color: #f2f7fa;
+  font-size: 14px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.square-tile-hint {
+  color: #a9bac8;
+  font-size: 10px;
+  lines: 1;
+}
+.square-empty {
+  width: 100%;
+  height: 103px;
+  padding: 0 12px;
+  color: #dce8f1;
+  font-size: 13px;
+  text-align: center;
+  lines: 3;
+}
 .theme-ink-day {
   color: #152c3c;
 }
@@ -2010,76 +2370,227 @@ export default createGaragePage({ lite: false })
 .theme-stage-night {
   background-color: #0d1626;
 }
-.watch-single-page {
-  padding: 16px 24px 12px;
-  justify-content: space-between;
+.round-dial {
+  width: 100%;
+  height: 100%;
+  padding-top: 30px;
+  flex-direction: column;
+  align-items: center;
 }
-.watch-single-top {
-  height: 24px;
-  padding: 0 10px;
+.round-dial-reveal {
+  animation-name: round-dial-in;
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+@keyframes round-dial-in {
+  0% { opacity: 0.3; }
+  100% { opacity: 1; }
+}
+.round-name {
+  width: 170px;
+  height: 21px;
+  font-size: 15px;
+  font-weight: bold;
+}
+.round-car,
+.round-car-message {
+  width: 212px;
+  height: 72px;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
 }
-.watch-single-refresh-icon {
-  width: 13px;
-  height: 13px;
-  margin-right: 5px;
+.round-car,
+.round-icon,
+.round-tile-icon {
   object-fit: contain;
 }
-.watch-single-top-text {
-  color: #e6effc;
-  font-size: 14px;
-  lines: 1;
-}
-.watch-single-range {
-  margin-top: 2px;
-  color: #c8d7eb;
-  font-size: 12px;
+.round-name,
+.round-message,
+.round-total,
+.round-motion,
+.round-energy-value,
+.round-meta-text,
+.round-empty {
+  color: #eaf3fa;
+  text-align: center;
   lines: 1;
   text-overflow: ellipsis;
-  text-align: center;
 }
-.watch-single-car {
-  width: 280px;
-  height: 118px;
+.round-message {
+  width: 198px;
+  font-size: 15px;
+  lines: 2;
+}
+.round-summary,
+.round-energy,
+.round-meta {
+  width: 224px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.round-summary {
+  height: 25px;
+}
+.round-total {
+  font-size: 20px;
+  font-weight: bold;
+}
+.round-motion {
+  max-width: 86px;
+  margin-left: 9px;
+  font-size: 12px;
+}
+.round-energy {
+  height: 23px;
+}
+.round-energy-item {
+  width: 96px;
+  margin: 0 3px;
+  flex-direction: column;
+  align-items: center;
+}
+.round-energy-reading {
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+}
+.round-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+}
+.round-energy-value,
+.round-meta-text {
+  font-size: 12px;
+}
+.round-energy-track {
+  width: 78px;
+  height: 2px;
+  margin-top: 1px;
+  background-color: #3a4653;
+}
+.round-energy-track-day {
+  background-color: #afbec6;
+}
+.round-energy-fill {
+  height: 2px;
+}
+.round-meta {
+  height: 26px;
+}
+.round-refresh {
+  width: 144px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: #192636;
+  align-items: center;
+  justify-content: center;
+}
+.round-mode {
+  width: 74px;
+  margin-left: 4px;
+}
+.round-grid {
+  width: 232px;
+  height: 92px;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+}
+.round-row {
+  width: 224px;
+  height: 44px;
+  flex-shrink: 0;
+  justify-content: space-around;
+}
+.round-row-lower {
+  width: 188px;
   margin-top: 4px;
-  object-fit: contain;
 }
-.watch-single-car-grid {
-  height: 68px;
+.round-row-single {
+  margin-top: 21px;
 }
-.watch-single-grid {
-  width: 256px;
+.round-tile {
+  width: 104px;
+  height: 44px;
+  border-radius: 13px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
-.watch-single-row {
-  width: 252px;
-  margin-top: 4px;
-  justify-content: space-around;
+.round-tile-lower {
+  width: 88px;
 }
-.watch-single-row-grid {
-  width: 240px;
-  margin-top: 6px;
-  justify-content: space-around;
+.round-tile-trio {
+  width: 70px;
 }
-.watch-cell-single-compact {
-  height: 74px;
+.round-tile-icon {
+  width: 18px;
+  height: 18px;
 }
-.watch-cell-single-grid {
-  width: 112px;
-  height: 60px;
-  padding: 2px 4px;
+.round-tile-label {
+  margin-top: 0;
+  font-size: 13px;
+  line-height: 14px;
 }
-.watch-orb-icon-single-grid {
-  width: 26px;
-  height: 26px;
+.round-tile-hint {
+  margin-top: 0;
+  font-size: 10px;
+  line-height: 11px;
 }
-.watch-single-settings-pill {
+.round-empty {
+  width: 194px;
+  margin-top: 22px;
+  font-size: 13px;
+  lines: 2;
+}
+.round-settings {
+  width: 76px;
+  height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  flex-shrink: 0;
+}
+.round-ink-day {
+  color: #172f42;
+}
+.round-surface-day {
+  background-color: rgba(243, 248, 252, 0.84);
+}
+.round-skeleton {
+  flex-shrink: 0;
+  border-radius: 8px;
+  background-color: #3b444e;
+}
+.round-skeleton-name {
+  width: 86px;
+  height: 12px;
+  margin: 4px 0 5px;
+}
+.round-skeleton-car {
+  width: 174px;
+  height: 56px;
+  margin: 8px 0;
+  border-radius: 15px;
+}
+.round-skeleton-status {
+  width: 120px;
+  height: 15px;
+  margin: 5px 0;
+}
+.round-skeleton-energy {
+  width: 157px;
+  height: 9px;
+  margin: 7px 0;
+}
+.round-skeleton-meta {
   width: 108px;
-  height: 32px;
-  border-radius: 16px;
-  margin-top: 4px;
+  height: 10px;
+  margin: 8px 0;
+}
+.round-skeleton-day {
+  background-color: #9daab4;
 }
 </style>

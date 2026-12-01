@@ -1860,6 +1860,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         settingsScroll.addView(settingsContent, new ScrollView.LayoutParams(-1, -2));
 
         settingsContent.addView(text("设置", 21, 18, INK, true));
+        settingsContent.addView(text(getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE), 12, 11, MUTED, false));
         LinearLayout themeBox = new LinearLayout(this);
         themeBox.setOrientation(LinearLayout.VERTICAL);
         bindSurface(themeBox, META, 12);
@@ -2044,7 +2046,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         carImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (roundScreen) carImageView.setPadding(r(8), 0, r(8), 0);
         LinearLayout.LayoutParams carParams = new LinearLayout.LayoutParams(-1, 0, 1);
-        carParams.topMargin = u(4, 4);
+        carParams.topMargin = r(roundScreen ? 15 : 4);
         page.addView(carImageView, carParams);
         LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, u(25, 24));
         motionParams.bottomMargin = r(6);
