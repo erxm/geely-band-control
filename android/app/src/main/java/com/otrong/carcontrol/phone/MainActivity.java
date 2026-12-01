@@ -52,6 +52,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Switch;
 import android.widget.Toast;
@@ -184,6 +185,7 @@ public final class MainActivity extends Activity {
     private TextView themeTitle;
     private TextView themeSummary;
     private Button bandDisplayButton;
+    private Button autoExitButton;
     private Switch hapticsToggle;
 
     @Override public void onCreate(Bundle state) {
@@ -497,6 +499,8 @@ public final class MainActivity extends Activity {
         hapticsRow.addView(hapticsToggle);
         hapticsRow.setOnClickListener(view -> hapticsToggle.toggle());
         add(bandPanel, hapticsRow, 8);
+        autoExitButton = button("息屏自动退出", this::chooseAutoExitSeconds);
+        add(bandPanel, autoExitButton, 8);
         add(bandPanel, text("仅在搭配小米手环或手表端「腕上车控」时需要启动通信。", 13, MUTED, false), 8);
         addHomeFeature(screen, HomeFeature.WEARABLE, bandPanel);
 
@@ -820,6 +824,69 @@ public final class MainActivity extends Activity {
                         }).setNegativeButton("取消", null).show();
     }
 
+    private void chooseAutoExitSeconds() {
+        int current = app.wearableAutoExitSeconds();
+        final int[] selectedSeconds = {current > 0 ? current : GarageApp.DEFAULT_AUTO_EXIT_SECONDS};
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(12), dp(20), dp(8));
+
+        LinearLayout toggleRow = row();
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView toggleLabel = text("启用息屏自动退出", 15, INK, false);
+        toggleRow.addView(toggleLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch enabledSwitch = styledSwitch("启用息屏自动退出");
+        enabledSwitch.setChecked(current > 0);
+        toggleRow.addView(enabledSwitch);
+        content.addView(toggleRow);
+
+        TextView summary = text("", 14, MUTED, false);
+        add(content, summary, 12);
+
+        SeekBar seekBar = new SeekBar(this);
+        seekBar.setContentDescription("息屏自动退出时长");
+        seekBar.setMax(GarageApp.MAX_AUTO_EXIT_SECONDS - GarageApp.MIN_AUTO_EXIT_SECONDS);
+        seekBar.setProgress(selectedSeconds[0] - GarageApp.MIN_AUTO_EXIT_SECONDS);
+        seekBar.setEnabled(enabledSwitch.isChecked());
+        add(content, seekBar, 10);
+
+        LinearLayout bounds = row();
+        TextView minLabel = text(GarageApp.MIN_AUTO_EXIT_SECONDS + " 秒", 12, MUTED, false);
+        TextView maxLabel = text(GarageApp.MAX_AUTO_EXIT_SECONDS + " 秒", 12, MUTED, false);
+        maxLabel.setGravity(Gravity.END);
+        bounds.addView(minLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        bounds.addView(maxLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        add(content, bounds, 4);
+
+        Runnable refreshSummary = () -> {
+            if (enabledSwitch.isChecked()) {
+                summary.setText("Vela 息屏后 " + selectedSeconds[0] + " 秒返回表盘。完整版可在表端关闭。");
+            } else {
+                summary.setText("Lite 已关闭自动退出。完整版可在表端关闭。");
+            }
+        };
+        refreshSummary.run();
+
+        enabledSwitch.setOnCheckedChangeListener((buttonView, checked) -> {
+            seekBar.setEnabled(checked);
+            refreshSummary.run();
+        });
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                selectedSeconds[0] = GarageApp.MIN_AUTO_EXIT_SECONDS + progress;
+                refreshSummary.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        dialogs.builder().setTitle("息屏自动退出")
+                .setView(content)
+                .setPositiveButton("确定", (dialog, which) -> app.setWearableAutoExitSeconds(
+                        enabledSwitch.isChecked() ? selectedSeconds[0] : 0))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void renderThemes(ZonedDateTime now) {
         ThemeConfig.Variant system = ThemeStyles.systemVariant(this);
         ThemeStyles.Palette phonePalette = renderPhoneTheme(now, system);
@@ -880,6 +947,8 @@ public final class MainActivity extends Activity {
         vehicleNameText.setText(app.vehicleName());
         vehicleNameSetting.setText(app.vehicleName());
         bandDisplayButton.setText("手环布局 · " + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
+        int autoExit = app.wearableAutoExitSeconds();
+        autoExitButton.setText("息屏自动退出 · " + (autoExit <= 0 ? "关闭" : autoExit + " 秒"));
         hapticsToggle.setChecked(app.wearableHaptics());
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         showWidget(card);
