@@ -2106,7 +2106,7 @@ export default createGaragePage({ lite: false })
 }
 .square-header {
   width: 306px;
-  height: 74px;
+  height: 92px;
   flex-shrink: 0;
   flex-direction: column;
 }
@@ -2133,12 +2133,14 @@ export default createGaragePage({ lite: false })
 }
 .square-states {
   width: 100%;
-  height: 20px;
+  height: 38px;
   margin-top: 6px;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
 }
 .square-state {
+  height: 19px;
+  flex-shrink: 0;
   align-items: center;
 }
 .square-state-text {
@@ -2168,14 +2170,14 @@ export default createGaragePage({ lite: false })
 }
 .square-refresh {
   margin-right: 5px;
-  padding: 0 4px;
+  padding: 0 2px;
 }
 .square-refresh-text {
   min-width: 34px;
-  max-width: 76px;
+  max-width: 82px;
   margin-left: 4px;
   color: #a9bac8;
-  font-size: 12px;
+  font-size: 14px;
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
@@ -2210,13 +2212,13 @@ export default createGaragePage({ lite: false })
 }
 .square-hero {
   width: 306px;
-  height: 91px;
+  height: 73px;
   flex-shrink: 0;
 }
 .square-car {
   position: absolute;
   left: -9px;
-  top: -23px;
+  top: -35px;
   width: 324px;
   height: 131px;
   object-fit: contain;
@@ -2255,18 +2257,18 @@ export default createGaragePage({ lite: false })
 }
 .square-energy-item {
   flex: 1;
-  margin-left: 10px;
+  margin-left: 6px;
   flex-direction: column;
 }
 .square-energy-reading {
-  height: 20px;
+  height: 23px;
   align-items: center;
 }
 .square-energy-value {
   margin-left: 4px;
   flex: 1;
   color: #f2f7fa;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
@@ -2401,11 +2403,11 @@ export default createGaragePage({ lite: false })
   max-height: 184px;
 }
 .flat-car-rect {
-  top: 0;
+  top: -8px;
   height: 131px;
 }
 .flat-car-tall {
-  top: 23px;
+  top: 13px;
   height: 154px;
 }
 .flat-grid-rect {
