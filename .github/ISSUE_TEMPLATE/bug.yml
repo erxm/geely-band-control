@@ -17,5 +17,5 @@ body:
   - type: textarea
     id: evidence
     attributes:
-      label: 脱敏截图或日志
-      description: 去除账号、车牌、VIN、位置、设备标识与凭据。敏感安全问题按 SECURITY.md 私密反馈。
+      label: 脱敏诊断包 / 截图 / 日志
+      description: 建议在手机端「运行日志 → 复制 / 导出」生成脱敏诊断包并粘贴或上传附件（已自动汇总品牌小组件快照、穿戴握手、最近派发与蓝牙钥匙状态机转移，并脱敏 MAC 与 VIN）。提交前仍请检查去除账号、车牌、位置与凭据。敏感安全问题按 SECURITY.md 私密反馈。

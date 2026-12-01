@@ -4,11 +4,17 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Pure-Java diagnostic formatting helpers for wearable connectivity troubleshooting.
  */
 final class WearDiagnostics {
+    private static final Pattern MAC_PATTERN = Pattern.compile("(?i)\\b([0-9a-f]{2}(?::[0-9a-f]{2}){3}):([0-9a-f]{2}:[0-9a-f]{2})\\b");
+    private static final Pattern VIN_PATTERN = Pattern.compile("\\b[A-HJ-NPR-Z0-9]{17}\\b");
+
     private WearDiagnostics() {}
 
     private static Throwable unwrap(Throwable error) {
@@ -119,6 +125,129 @@ final class WearDiagnostics {
                 out.append(" — ").append(event.detail());
             }
             out.append('\n');
+        }
+        return out.toString();
+    }
+
+    static String sanitizeText(String text) {
+        if (text == null || text.isEmpty()) return "";
+        Matcher mac = MAC_PATTERN.matcher(text);
+        String maskedMac = mac.replaceAll("**:**:**:**:$2");
+        return VIN_PATTERN.matcher(maskedMac).replaceAll("[VIN_REDACTED]");
+    }
+
+    static String formatWidgetSnapshot(
+            BrandConfig brand,
+            boolean hasPrimaryCard,
+            boolean hasValidReading,
+            boolean armed,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        StringBuilder out = new StringBuilder();
+        out.append("品牌: ").append(brand == null ? "未选择" : brand.brand.name())
+                .append(" (").append(brand == null ? "-" : brand.name).append(')')
+                .append(" | 绑定卡片: ").append(hasPrimaryCard)
+                .append(" | 有效车况: ").append(hasValidReading)
+                .append(" | 允许车控: ").append(armed).append('\n');
+        if (controls == null || controls.isEmpty()) {
+            out.append("槽位快照: 无可用控件\n");
+            return out.toString();
+        }
+        for (var entry : controls.entrySet()) {
+            CarAction action = entry.getKey();
+            BrandAdapter.Control control = entry.getValue();
+            BrandAdapter.Target target = control == null ? null : control.target();
+            out.append("  - action=").append(action.id);
+            if (target == null) {
+                out.append(" | target=null");
+            } else {
+                out.append(" | slot=").append(target.slot())
+                        .append(" | dir=").append(target.direction() == null ? "-" : target.direction().name())
+                        .append(" | state=").append(control.slotState().isEmpty() ? "ready" : control.slotState());
+                String category = target.lynkCategory();
+                if (!category.isEmpty()) out.append(" | category=").append(category);
+            }
+            if (control != null && !control.blockedReason().isEmpty()) {
+                out.append(" | blocked=").append(sanitizeText(control.blockedReason()));
+            }
+            out.append('\n');
+        }
+        return out.toString();
+    }
+
+    static String formatSanitizedDiagnosticBundle(
+            String appVersion,
+            int sdkInt,
+            String deviceModel,
+            String environmentSummary,
+            boolean serviceRunning,
+            String linkStatus,
+            boolean canAuthorize,
+            boolean authorizing,
+            String widgetSnapshot,
+            List<ActionRouter.DispatchHistoryEntry> dispatches,
+            List<CarProximityEngine.TransitionEntry> transitions,
+            List<GarageApp.UiEvent> events) {
+        StringBuilder out = new StringBuilder();
+        out.append("口袋车控脱敏诊断包\n");
+        out.append("伴侣版本: ").append(appVersion).append('\n');
+        out.append("系统: Android API ").append(sdkInt).append(" / ").append(deviceModel).append('\n');
+        if (environmentSummary != null && !environmentSummary.isEmpty()) {
+            out.append("通道环境: ").append(sanitizeText(environmentSummary)).append('\n');
+        }
+        out.append("通信服务: ").append(serviceRunning ? "运行中" : "已停止")
+                .append(" | 握手状态: ").append(sanitizeText(linkStatus))
+                .append(" | 可授权: ").append(canAuthorize)
+                .append(" | 授权等待中: ").append(authorizing).append('\n');
+
+        out.append("--- 品牌与小组件脱敏快照 ---\n");
+        out.append(widgetSnapshot == null || widgetSnapshot.isEmpty() ? "暂无\n" : widgetSnapshot);
+
+        SimpleDateFormat time = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
+        out.append("--- 最近 ActionRouter 派发（最多 20 条） ---\n");
+        if (dispatches == null || dispatches.isEmpty()) {
+            out.append("暂无派发记录\n");
+        } else {
+            for (int i = dispatches.size() - 1; i >= 0; i--) {
+                ActionRouter.DispatchHistoryEntry item = dispatches.get(i);
+                out.append('[').append(time.format(new Date(item.timeMs()))).append("] ")
+                        .append(item.entry()).append(" | ").append(item.action())
+                        .append(" -> ").append(item.state());
+                if (item.note() != null && !item.note().isEmpty()) {
+                    out.append(" (").append(sanitizeText(item.note())).append(')');
+                }
+                out.append('\n');
+            }
+        }
+
+        out.append("--- 最近 GalaxyKey 状态机转移（最多 20 条） ---\n");
+        if (transitions == null || transitions.isEmpty()) {
+            out.append("暂无状态机转移记录\n");
+        } else {
+            for (int i = transitions.size() - 1; i >= 0; i--) {
+                CarProximityEngine.TransitionEntry item = transitions.get(i);
+                out.append('[').append(time.format(new Date(item.timeMs()))).append("] ")
+                        .append(item.fromState()).append(" -> ").append(item.toState());
+                if (item.detail() != null && !item.detail().isEmpty()) {
+                    out.append(" (").append(sanitizeText(item.detail())).append(')');
+                }
+                out.append('\n');
+            }
+        }
+
+        out.append("--- 最近运行日志 ---\n");
+        if (events == null || events.isEmpty()) {
+            out.append("暂无记录\n");
+        } else {
+            for (int i = events.size() - 1; i >= 0; i--) {
+                GarageApp.UiEvent event = events.get(i);
+                out.append('[').append(time.format(new Date(event.time()))).append("] ");
+                if (event.warning()) out.append("[!] ");
+                out.append(sanitizeText(event.title()));
+                if (event.detail() != null && !event.detail().isEmpty()) {
+                    out.append(" — ").append(sanitizeText(event.detail()));
+                }
+                out.append('\n');
+            }
         }
         return out.toString();
     }

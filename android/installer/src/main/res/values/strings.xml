@@ -29,6 +29,12 @@
     <string name="phone_installed">手机已安装 %1$s</string>
     <string name="phone_not_installed">手机尚未安装</string>
     <string name="install_or_update">安装或更新</string>
+    <string name="choose_local_rpk">选择本地 RPK</string>
+    <string name="choose_local_watch_apk">选择本地手表 APK</string>
+    <string name="reading_local_package">正在读取并检查所选安装包…</string>
+    <string name="local_package_selected">%1$s\n%2$s\n%3$s</string>
+    <string name="local_rpk_mismatch">当前设备需要 %1$s，请重新选择 RPK 或恢复自动选包。</string>
+    <string name="reset_local_package">恢复自动选包</string>
     <string name="band_10_pro">小米手环 10 Pro</string>
     <string name="band_8_pro">小米手环 8 Pro</string>
     <string name="band_9_pro">小米手环 9 Pro</string>

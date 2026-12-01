@@ -26,8 +26,8 @@ android {
         applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
-        versionCode 63
-        versionName '0.4.2'
+        versionCode 64
+        versionName '0.4.3'
     }
 
     sourceSets.main.assets.srcDir assetsDir

@@ -10,7 +10,12 @@ enum LynkConfirmation {
     WINDOW_TOGGLE("切换车窗"),
     LOCK_TOGGLE("切换车锁"),
     TRUNK_TOGGLE("切换后备箱", "确认打开后备箱", "确认开启后备箱", "确认关闭后备箱",
-            "确认打开尾门", "确认开启尾门", "确认关闭尾门", "确认打开电动尾门", "确认开启电动尾门", "确认关闭电动尾门");
+            "确认打开尾门", "确认开启尾门", "确认关闭尾门", "确认打开电动尾门", "确认开启电动尾门", "确认关闭电动尾门"),
+    FIND("寻车"),
+    ENGINE("发动机"),
+    SUNROOF("天窗"),
+    HEAT("快速升温"),
+    COOL("快速降温");
 
     final String label;
     private final String[] titles;
@@ -18,6 +23,10 @@ enum LynkConfirmation {
     LynkConfirmation(String label, String... titles) {
         this.label = label;
         this.titles = titles;
+    }
+
+    String functionName() {
+        return label.startsWith("切换") ? label.substring("切换".length()) : label;
     }
 
     static LynkConfirmation forMark(String ownerCategory, ControlDirection direction) {

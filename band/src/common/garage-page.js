@@ -37,6 +37,8 @@ const MAX_REPLY_BYTES = 2048
 const EVENT_LOG_KEY = 'connection-events'
 const EVENT_LOG_LIMIT = 20
 const HAPTICS_KEY = 'control-haptics'
+const AUTO_EXIT_KEY = 'auto-exit'
+const AUTO_EXIT_DELAY_MS = 10000
 const THEME_LOCAL_KEY = 'theme-local'
 const THEME_PHONE_KEY = 'theme-phone'
 const RECT_TWO_PAGE_KEY = 'rect-two-page'
@@ -338,6 +340,7 @@ export function createGaragePage(options = {}) {
     themePhoneSummary: '经典',
     diagnosticLines: [],
     hapticsEnabled: true,
+    autoExitEnabled: true,
     rectTwoPage: false,
     circleTwoPage: true,
     toastText: '',
@@ -480,6 +483,9 @@ export function createGaragePage(options = {}) {
     this.savingEventLog = false
     this.eventLogDirty = false
     this.hapticsLoaded = false
+    this.autoExitLoaded = false
+    this.hiddenAt = 0
+    this.autoExitTimer = null
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
     this.circleTwoPageLoaded = false
@@ -735,6 +741,11 @@ export function createGaragePage(options = {}) {
   },
 
   onShow() {
+    if (this.shouldAutoExitOnShow()) {
+      this.exitToWatchface()
+      return
+    }
+    this.clearAutoExit()
     this.visible = true
     this.refreshTheme()
     this.reportedLinkIssue = false
@@ -760,6 +771,7 @@ export function createGaragePage(options = {}) {
       if (!Object.keys(this.controlIconUris).length) this.loadControlIconCache()
       if (!LITE) this.loadEventLog()
       this.loadHapticsSetting()
+      this.loadAutoExitSetting()
       this.loadRectTwoPageSetting()
       this.syncStatus()
     }, 100)
@@ -1099,6 +1111,68 @@ export function createGaragePage(options = {}) {
     }
   },
 
+  loadAutoExitSetting() {
+    if (this.autoExitLoaded) return
+    const loaded = value => {
+      if (this.autoExitLoaded) return
+      this.autoExitEnabled = value !== 'off'
+      this.autoExitLoaded = true
+      if (!this.autoExitEnabled) this.clearAutoExit()
+    }
+    try {
+      const storage = this.eventStorage || this.themeStorage || require('@system.storage')
+      storage.get({ key: AUTO_EXIT_KEY, success: loaded, fail: () => loaded('') })
+    } catch (_) {
+      loaded('')
+    }
+  },
+
+  changeAutoExit(event) {
+    if (LITE) return
+    const enabled = event.checked === true
+    if (this.autoExitLoaded && this.autoExitEnabled === enabled) return
+    this.autoExitLoaded = true
+    this.autoExitEnabled = enabled
+    if (!enabled) this.clearAutoExit()
+    try {
+      const storage = this.eventStorage || this.themeStorage || require('@system.storage')
+      storage.set({ key: AUTO_EXIT_KEY, value: enabled ? 'on' : 'off' })
+    } catch (_) {
+      // The setting still applies while this page is open.
+    }
+  },
+
+  clearAutoExit() {
+    clearTimeout(this.autoExitTimer)
+    this.autoExitTimer = null
+    this.hiddenAt = 0
+  },
+
+  shouldAutoExitOnShow() {
+    if (!this.autoExitEnabled || !this.hiddenAt) return false
+    return Date.now() - this.hiddenAt >= AUTO_EXIT_DELAY_MS
+  },
+
+  scheduleAutoExit() {
+    if (!this.autoExitEnabled || this.destroyed) return
+    if (!this.hiddenAt) this.hiddenAt = Date.now()
+    if (this.autoExitTimer !== null) return
+    this.autoExitTimer = setTimeout(() => {
+      this.autoExitTimer = null
+      if (!this.visible && this.autoExitEnabled && !this.destroyed) {
+        this.exitToWatchface()
+      }
+    }, AUTO_EXIT_DELAY_MS)
+  },
+
+  exitToWatchface() {
+    this.clearAutoExit()
+    if (this.destroyed) return
+    if (this.$app && typeof this.$app.exit === 'function') {
+      this.$app.exit()
+    }
+  },
+
   loadRectTwoPageSetting() {
     if (this.rectTwoPageLoaded || this.rectDisplayTimer !== null) return
     const loaded = value => {
@@ -1279,6 +1353,7 @@ export function createGaragePage(options = {}) {
 
   onHide() {
     this.stopSession()
+    this.scheduleAutoExit()
   },
 
   stopSession() {
@@ -1300,6 +1375,7 @@ export function createGaragePage(options = {}) {
 
   onDestroy() {
     this.destroyed = true
+    this.clearAutoExit()
     clearTimeout(this.focusTimer)
     this.focusTimer = null
     clearTimeout(this.layoutReadyTimer)

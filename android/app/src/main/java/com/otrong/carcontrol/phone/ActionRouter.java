@@ -45,7 +45,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PHONE_QUICK, PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {}
@@ -69,6 +69,7 @@ final class ActionRouter {
         }
     }
     record DispatchResult(String state, String note) {}
+    record DispatchHistoryEntry(long timeMs, String entry, String action, String state, String note) {}
     private record RequestKey(ModuleRegistry.Wear transport, String device, String id) {}
     private record Receipt(BandMessage request, String state, String note) {}
 
@@ -78,6 +79,7 @@ final class ActionRouter {
     private final LegacyLynkConfirmation legacyLynk;
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
     private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
+    private final List<DispatchHistoryEntry> dispatchHistory = new ArrayList<>();
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -188,7 +190,7 @@ final class ActionRouter {
         CarAction action;
         BrandAdapter.Control control;
         if (toggle != null) {
-            String function = toggle.label.substring("切换".length());
+            String function = toggle.functionName();
             Map.Entry<CarAction, BrandAdapter.Control> selected = null;
             for (var entry : app.activeBrand().resolve().entrySet()) {
                 BrandAdapter.Target target = entry.getValue().target();
@@ -231,10 +233,13 @@ final class ActionRouter {
             result = new DispatchResult("confirm", "请在手机确认米家语音操作");
         } else {
             result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(),
-                    toggle, proposal.label()));
+                    lynkConfirmation(control.target()), proposal.label()));
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
+        if (!"dispatched".equals(result.state())) {
+            recordDispatch(LegacyEntry.MI_HOME.name(), action.id, result.state(), result.note());
+        }
         reportMiHomeResult(proposal.label(), result);
     }
 
@@ -280,7 +285,7 @@ final class ActionRouter {
         }
         DispatchResult result = blocked.isEmpty()
                 ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(),
-                        pending.toggle(), pending.title()))
+                        lynkConfirmation(control.target()), pending.title()))
                 : new DispatchResult("blocked", blocked);
         Log.i(TAG, "event=dispatch_result id=" + pending.id() + " type=voice_confirmation action="
                 + pending.action().id + " result=" + result.state());
@@ -292,6 +297,11 @@ final class ActionRouter {
             case WINDOW_TOGGLE -> target.isLynkWindow();
             case LOCK_TOGGLE -> target.isLynkLock();
             case TRUNK_TOGGLE -> target.isLynkTrunk();
+            case FIND -> target.isLynkFind();
+            case ENGINE -> target.isLynkEngine();
+            case SUNROOF -> target.isLynkSunroof();
+            case HEAT -> target.isLynkHeat();
+            case COOL -> target.isLynkCool();
             default -> false;
         };
     }
@@ -404,10 +414,49 @@ final class ActionRouter {
         return note;
     }
 
-    private boolean canUseGalaxyPhoneKey() {
+    private boolean canUsePhoneUi() {
         KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
-        return app.brand == BrandConfig.GALAXY && app.widgets != null && app.phoneVisible()
-                && keyguard != null && !keyguard.isKeyguardLocked();
+        return app.widgets != null && app.phoneVisible() && keyguard != null && !keyguard.isKeyguardLocked();
+    }
+
+    private boolean canUseGalaxyPhoneKey() {
+        return app.brand == BrandConfig.GALAXY && canUsePhoneUi();
+    }
+
+    BrandAdapter.Control quickActionControl(CarAction action) {
+        if (app.widgets == null) return null;
+        if (app.brand == BrandConfig.LYNKCO) {
+            if (action != CarAction.FIND) return null;
+            BrandAdapter.Control selected = null;
+            for (BrandAdapter.Control candidate : app.activeBrand().resolve().values()) {
+                if (candidate.target() != null && candidate.target().isLynkFind()) {
+                    if (selected != null) return null;
+                    selected = candidate;
+                }
+            }
+            return selected;
+        }
+        return control(action);
+    }
+
+    String executePhoneQuickAction(CarAction action) {
+        if (!canUsePhoneUi()) {
+            return "请解锁手机并在口袋车控首页触发";
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return blocked;
+        BrandAdapter.Control control = quickActionControl(action);
+        if (control == null || control.target() == null) return UNMAPPED.replace("银河", app.brand.name);
+        if (!ConfirmationCoordinator.isStatelessQuickAction(action, control.target())) {
+            return "该动作不支持手机快捷直达";
+        }
+        if (!control.ready()) return control.blockedReason();
+        BrandAdapter.Target target = control.target();
+        DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.PHONE_QUICK, null, action,
+                target, lynkConfirmation(target), null));
+        String note = "dispatched".equals(result.state()) ? "已发送「" + action.label + "」" : result.note();
+        app.setResult(app.brand.name + " · " + note);
+        return note;
     }
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
@@ -444,12 +493,29 @@ final class ActionRouter {
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
+        DispatchResult result = executeDispatchControl(authorized);
+        recordDispatch(authorized.entry().name(), authorized.action().id, result.state(), result.note());
+        return result;
+    }
+
+    private void recordDispatch(String entry, String action, String state, String note) {
+        dispatchHistory.add(new DispatchHistoryEntry(System.currentTimeMillis(), entry, action, state,
+                note == null ? "" : note));
+        if (dispatchHistory.size() > 20) dispatchHistory.remove(0);
+    }
+
+    List<DispatchHistoryEntry> recentDispatches() {
+        return List.copyOf(dispatchHistory);
+    }
+
+    private DispatchResult executeDispatchControl(AuthorizedTarget authorized) {
         boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME;
         GalaxyProximity proximity = app.loadedCarKey();
         boolean sourceReady = switch (authorized.entry()) {
             case MI_HOME -> app.miHomeReady();
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
+            case PHONE_QUICK -> canUsePhoneUi();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
         };
         BrandAdapter.Target target = authorized.target();

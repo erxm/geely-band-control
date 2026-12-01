@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
     private static final String SETTINGS_OPEN = "settingsOpen";
     private static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private static final int EXPORT_DIAGNOSTICS_REQUEST = 4021;
     private static final int LOG_VIEW_HEIGHT_DP = 220;
     private static final int[][] BUTTON_STATES = {{-android.R.attr.state_enabled}, {android.R.attr.state_activated}, {}};
 
@@ -141,6 +142,7 @@ public final class MainActivity extends Activity {
     private AlertDialog officialDialog;
     private AlertDialog voiceConfirmationDialog;
     private Button confirmationSettings;
+    private Button quickFind;
     private Button voiceConfirmation;
     private ThemeClock themeClock;
     private final ThemeStyles themeStyles = new ThemeStyles();
@@ -403,6 +405,8 @@ public final class MainActivity extends Activity {
         add(controlPanel, liveControl, 12);
         confirmationSettings = button("二次确认设置", this::showControlConfirmationSettings);
         add(controlPanel, confirmationSettings, 8);
+        quickFind = button("一键寻车", () -> toast(app.actions.executePhoneQuickAction(CarAction.FIND)));
+        add(controlPanel, quickFind, 8);
         voiceConfirmation = button("确认米家语音操作", () -> showVoiceConfirmation(null));
         voiceConfirmation.setActivated(true);
         add(controlPanel, voiceConfirmation, 8);
@@ -476,6 +480,10 @@ public final class MainActivity extends Activity {
         copyLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
         copyLogs.setOnClickListener(view -> copyDiagnostics());
         logHeader.addView(copyLogs);
+        TextView exportLogs = text("导出", 13, MINT, false);
+        exportLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
+        exportLogs.setOnClickListener(view -> exportDiagnosticsFile());
+        logHeader.addView(exportLogs);
         TextView clear = text("清空", 13, MINT, false);
         clear.setPadding(dp(12), dp(10), 0, dp(10));
         clear.setOnClickListener(view -> app.clearUiEvents());
@@ -911,8 +919,23 @@ public final class MainActivity extends Activity {
             toast("无法访问剪贴板");
             return;
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控诊断信息", app.exportDiagnostics()));
-        toast("已复制诊断信息与日志");
+        clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控脱敏诊断包", app.exportDiagnostics()));
+        toast("已复制脱敏诊断包");
+    }
+
+    private void exportDiagnosticsFile() {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, "pocket-car-control-diagnostics-" + stamp + ".txt");
+        try {
+            startActivityForResult(create, EXPORT_DIAGNOSTICS_REQUEST);
+        } catch (ActivityNotFoundException unavailable) {
+            copyDiagnostics();
+            toast("当前系统不支持文件导出，已复制到剪贴板");
+        }
     }
 
     private void openNotificationAccess() {
@@ -1032,6 +1055,11 @@ public final class MainActivity extends Activity {
                 case LOCK_TOGGLE -> "切换车锁（免标记，可上锁或解锁）";
                 case WINDOW_TOGGLE -> "切换车窗（免标记，可开窗或关窗）";
                 case TRUNK_TOGGLE -> "切换后备箱（免标记，可打开或关闭）";
+                case FIND -> "寻车（无状态直达）";
+                case ENGINE -> "发动机（远程启停）";
+                case SUNROOF -> "天窗";
+                case HEAT -> "快速升温";
+                case COOL -> "快速降温";
                 default -> command.label;
             } : command.label;
             codes[index] = namespace + ":" + command.name();
@@ -1142,6 +1170,8 @@ public final class MainActivity extends Activity {
         liveControl.setEnabled(armed || hasReady);
         confirmationSettings.setVisibility(controls.values().stream().anyMatch(control -> control.target() != null)
                 ? View.VISIBLE : View.GONE);
+        BrandAdapter.Control quickFindControl = armed ? app.actions.quickActionControl(CarAction.FIND) : null;
+        quickFind.setVisibility(quickFindControl != null && quickFindControl.ready() ? View.VISIBLE : View.GONE);
         voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);
         phoneConfirmation.setVisibility(app.actions.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
     }
@@ -1723,6 +1753,14 @@ public final class MainActivity extends Activity {
                 app.widgets.cancelBind(id);
             }
             updateScreen();
+        } else if (request == EXPORT_DIAGNOSTICS_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                if (out == null) throw new java.io.IOException("Output stream unavailable");
+                out.write(app.exportDiagnostics().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                toast("已导出脱敏诊断包");
+            } catch (java.io.IOException failed) {
+                toast("导出失败：" + failed.getMessage());
+            }
         }
     }
 

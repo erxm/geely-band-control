@@ -1,11 +1,7 @@
 package com.otrong.carcontrol.phone;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothManager;
-import android.bluetooth.BluetoothProfile;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -27,11 +23,13 @@ final class GalaxyProximity {
 
     private final GarageApp app;
     private final SharedPreferences prefs;
+    private final CarTransport transport = new BleCarTransport();
     private GalaxyUnlockProfiles unlockProfiles;
     private Binding binding;
     private long session;
     private long revision;
     private String status = "监测未启动";
+    private List<CarProximityEngine.TransitionEntry> recentTransitions = List.of();
 
     GalaxyProximity(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -157,28 +155,25 @@ final class GalaxyProximity {
         }
     }
 
-    @SuppressLint("MissingPermission")
+    void updateTransitions(long id, List<CarProximityEngine.TransitionEntry> transitions) {
+        if (current(id) && transitions != null) {
+            recentTransitions = transitions;
+        }
+    }
+
+    List<CarProximityEngine.TransitionEntry> recentTransitions() {
+        return recentTransitions;
+    }
+
     List<PairedKey> connectedKeys() {
         List<PairedKey> result = new ArrayList<>();
-        if (!supported() || GalaxyKeyScan.missingPermissions(app).length != 0) return result;
-        BluetoothManager manager = app.getSystemService(BluetoothManager.class);
-        if (manager == null) return result;
-        try {
-            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
-                if (device.getBondState() != BluetoothDevice.BOND_BONDED) continue;
-                String address = device.getAddress();
-                if (!BluetoothAdapter.checkBluetoothAddress(address)) continue;
-                String name = device.getName();
-                String label = name == null || name.trim().isEmpty() ? "未命名的已配对设备" : name;
-                result.add(new PairedKey(address, label + " · 尾号 " + address.substring(address.length() - 5)));
-            }
-        } catch (SecurityException | IllegalStateException unavailable) {
-            result.clear();
+        for (CarTransport.Peer peer : transport.connectedPeers(app)) {
+            result.add(new PairedKey(peer.address(), peer.label()));
         }
         return result;
     }
 
     boolean hasConnectedKey(String address) {
-        return connectedKeys().stream().anyMatch(key -> key.address().equals(address));
+        return transport.isConnected(app, address);
     }
 }

@@ -8,6 +8,7 @@ import com.xiaomi.xms.wearable.exception.SignatureVerifyFailedException;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -100,5 +101,39 @@ public final class WearDiagnosticsTest {
         assertEquals("星耀 8", GarageApp.normalizeVehicleName("  星耀 8  "));
         assertEquals("1234567890", GarageApp.normalizeVehicleName("123456789012345678901234567890"));
         assertEquals("一二三四五六七八九🚗", GarageApp.normalizeVehicleName("一二三四五六七八九🚗十"));
+    }
+
+    @Test public void formatsSanitizedDiagnosticBundleWithRedaction() {
+        assertEquals("**:**:**:**:EE:FF [VIN_REDACTED]",
+                WearDiagnostics.sanitizeText("AA:BB:CC:DD:EE:FF L6T79Z1E0PN123456"));
+        BrandAdapter.Target findTarget = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 10, 2, "fr_kjck",
+                "fp", "寻车", "", null, LynkWidgetIcons.Kind.FIND, 0);
+        String snapshot = WearDiagnostics.formatWidgetSnapshot(
+                BrandConfig.LYNKCO,
+                true,
+                true,
+                true,
+                Map.of(CarAction.LYNK_KJCK, new BrandAdapter.Control(findTarget, "")));
+        String bundle = WearDiagnostics.formatSanitizedDiagnosticBundle(
+                "0.4.4",
+                35,
+                "Xiaomi 15",
+                "Vela",
+                true,
+                "应用已连接",
+                true,
+                false,
+                snapshot,
+                List.of(new ActionRouter.DispatchHistoryEntry(1_700_000_000_000L, "MI_HOME", "lynk_kjck", "dispatched", "已发送")),
+                List.of(new CarProximityEngine.TransitionEntry(1_700_000_000_000L, "WAITING", "AWAY", "peer=AA:BB:CC:DD:EE:FF")),
+                List.of(new GarageApp.UiEvent(1_700_000_000_000L, "连接", "L6T79Z1E0PN123456", false)));
+        assertTrue(bundle.contains("口袋车控脱敏诊断包"));
+        assertTrue(bundle.contains("品牌与小组件脱敏快照"));
+        assertTrue(bundle.contains("slot=fr_kjck"));
+        assertTrue(bundle.contains("category=寻车"));
+        assertTrue(bundle.contains("MI_HOME | lynk_kjck -> dispatched"));
+        assertTrue(bundle.contains("WAITING -> AWAY (peer=**:**:**:**:EE:FF)"));
+        assertFalse(bundle.contains("AA:BB:CC:DD:EE:FF"));
+        assertFalse(bundle.contains("L6T79Z1E0PN123456"));
     }
 }
