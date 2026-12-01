@@ -1528,46 +1528,36 @@ public final class MainActivity extends Activity {
             return card;
         }
         LinearLayout header = row();
+        LinearLayout heading = column();
         TextView title = text("蓝牙钥匙", 18, INK, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView state = text("", 12, MUTED, true);
-        state.setGravity(Gravity.CENTER);
+        add(heading, title, 0);
+        TextView state = text("", 12, MUTED, false);
         state.setSingleLine(true);
-        state.setPadding(dp(9), dp(4), dp(9), dp(4));
+        state.setEllipsize(TextUtils.TruncateAt.END);
         themeStyles.bind(state, (view, palette) -> {
-            GradientDrawable badge = rounded(surfaceColor(CONTROL, palette), 12);
-            badge.setColor(new ColorStateList(BUTTON_STATES, new int[]{
-                    surfaceColor(CONTROL, palette), surfaceColor(PRIMARY_CONTROL, palette), surfaceColor(CONTROL, palette)}));
-            view.setBackground(badge);
             ((TextView) view).setTextColor(new ColorStateList(BUTTON_STATES, new int[]{
                     foreground(MUTED, palette), foreground(MINT, palette), foreground(MUTED, palette)}));
         });
-        LinearLayout.LayoutParams stateBounds = new LinearLayout.LayoutParams(-2, -2);
-        stateBounds.setMarginStart(dp(8));
-        header.addView(state, stateBounds);
+        add(heading, state, 1);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
 
         ScrollView information = new ScrollView(this);
         information.setNestedScrollingEnabled(true);
         information.setScrollbarFadingEnabled(false);
         information.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        Button disclosure = button("", () -> {
+        ImageButton disclosure = addHeaderIcon(header, R.drawable.ic_chevron_down, "收起蓝牙钥匙信息", () -> {
             boolean collapsed = homeDisplay.getBoolean(GALAXY_KEY_INFO_COLLAPSED, false);
             homeDisplay.edit().putBoolean(GALAXY_KEY_INFO_COLLAPSED, !collapsed).apply();
             information.scrollTo(0, 0);
             galaxyKeyStatusObserver.run();
-        }, true);
-        disclosure.setSingleLine(true);
-        disclosure.setMinWidth(dp(48));
-        LinearLayout.LayoutParams disclosureBounds = new LinearLayout.LayoutParams(-2, dp(48));
-        disclosureBounds.setMarginStart(dp(4));
-        header.addView(disclosure, disclosureBounds);
+        });
         add(card, header, 0);
 
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
-        keyIdentity.setMaxLines(2);
+        keyIdentity.setSingleLine(true);
         keyIdentity.setEllipsize(TextUtils.TruncateAt.END);
         add(informationContent, keyIdentity, 0);
         TextView status = text("", 14, MUTED, false);
@@ -1576,7 +1566,7 @@ public final class MainActivity extends Activity {
         information.addView(informationContent, new ScrollView.LayoutParams(-1, -2));
         add(card, information, 4);
         LinearLayout.LayoutParams informationBounds = (LinearLayout.LayoutParams) information.getLayoutParams();
-        int expandedHeight = keyIdentity.getLineHeight() + status.getLineHeight() * 4 + dp(12);
+        int monitorInfoHeight = keyIdentity.getLineHeight() + status.getLineHeight() * 3 + dp(10);
 
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
@@ -1587,7 +1577,8 @@ public final class MainActivity extends Activity {
                 palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
         switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
-        add(card, switches, 12);
+        add(card, switches, 10);
+        LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
         Button next = button("", () -> runGalaxyKeyAction(proximity));
         add(card, next, 10);
@@ -1619,9 +1610,13 @@ public final class MainActivity extends Activity {
             updateGalaxyText(state, bound ? scan.label : step.title);
             boolean collapsed = bound && homeDisplay.getBoolean(GALAXY_KEY_INFO_COLLAPSED, false);
             disclosure.setVisibility(bound ? View.VISIBLE : View.GONE);
-            updateGalaxyText(disclosure, collapsed ? "展开" : "收起");
-            disclosure.setContentDescription(collapsed ? "展开蓝牙钥匙信息" : "收起蓝牙钥匙信息");
-            int height = bound ? expandedHeight : LinearLayout.LayoutParams.WRAP_CONTENT;
+            disclosure.setRotation(collapsed ? 0f : 180f);
+            String disclosureLabel = collapsed ? "展开蓝牙钥匙信息" : "收起蓝牙钥匙信息";
+            if (!TextUtils.equals(disclosure.getContentDescription(), disclosureLabel)) {
+                disclosure.setContentDescription(disclosureLabel);
+                disclosure.setTooltipText(disclosureLabel);
+            }
+            int height = step == GalaxyKeyStep.MONITORING ? monitorInfoHeight : LinearLayout.LayoutParams.WRAP_CONTENT;
             if (informationBounds.height != height) {
                 informationBounds.height = height;
                 information.setLayoutParams(informationBounds);
@@ -1639,6 +1634,11 @@ public final class MainActivity extends Activity {
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             tools.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
+            int switchesTopMargin = dp(collapsed ? 6 : 10);
+            if (switchesBounds.topMargin != switchesTopMargin) {
+                switchesBounds.topMargin = switchesTopMargin;
+                switches.setLayoutParams(switchesBounds);
+            }
             profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
@@ -2107,7 +2107,7 @@ public final class MainActivity extends Activity {
         return button(title, clicked, false);
     }
 
-    private void addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {
+    private ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {
         ImageButton button = new ImageButton(this);
         button.setContentDescription(label);
         button.setTooltipText(label);
@@ -2124,6 +2124,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(dp(48), dp(48));
         bounds.setMarginStart(dp(6));
         row.addView(button, bounds);
+        return button;
     }
 
     private Button button(String title, Runnable clicked, boolean quiet) {
