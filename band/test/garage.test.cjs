@@ -2327,6 +2327,7 @@ test('online theme accepts the next batch without waiting for the normal status 
   link.reply({ theme })
   assert.equal(link.page.pending.type, 'theme_asset')
   assert.equal(link.page.pending.index, 12)
+})
 
 test('auto-exit returns to watchface after 10 seconds hidden and can be toggled in Settings', () => {
   const storage = new Map()
