@@ -9,7 +9,10 @@
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
-            <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+            <div class="vehicle-motion-tag">
+              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
+              <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+            </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
@@ -112,7 +115,10 @@
         </div>
         <div class="round-summary">
           <text class="{{ 'round-total' + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-          <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}" if="{{ motion && roundSinglePhase === 'ready' }}">{{ motion }}</text>
+          <div class="round-motion-group" if="{{ motion && roundSinglePhase === 'ready' }}">
+            <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
+            <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}">{{ motion }}</text>
+          </div>
         </div>
         <div class="round-energy">
           <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
@@ -168,14 +174,14 @@
           <text class="{{ 'square-status square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
         </div>
         <div class="{{ 'square-utility square-settings' + (themeDay ? ' square-utility-day' : '') }}" @click="openSettings">
-          <image class="square-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
+          <image class="square-icon square-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
         </div>
       </div>
       <stack class="{{ 'square-hero' + (layoutProfile === 'rect' ? ' flat-hero-rect' : '') }}">
         <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" src="{{ displayCarImage }}" @error="onCarImageError"></image>
         <div class="square-motion" if="{{ motion && motion !== '等待车况' }}">
-          <image class="square-icon square-motion-icon" if="{{ motion === '已驻车' }}" src="{{ themeIconPath + 'parking-status.png' }}"></image>
-          <text class="{{ 'square-status' + themeMuted }}">{{ motion === '已驻车' ? '驻车' : motion }}</text>
+          <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
+          <text class="{{ 'square-motion-text' + themeInk }}">{{ motion === '已驻车' ? '驻车' : motion }}</text>
         </div>
       </stack>
       <div class="square-summary">
@@ -241,7 +247,7 @@
           <image class="{{ watchHomeUi.car }}" if="{{ layoutProfile !== 'circle' || circleTwoPageLoaded || hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
-              <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
+              <div class="vehicle-motion-dot" if="{{ motion }}" style="background-color: {{ motionDotColor }}"></div>
               <text class="watch-motion">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
@@ -445,6 +451,16 @@ export default createGaragePage({ lite: false })
   margin-left: 8px;
   flex-direction: row;
   align-items: center;
+}
+.vehicle-motion-tag {
+  align-items: center;
+}
+.vehicle-motion-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  flex-shrink: 0;
+  border-radius: 3px;
 }
 .dot {
   width: 6px;
@@ -1794,12 +1810,6 @@ export default createGaragePage({ lite: false })
   align-items: center;
   justify-content: center;
 }
-.watch-motion-icon {
-  width: 17px;
-  height: 17px;
-  margin-right: 5px;
-  object-fit: contain;
-}
 .watch-motion {
   max-width: 150px;
   text-align: center;
@@ -2090,7 +2100,7 @@ export default createGaragePage({ lite: false })
 }
 .square-header {
   width: 306px;
-  height: 37px;
+  height: 42px;
   flex-shrink: 0;
   align-items: center;
 }
@@ -2102,9 +2112,9 @@ export default createGaragePage({ lite: false })
 }
 .square-model {
   width: 100%;
-  height: 19px;
+  height: 26px;
   color: #f2f7fa;
-  font-size: 15px;
+  font-size: 20px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
@@ -2130,7 +2140,7 @@ export default createGaragePage({ lite: false })
   background-color: #62cba0;
 }
 .square-utility {
-  height: 37px;
+  height: 42px;
   flex-shrink: 0;
   padding: 0 7px;
   align-items: center;
@@ -2154,7 +2164,7 @@ export default createGaragePage({ lite: false })
   text-align: center;
 }
 .square-settings {
-  width: 37px;
+  width: 42px;
   padding: 0;
 }
 .square-icon {
@@ -2162,6 +2172,10 @@ export default createGaragePage({ lite: false })
   height: 15px;
   flex-shrink: 0;
   object-fit: contain;
+}
+.square-settings-icon {
+  width: 23px;
+  height: 23px;
 }
 .square-hero {
   width: 306px;
@@ -2180,11 +2194,16 @@ export default createGaragePage({ lite: false })
   position: absolute;
   right: 0;
   top: 10px;
-  height: 19px;
+  height: 24px;
   align-items: center;
 }
-.square-motion-icon {
-  margin-right: 3px;
+.square-motion-text {
+  max-width: 136px;
+  color: #e0ebf0;
+  font-size: 15px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
 }
 .square-summary {
   width: 306px;
@@ -2289,6 +2308,7 @@ export default createGaragePage({ lite: false })
   height: 48px;
   padding: 0 11px;
   align-items: center;
+  justify-content: center;
   border-radius: 13px;
   border-width: 1px;
   border-color: #2a3c4a;
@@ -2472,9 +2492,12 @@ export default createGaragePage({ lite: false })
   font-size: 20px;
   font-weight: bold;
 }
+.round-motion-group {
+  margin-left: 9px;
+  align-items: center;
+}
 .round-motion {
   max-width: 86px;
-  margin-left: 9px;
   font-size: 12px;
 }
 .round-energy {

@@ -184,3 +184,14 @@ test('lite settings show the installed version and sync other preferences from t
   const { package: appPackage, versionName } = require('../src/manifest.json')
   assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
 })
+
+test('wearable motion dots distinguish parked, driving, charging, warning and unknown states', () => {
+  const link = startLite()
+  for (const [motion, color] of [
+    ['已驻车', '#53b9f5'], ['行驶中', '#55d8c8'], ['正在充电', '#c7a7ff'],
+    ['已驻车 · 车窗未关', '#ffb16a'], ['状态未知', '#8999a6']
+  ]) {
+    link.page.showVehicle({ motion })
+    assert.equal(link.page.motionDotColor, color)
+  }
+})

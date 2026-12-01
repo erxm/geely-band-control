@@ -179,13 +179,16 @@ test('non-square rectangular single screens use the flat dashboard and preserve 
       ['lock', 'find', 'climate', 'trunk'],
       ['lock', 'find', 'climate']
     ]) {
-      const fixtureStatus = { mapped, available: mapped, theme,
+      const fixtureStatus = { mapped, available: mapped, theme, vehicleName: '银河星耀长续航旗舰版座驾',
         controlDirections: { lock: 'unlock', climate: 'open' },
         vehicle: { totalKm: 698, electricPercent: 49, fuelKm: 656, fuelPercent: 68, motion: '已驻车' } }
       if (!link.page.pending) link.page.syncStatus()
       link.reply(fixtureStatus)
       const nodes = home()
+      assert.equal(nodes.find(node => node.classes.includes('square-model')).text, fixtureStatus.vehicleName)
       assert.ok(nodes.some(node => node.text === '698'))
+      assert.ok(nodes.some(node => node.classes.includes('vehicle-motion-dot')))
+      assert.equal(link.page.motionDotColor, '#17648f')
       assert.ok(nodes.some(node => node.text === '49%'))
       assert.ok(nodes.some(node => node.text === '656\u00a0km'))
       assert.ok(nodes.every(node => !['油', '电', '总续航', '总里程'].includes(node.text)))

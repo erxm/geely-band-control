@@ -143,7 +143,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private View connectionDot;
     private TextView connectionLabel;
     private View vehicleMotionGroup;
-    private ImageView vehicleParkedIcon;
+    private View vehicleMotionDot;
     private TextView vehicleMotionView;
     private ImageView carImageView;
     private TextView controlsRefreshView;
@@ -1536,7 +1536,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         connectionLabel.setText(modeLabel);
         vehicleMotionView.setText(motionLabel);
         vehicleMotionGroup.setVisibility(motionLabel.isEmpty() ? View.GONE : View.VISIBLE);
-        vehicleParkedIcon.setVisibility("已驻车".equals(motionLabel) ? View.VISIBLE : View.GONE);
+        updateMotionDot(vehicleMotionDot, themeVariant == ThemeConfig.Variant.DAY);
         String pullText = homePager.pullRefreshText();
         controlsRefreshView.setText(pullText.isEmpty() ? refreshText : pullText);
         if (singleRefreshView != null) {
@@ -2091,17 +2091,21 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private View buildHomeMotion() {
         LinearLayout motion = new LinearLayout(this);
         motion.setGravity(Gravity.CENTER);
-        vehicleParkedIcon = new ImageView(this);
-        vehicleParkedIcon.setImageBitmap(assetBitmap("parking-status.png"));
-        vehicleParkedIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        vehicleParkedIcon.setVisibility(View.GONE);
-        LinearLayout.LayoutParams iconBounds = new LinearLayout.LayoutParams(r(17), r(17));
-        iconBounds.setMarginEnd(r(5));
-        motion.addView(vehicleParkedIcon, iconBounds);
+        vehicleMotionDot = new View(this);
+        vehicleMotionDot.setBackground(rounded(VehicleMotionColor.of(motionLabel, false), 3));
+        vehicleMotionDot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(vehicleMotionDot, (view, palette) -> updateMotionDot(view, palette == ThemeStyles.DAY));
+        LinearLayout.LayoutParams dotBounds = new LinearLayout.LayoutParams(r(5), r(5));
+        dotBounds.setMarginEnd(r(4));
+        motion.addView(vehicleMotionDot, dotBounds);
         vehicleMotionView = homeStatusText("");
         vehicleMotionView.setMaxWidth(u(120, narrowScreen ? 56 : 120));
         motion.addView(vehicleMotionView);
         return motion;
+    }
+
+    private void updateMotionDot(View dot, boolean daylight) {
+        ((GradientDrawable) dot.getBackground()).setColor(VehicleMotionColor.of(motionLabel, daylight));
     }
 
     private TextView homeStatusText(String label) {

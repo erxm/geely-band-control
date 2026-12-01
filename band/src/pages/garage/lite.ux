@@ -6,7 +6,10 @@
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
-            <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+            <div class="vehicle-motion-tag">
+              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
+              <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+            </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
@@ -108,7 +111,7 @@
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
-              <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="{{ themeIconPath + 'parking-status.png' }}"></image>
+              <div class="vehicle-motion-dot" if="{{ motion }}" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ 'watch-motion' + themeInk }}">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
@@ -254,6 +257,16 @@ export default createGaragePage({ lite: true })
   margin-left: 18px;
   flex-direction: row;
   align-items: center;
+}
+.vehicle-motion-tag {
+  align-items: center;
+}
+.vehicle-motion-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  flex-shrink: 0;
+  border-radius: 3px;
 }
 .dot {
   width: 6px;
@@ -1142,12 +1155,6 @@ export default createGaragePage({ lite: true })
   flex-direction: row;
   align-items: center;
   justify-content: center;
-}
-.watch-motion-icon {
-  width: 17px;
-  height: 17px;
-  margin-right: 5px;
-  object-fit: contain;
 }
 .watch-motion {
   max-width: 150px;
