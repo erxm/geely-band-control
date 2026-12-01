@@ -441,9 +441,6 @@ final class ActionRouter {
         GalaxyKeyNotifications.Button notice = proximity.prefersNotification()
                 ? app.galaxyKeyNotifications.button(direction) : null;
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
-            if (app.widgets.galaxyShowsNotParked(now)) {
-                return new ProximityLockCheck("官方车况显示车辆未驻车");
-            }
             return new ProximityLockCheck(null, notice, "", false);
         }
         GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(now);

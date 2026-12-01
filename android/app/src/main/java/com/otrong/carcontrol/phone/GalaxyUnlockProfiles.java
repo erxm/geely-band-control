@@ -7,11 +7,18 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /** Local settings for choosing an unlock sensitivity by place and phone-local time. */
 final class GalaxyUnlockProfiles {
@@ -23,6 +30,7 @@ final class GalaxyUnlockProfiles {
     private static final double PLACE_RADIUS_METRES = 1_500;
     private static final String PROFILES = "galaxyUnlock.placeProfiles";
     private static final String FALLBACK = "galaxyUnlock.defaultDbm";
+    private static final String FALLBACK_ENABLED = "galaxyUnlock.defaultEnabled";
 
     record Point(double latitude, double longitude, double accuracy) {
         boolean usable() {
@@ -88,11 +96,13 @@ final class GalaxyUnlockProfiles {
     private final SharedPreferences prefs;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
     private int defaultDbm;
+    private boolean defaultEnabled;
     private long selectionRevision;
 
     GalaxyUnlockProfiles(SharedPreferences prefs) {
         this.prefs = prefs;
         defaultDbm = clamp(prefs.getInt(FALLBACK, DEFAULT_DBM));
+        defaultEnabled = prefs.getBoolean(FALLBACK_ENABLED, true);
         try {
             JSONArray saved = new JSONArray(prefs.getString(PROFILES, "[]"));
             for (int index = 0; index < saved.length(); index++) {
@@ -106,8 +116,15 @@ final class GalaxyUnlockProfiles {
     }
 
     int defaultDbm() { return defaultDbm; }
+    boolean defaultEnabled() { return defaultEnabled; }
+    boolean canUnlockAt(LocalDateTime time) { return defaultEnabled || hasActivePlaces(time); }
+
     boolean hasActivePlaces(LocalDateTime time) {
-        for (Profile profile : profiles.values()) {
+        return hasActivePlaces(profiles.values(), time);
+    }
+
+    private static boolean hasActivePlaces(Iterable<Profile> profiles, LocalDateTime time) {
+        for (Profile profile : profiles) {
             if (profile.enabled() && activeDuring(profile.periods(), time)) return true;
         }
         return false;
@@ -117,13 +134,24 @@ final class GalaxyUnlockProfiles {
     long selectionRevision() { return selectionRevision; }
     List<Profile> profiles() { return List.copyOf(profiles.values()); }
 
+    void setDefaultEnabled(boolean enabled) {
+        if (defaultEnabled == enabled) return;
+        defaultEnabled = enabled;
+        selectionRevision++;
+        prefs.edit().putBoolean(FALLBACK_ENABLED, enabled).apply();
+    }
+
     void setDefaultDbm(int dbm) {
+        if (defaultDbm == clamp(dbm)) return;
         defaultDbm = clamp(dbm);
+        if (defaultEnabled) selectionRevision++;
         prefs.edit().putInt(FALLBACK, defaultDbm).apply();
     }
 
     void save(Profile profile) {
-        profiles.put(profile.id(), profile);
+        Profile previous = profiles.put(profile.id(), profile);
+        if (Objects.equals(previous, profile)) return;
+        if (profile.enabled() || previous != null && previous.enabled()) selectionRevision++;
         persist();
     }
 
@@ -131,7 +159,6 @@ final class GalaxyUnlockProfiles {
         Profile profile = profiles.get(id);
         if (profile == null || profile.enabled() == enabled) return;
         save(profile.withEnabled(enabled));
-        selectionRevision++;
     }
 
     void remove(String id) {
@@ -141,10 +168,48 @@ final class GalaxyUnlockProfiles {
         if (removed.enabled()) selectionRevision++;
     }
 
-    Choice choose(Point location, LocalDateTime time) { return choose(profiles(), defaultDbm, location, time); }
+    Instant nextWindowChange(ZonedDateTime now) {
+        return defaultEnabled ? null : nextWindowChange(profiles(), now);
+    }
 
-    static Choice choose(List<Profile> profiles, int defaultDbm, Point location, LocalDateTime time) {
-        Choice fallback = fallback(defaultDbm);
+    static Instant nextWindowChange(List<Profile> profiles, ZonedDateTime now) {
+        List<Profile> enabled = profiles.stream().filter(Profile::enabled).collect(Collectors.toList());
+        if (enabled.isEmpty() || enabled.stream().anyMatch(profile -> profile.periods().isEmpty())) return null;
+        Instant after = now.toInstant();
+        ZoneRules zone = now.getZone().getRules();
+        TreeSet<Instant> boundaries = new TreeSet<>();
+        for (int day = -1; day <= 7; day++) {
+            LocalDate date = now.toLocalDate().plusDays(day);
+            for (Profile profile : enabled) {
+                for (Period period : profile.periods()) {
+                    if (!period.includesDay(date.getDayOfWeek())) continue;
+                    addBoundary(boundaries, zone, date.atStartOfDay().plusMinutes(period.startMinute()));
+                    LocalDate end = period.endMinute() < period.startMinute() ? date.plusDays(1) : date;
+                    addBoundary(boundaries, zone, end.atStartOfDay().plusMinutes(period.endMinute()));
+                }
+            }
+        }
+        var transition = zone.nextTransition(after);
+        if (transition != null && !transition.getDateTimeBefore().toLocalDate().isAfter(now.toLocalDate().plusDays(8))) {
+            boundaries.add(transition.getInstant());
+        }
+        for (Instant boundary : boundaries.tailSet(after, false)) {
+            LocalDateTime before = LocalDateTime.ofInstant(boundary.minusNanos(1), now.getZone());
+            LocalDateTime at = LocalDateTime.ofInstant(boundary, now.getZone());
+            if (hasActivePlaces(enabled, before) != hasActivePlaces(enabled, at)) return boundary;
+        }
+        return null;
+    }
+
+    private static void addBoundary(TreeSet<Instant> boundaries, ZoneRules zone, LocalDateTime time) {
+        for (var offset : zone.getValidOffsets(time)) boundaries.add(time.toInstant(offset));
+    }
+
+    Choice choose(Point location, LocalDateTime time) {
+        return choose(profiles.values(), defaultEnabled ? fallback(defaultDbm) : null, location, time);
+    }
+
+    static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, LocalDateTime time) {
         if (location == null || !location.usable()) return fallback;
         Choice match = null;
         for (Profile profile : profiles) {

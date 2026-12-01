@@ -63,6 +63,14 @@ final class CarProximityEngine {
         lastSampleAtMs = -1;
     }
 
+    void resetRanging(long nowElapsedMs) {
+        acceptAfterElapsedMs = nowElapsedMs;
+        resetDistanceEvidence();
+        upcoming = null;
+        observed = null;
+        clearRefreshState();
+    }
+
     void changeSampleSource() {
         lockPolicy.changeSampleSource();
         unlockPolicy.changeSampleSource();
@@ -90,7 +98,9 @@ final class CarProximityEngine {
     }
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
-        upcoming = chooser.get();
+        GalaxyUnlockProfiles.Choice next = chooser.get();
+        if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
+        upcoming = next;
     }
 
     boolean acceptsSample(CarTransport.Sample sample) {
@@ -111,7 +121,7 @@ final class CarProximityEngine {
         if (lockEnabled) lockPolicy.receive(rssi, at, now);
         if (unlockEnabled) {
             if (upcoming == null || rssi <= tuning.farDbm()) {
-                upcoming = profileChooser.get();
+                selectUnlockProfile(profileChooser);
             }
             if (upcoming != null) {
                 unlockPolicy.receive(rssi, at, now, upcoming);

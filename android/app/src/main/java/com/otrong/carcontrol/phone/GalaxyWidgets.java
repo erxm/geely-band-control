@@ -640,9 +640,6 @@ class GalaxyWidgets implements BrandAdapter {
         if (!hasFreshGalaxyLockReading(card, now)) {
             return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
         }
-        if (!"已驻车".equals(card.latest.motion())) {
-            return new PhoneLockCheck(null, "请在银河 App 核对车辆已驻车");
-        }
         Control control = resolve().get(CarAction.LOCK);
         if (control == null || !control.ready() || control.target() == null) {
             return new PhoneLockCheck(null, "官方卡片的车锁按钮当前不可用");
@@ -662,12 +659,6 @@ class GalaxyWidgets implements BrandAdapter {
             return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
         }
         return new PhoneLockCheck(target, "");
-    }
-
-    boolean galaxyShowsNotParked(long now) {
-        Card card = primary();
-        return card != null && hasFreshGalaxyLockReading(card, now)
-                && !card.latest.motion().isEmpty() && !"已驻车".equals(card.latest.motion());
     }
 
     private boolean hasFreshGalaxyLockReading(Card card, long now) {

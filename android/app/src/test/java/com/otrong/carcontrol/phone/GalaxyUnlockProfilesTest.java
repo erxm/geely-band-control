@@ -4,10 +4,12 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class GalaxyUnlockProfilesTest {
@@ -78,8 +80,37 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals("其他地点", choose(List.of(loaded.withEnabled(true), work), AREA, MONDAY_NOON).name());
     }
 
+    @Test public void disablingDefaultRequiresOneMatchingPlaceAndTime() {
+        var home = profile("家里", -65, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 18 * 60)));
+        assertEquals("家里", GalaxyUnlockProfiles.choose(List.of(home), null, AREA, MONDAY_NOON).name());
+        assertNull(GalaxyUnlockProfiles.choose(List.of(home), null, null, MONDAY_NOON));
+        assertNull(GalaxyUnlockProfiles.choose(List.of(home), null, AREA, MONDAY_NOON.withHour(18)));
+        assertNull(GalaxyUnlockProfiles.choose(List.of(home), null, new GalaxyUnlockProfiles.Point(31, 120, 600), MONDAY_NOON));
+        assertNull(GalaxyUnlockProfiles.choose(List.of(home, profile("附近", -70, List.of())), null, AREA, MONDAY_NOON));
+    }
+
+    @Test public void nextWindowSkipsOverlapsAndUsesOvernightEnd() {
+        var monday = MONDAY_NOON.atZone(ZoneId.of("Asia/Shanghai"));
+        var work = profile("公司", -70, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 18 * 60)));
+        var night = profile("家里", -65, List.of(new GalaxyUnlockProfiles.Period(1, 17 * 60, 2 * 60)));
+        var disabled = profile("停用", -60, List.of()).withEnabled(false);
+        var profiles = List.of(work, night, disabled);
+        assertEquals(monday.withHour(8).toInstant(), GalaxyUnlockProfiles.nextWindowChange(profiles, monday.withHour(7)));
+        var tuesdayEnd = monday.plusDays(1).withHour(2);
+        assertEquals(tuesdayEnd.toInstant(), GalaxyUnlockProfiles.nextWindowChange(profiles, monday));
+        assertEquals(monday.plusWeeks(1).withHour(8).toInstant(), GalaxyUnlockProfiles.nextWindowChange(profiles, tuesdayEnd));
+        assertNull(GalaxyUnlockProfiles.nextWindowChange(List.of(disabled), monday));
+        assertNull(GalaxyUnlockProfiles.nextWindowChange(List.of(work, profile("全天", -70, List.of())), monday));
+    }
+
+    @Test public void nextWindowUsesClockJumpWhenItEntersAnActiveWindow() {
+        var beforeJump = LocalDateTime.of(2026, 3, 29, 1, 30).atZone(ZoneId.of("Europe/Paris"));
+        var place = profile("家里", -65, List.of(new GalaxyUnlockProfiles.Period(1 << 6, 2 * 60 + 30, 4 * 60)));
+        assertEquals(beforeJump.plusMinutes(30).toInstant(), GalaxyUnlockProfiles.nextWindowChange(List.of(place), beforeJump));
+    }
+
     private static GalaxyUnlockProfiles.Choice choose(List<GalaxyUnlockProfiles.Profile> profiles,
                                                       GalaxyUnlockProfiles.Point location, LocalDateTime time) {
-        return GalaxyUnlockProfiles.choose(profiles, -70, location, time);
+        return GalaxyUnlockProfiles.choose(profiles, GalaxyUnlockProfiles.fallback(-70), location, time);
     }
 }

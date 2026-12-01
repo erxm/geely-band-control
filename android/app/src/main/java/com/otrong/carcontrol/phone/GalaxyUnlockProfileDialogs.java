@@ -57,14 +57,18 @@ final class GalaxyUnlockProfileDialogs {
     void show() {
         LinearLayout content = column();
         LinearLayout fallback = surface();
-        add(fallback, valueRow("其他地点", thresholdLabel(profiles.defaultDbm())), 0);
-        LinearLayout fallbackFooter = row();
-        fallbackFooter.addView(label("未匹配地点与时段时使用"), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView editFallback = summary("编辑  ›");
-        LinearLayout.LayoutParams editBounds = new LinearLayout.LayoutParams(-2, -2);
-        editBounds.setMarginStart(dp(8));
-        fallbackFooter.addView(editFallback, editBounds);
-        add(fallback, fallbackFooter, 6);
+        LinearLayout fallbackRow = row();
+        LinearLayout fallbackEdit = group();
+        add(fallbackEdit, label("未匹配地点时也允许自动解锁", 16, true, dialogs.palette().ink()), 0);
+        add(fallbackEdit, label(thresholdLabel(profiles.defaultDbm())), 3);
+        add(fallbackEdit, summary("编辑  ›"), 7);
+        fallbackRow.addView(fallbackEdit, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch fallbackEnabled = addProfileSwitch(fallbackRow, "未匹配地点时也允许自动解锁", profiles.defaultEnabled());
+        fallbackEnabled.setOnCheckedChangeListener((view, checked) -> {
+            profiles.setDefaultEnabled(checked);
+            onChanged.run();
+        });
+        add(fallback, fallbackRow, 0);
         add(content, heading("默认方案"), 0);
         add(content, fallback, 8);
 
@@ -88,7 +92,7 @@ final class GalaxyUnlockProfileDialogs {
                     listScrollY = scroll.getScrollY();
                     editProfile(null);
                 }).show();
-        clickable(fallback, () -> {
+        clickable(fallbackEdit, () -> {
             listScrollY = scroll.getScrollY();
             list.dismiss();
             editDefault();
@@ -122,20 +126,12 @@ final class GalaxyUnlockProfileDialogs {
         edit.setMinimumHeight(dp(48));
         edit.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(edit, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch enabled = new Switch(dialogs.context());
-        enabled.setContentDescription("启用" + profile.name());
-        enabled.setMinimumHeight(dp(48));
-        enabled.setChecked(profile.enabled());
-        enabled.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{dialogs.palette().accent(), dialogs.palette().muted()}));
+        Switch enabled = addProfileSwitch(top, "启用" + profile.name(), profile.enabled());
         enabled.setOnCheckedChangeListener((view, checked) -> {
             profiles.setEnabled(profile.id(), checked);
             updateEnabledCount(enabledCount);
             onChanged.run();
         });
-        LinearLayout.LayoutParams switchBounds = new LinearLayout.LayoutParams(-2, -2);
-        switchBounds.setMarginStart(dp(12));
-        top.addView(enabled, switchBounds);
         add(card, top, 0);
 
         TextView editLabel = summary("编辑  ›");
@@ -145,6 +141,19 @@ final class GalaxyUnlockProfileDialogs {
             editProfile(profile.withEnabled(enabled.isChecked()));
         });
         return card;
+    }
+
+    private Switch addProfileSwitch(LinearLayout row, String description, boolean checked) {
+        Switch enabled = new Switch(dialogs.context());
+        enabled.setContentDescription(description);
+        enabled.setMinimumHeight(dp(48));
+        enabled.setChecked(checked);
+        enabled.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{dialogs.palette().accent(), dialogs.palette().muted()}));
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-2, -2);
+        bounds.setMarginStart(dp(12));
+        row.addView(enabled, bounds);
+        return enabled;
     }
 
     private void updateEnabledCount(TextView count) {
@@ -160,7 +169,7 @@ final class GalaxyUnlockProfileDialogs {
 
     private void editDefault() {
         LinearLayout content = column();
-        add(content, label("未命中地点方案或无法定位时，使用这里的解锁距离。"), 0);
+        add(content, label("默认方案开启时，未匹配地点与时段或无法定位会使用这里的解锁距离。"), 0);
         SeekBar slider = addSensitivity(content, profiles.defaultDbm());
         AlertDialog editor = dialogs.builder().setTitle("默认解锁方案").setView(scroll(content))
                 .setNegativeButton("返回", (dialog, which) -> show())

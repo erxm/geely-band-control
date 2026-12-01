@@ -460,21 +460,15 @@ public final class GarageApp extends Application {
     }
 
     void setScreen(boolean visible, Runnable observer) {
+        boolean opening = visible && !screenVisible;
         screenVisible = visible;
         this.observer = observer;
+        if (opening) link.discoverVela();
         updateWidgetListening();
+        if (visible && carKey != null) carKey.recheckMonitoring();
     }
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
-
-    boolean hasWearMode() { return modules.hasWearMode(); }
-
-    ModuleSettings.WearMode wearMode() { return modules.wearMode(); }
-
-    void setWearMode(ModuleSettings.WearMode mode) {
-        modules.setWearMode(mode);
-        if (serviceRunning) link.start(mode);
-    }
 
     void setWearServiceEnabled(boolean enabled) { modules.setWearEnabled(enabled); }
 
@@ -491,7 +485,7 @@ public final class GarageApp extends Application {
         if (serviceRunning == running) return;
         serviceRunning = running;
         if (running) {
-            link.start(wearMode());
+            link.start(screenVisible);
         } else {
             if (widgets != null) widgets.cancelRefresh("穿戴通信已停止");
             actions.finishControlObservation();
@@ -621,6 +615,7 @@ public final class GarageApp extends Application {
         try {
             BandMessage request = BandMessage.decode(data);
             if (request == null) return;
+            link.confirm(session);
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
                 case "hello" -> sendReply(session, request.id(), () -> {
