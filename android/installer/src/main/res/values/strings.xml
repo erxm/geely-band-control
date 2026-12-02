@@ -39,7 +39,8 @@
     <string name="band_8_pro">小米手环 8 Pro</string>
     <string name="band_9_pro">小米手环 9 Pro</string>
     <string name="straight_band">小米手环 9 / 10 / 其他直屏手环</string>
-    <string name="vela_watch">小米 Watch S3/S4 · REDMI Watch 4/5 等 Vela 手表</string>
+    <string name="watch_s4">小米 Watch S4</string>
+    <string name="vela_watch">小米 Watch S3 · REDMI Watch 4/5 等 Vela 手表</string>
     <string name="watch_5">小米 Watch 5</string>
     <string name="full_rpk">普通 RPK</string>
     <string name="lite_rpk">Lite RPK</string>

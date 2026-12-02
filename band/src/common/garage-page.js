@@ -8,7 +8,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
 import manifest from '../manifest.json'
-import { vehicleMotionDot } from './motion-dot.js'
+import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -458,10 +458,13 @@ export function createGaragePage(options = {}) {
       return this.carImageSrc || DEFAULT_CAR_IMAGE
     },
     hasThemeSurface() {
-      return LITE ? this.solidTheme : !!this.themeArt
+      return LITE ? false : !!this.themeArt
     },
     motionDotColor() {
       return vehicleMotionDot(this.motion, this.themeDay)
+    },
+    motionDotClass() {
+      return 'motion-dot-' + vehicleMotionTone(this.motion)
     },
     themeDay() {
       return this.hasThemeSurface && !this.themeNight
@@ -1033,6 +1036,10 @@ export function createGaragePage(options = {}) {
   },
 
   loadThemes() {
+    if (LITE) {
+      this.localThemeLoaded = true
+      return
+    }
     const loadLocal = value => {
       if (this.destroyed || this.localThemeLoaded) return
       this.localThemeLoaded = true
@@ -1088,6 +1095,7 @@ export function createGaragePage(options = {}) {
   },
 
   receiveTheme(value) {
+    if (LITE) return
     const next = readTheme(value)
     if (!next) return
     const token = validThemeToken(value.syncToken) ? value.syncToken : value.followToken || ''
@@ -1157,6 +1165,14 @@ export function createGaragePage(options = {}) {
   refreshTheme(now = new Date()) {
     clearTimeout(this.themeTimer)
     this.themeTimer = null
+    if (LITE) {
+      this.themeArt = ''
+      this.solidTheme = false
+      this.onlineThemeVisible = false
+      this.themeNight = false
+      this.updateRows()
+      return
+    }
     const followsPhone = LITE || !this.canEditTheme || this.followPhoneTheme
     const config = followsPhone ? this.phoneTheme : this.localTheme
     const variant = themeVariant(config, now)
@@ -2031,7 +2047,7 @@ export function createGaragePage(options = {}) {
       request.themeDay = this.themeDay
       this.requestedIconThemeDay = request.themeDay
     }
-    if (type === 'status' && this.features && this.features.includes(THEME_SYNC_FEATURE)) {
+    if (!LITE && type === 'status' && this.features && this.features.includes(THEME_SYNC_FEATURE)) {
       request.themeSync = this.themeSyncReport()
     }
     if (type === 'car_image' && this.imageSync) {
