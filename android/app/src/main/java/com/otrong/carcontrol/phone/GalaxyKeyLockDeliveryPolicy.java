@@ -26,22 +26,35 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && !confirmedLocked;
     }
 
+    static boolean shouldCancelRetry(boolean signalFresh, int rawRssi, int farDbm,
+                                     boolean inFarBand, boolean confirmedLocked,
+                                     boolean manualControlIntervened) {
+        return !signalFresh || !inFarBand || rawRssi > farDbm || confirmedLocked || manualControlIntervened;
+    }
+
     static boolean canRetryNow(boolean retryUsed, boolean autoLockEnabled,
                                boolean officialConnected, boolean signalFresh,
-                               int smoothedRssi, int farDbm,
-                               boolean confirmedLocked, long elapsedSinceDeliveryMs) {
+                               int rawRssi, int smoothedRssi, int farDbm,
+                               boolean inFarBand, boolean confirmedLocked,
+                               boolean manualControlIntervened, long elapsedSinceDeliveryMs) {
         return !retryUsed
                 && autoLockEnabled
                 && officialConnected
                 && signalFresh
+                && inFarBand
                 && !confirmedLocked
+                && !manualControlIntervened
                 && elapsedSinceDeliveryMs >= RETRY_DELAY_MS
+                && rawRssi <= farDbm
                 && smoothedRssi <= farDbm;
     }
 
-    static boolean hasFreshConfirmedLock(boolean confirmedLocked, long lockObservedAtMs, long nowMs) {
+    static boolean hasFreshConfirmedLock(boolean confirmedLocked, long lockObservedAtMs,
+                                         long unlockDispatchedAtMs, long nowMs) {
         return confirmedLocked
                 && lockObservedAtMs > 0L
+                && unlockDispatchedAtMs > 0L
+                && lockObservedAtMs > unlockDispatchedAtMs
                 && nowMs >= lockObservedAtMs
                 && (nowMs - lockObservedAtMs) <= MAX_CONFIRMED_LOCK_AGE_MS;
     }

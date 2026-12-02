@@ -47,19 +47,25 @@ public final class GalaxyKeyPeerTest {
         assertEquals(List.of(named, conflicting), GalaxyKeyPeer.vehicleCandidates(List.of(named, conflicting)));
     }
 
-    @Test public void rotationNeedsActiveAddressOrExactIndependentEvidence() {
+    @Test public void rotationNeedsPreviousConfirmationOrExactIndependentEvidence() {
         String name = "GeelyVehicleA23";
         GalaxyKeyPeer next = new GalaxyKeyPeer(OTHER_CAR, name, true);
-        GalaxyKeyAddresses active = new GalaxyKeyAddresses(CAR, "");
-        assertFalse(active.canRestore(next, name, false));
-        assertTrue(active.canRestore(next, name, true));
-        assertFalse(active.canRestore(next, "GeelyVehicleB23", true));
-        assertFalse(active.canRestore(next, "GeelyAuto", true));
-        assertFalse(active.canRestore(new GalaxyKeyPeer(OTHER_CAR, "GeelyAuto", true), "GeelyAuto", true));
-        GalaxyKeyAddresses updated = new GalaxyKeyAddresses(OTHER_CAR, active.encode());
-        assertTrue(updated.canRestore(next, name, false));
-        assertFalse(updated.canRestore(new GalaxyKeyPeer(CAR, name, true), name, false));
-        assertEquals(OTHER_CAR, updated.encode());
+        GalaxyKeyAddresses legacy = new GalaxyKeyAddresses(CAR, "");
+        assertFalse(legacy.canRestore(next, name, false));
+        assertTrue(legacy.canRestore(next, name, true));
+        assertFalse(legacy.canRestore(next, "GeelyVehicleB23", true));
+        assertFalse(legacy.canRestore(next, "GeelyAuto", true));
+        assertFalse(legacy.canRestore(new GalaxyKeyPeer(OTHER_CAR, "GeelyAuto", true), "GeelyAuto", true));
+        GalaxyKeyAddresses confirmed = new GalaxyKeyAddresses(OTHER_CAR, legacy.encode());
+        assertTrue(confirmed.canRestore(new GalaxyKeyPeer(CAR, name, true), name, false));
+        assertFalse(confirmed.canRestore(new GalaxyKeyPeer(CAR, "GeelyVehicleX23", true), name, false));
+    }
+
+    @Test public void confirmedAddressHistoryIsDeduplicatedAndBounded() {
+        String saved = "invalid," + CAR.toLowerCase(Locale.ROOT) + "," + OTHER_CAR + "," + BAND
+                + ",02:00:00:00:12:01,02:00:00:00:12:02";
+        GalaxyKeyAddresses history = new GalaxyKeyAddresses(CAR, saved);
+        assertEquals(String.join(",", CAR, OTHER_CAR, BAND, "02:00:00:00:12:01"), history.encode());
     }
 
     @Test public void nameBasedRotationRequiresAnExactThreeCharacterSuffixOnALePeer() {

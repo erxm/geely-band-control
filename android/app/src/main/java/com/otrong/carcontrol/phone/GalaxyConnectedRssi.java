@@ -110,6 +110,7 @@ final class GalaxyConnectedRssi {
             stop();
             return;
         }
+        if (adapter == null) return;
         if (readySince < 0) readySince = now;
         if (gatt == null) {
             if (now < nextAttemptAt || now - readySince < READY_SETTLE_MS) return;

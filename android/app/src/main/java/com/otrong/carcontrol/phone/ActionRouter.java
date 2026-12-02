@@ -492,12 +492,17 @@ final class ActionRouter {
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
                                                          GalaxyKeyNotifications.Button button) {
         long postedAt = app.galaxyKeyNotifications.postedAt();
-        boolean usedBroadcastFallback = false;
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            if (direction == ControlDirection.LOCK && GalaxyKeyBridge.sendLockFallbackBroadcast(app)) {
-                usedBroadcastFallback = true;
+            GalaxyKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
+            if (refreshed != null && refreshed != button) {
+                postedAt = app.galaxyKeyNotifications.postedAt();
+                try {
+                    if (!refreshed.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
+                } catch (PendingIntent.CanceledException | RuntimeException retryFailed) {
+                    return new DispatchResult("blocked", "官方通知按钮已失效，请核对官方钥匙通知");
+                }
             } else {
                 return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
             }
@@ -510,9 +515,7 @@ final class ActionRouter {
         confirmations.clearWearable();
         confirmations.clearMiHome();
         String action = direction == ControlDirection.UNLOCK ? "解锁" : "上锁";
-        return new DispatchResult("dispatched",
-                usedBroadcastFallback ? "已通过官方通知广播兜底" + action + "，请核对实车锁态"
-                        : "已通过官方通知派发" + action + "，请核对实车锁态");
+        return new DispatchResult("dispatched", "已通过官方通知派发" + action + "，请核对实车锁态");
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {

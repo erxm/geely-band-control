@@ -23,20 +23,25 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
 
     @Test public void allowsRetryOnlyAfterSixSecondsWhileStillFarAndUnconfirmed() {
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -85, false, 5_999L));
+                false, true, true, true, -90, -90, -85, true, false, false, 5_999L));
         assertTrue(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -85, false, 6_000L));
+                false, true, true, true, -90, -90, -85, true, false, false, 6_000L));
+        // Turning back (raw RSSI -68 / leaving FAR band) must cancel & block retry even if smoothed is -92.
+        assertTrue(GalaxyKeyLockDeliveryPolicy.shouldCancelRetry(true, -68, -85, false, false, false));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                true, true, true, true, -90, -85, false, 6_000L));
+                false, true, true, true, -68, -92, -85, false, false, false, 6_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -80, -85, false, 6_000L));
+                false, true, true, true, -90, -92, -85, true, false, true, 6_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -85, true, 6_000L));
+                true, true, true, true, -90, -90, -85, true, false, false, 6_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
+                false, true, true, true, -90, -90, -85, true, true, false, 6_000L));
     }
 
-    @Test public void requiresFreshConfirmedLockForSecondaryUnlockRecovery() {
-        assertTrue(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 10_000L, 100_000L));
-        assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 10_000L, 100_001L));
-        assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(false, 10_000L, 20_000L));
+    @Test public void requiresFreshConfirmedLockAfterUnlockForSecondaryUnlockRecovery() {
+        assertTrue(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 15_000L, 10_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 15_000L, 10_000L, 105_001L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 10_000L, 10_000L, 20_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(false, 15_000L, 10_000L, 20_000L));
     }
 }

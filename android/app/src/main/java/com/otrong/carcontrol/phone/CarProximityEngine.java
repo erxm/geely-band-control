@@ -89,9 +89,15 @@ final class CarProximityEngine {
 
     int farDbm() { return tuning.farDbm(); }
 
-    boolean tryRelockRecovery(boolean freshConfirmedLocked, long nowElapsedMs) {
-        if (unlockPolicy.tryRelockRecovery(freshConfirmedLocked, nowElapsedMs)) {
-            recordTransition("UNLOCK:NEAR", "UNLOCK:AWAY", "relock_recovery");
+    void markUnlocked() {
+        unlockPolicy.markUnlocked();
+    }
+
+    boolean tryRelockRecovery(boolean freshConfirmedLocked, long lockObservedWallMs,
+                              long unlockDispatchedWallMs, long nowElapsedMs) {
+        if (unlockPolicy.tryRelockRecovery(freshConfirmedLocked, lockObservedWallMs,
+                unlockDispatchedWallMs, nowElapsedMs)) {
+            recordTransition("UNLOCK:NEAR", "UNLOCK:WAITING", "relock_recovery");
             return true;
         }
         return false;

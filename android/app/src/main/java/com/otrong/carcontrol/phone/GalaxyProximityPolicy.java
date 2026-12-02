@@ -57,6 +57,7 @@ final class GalaxyProximityPolicy {
     private boolean smoothInitialized;
     private double smoothDbm;
     private boolean relockRecoveryUsed;
+    private boolean unlockedThisVisit;
     private static final GalaxyUnlockProfiles.Choice STANDARD = GalaxyUnlockProfiles.fallback(NEAR_DBM);
     private GalaxyUnlockProfiles.Choice sensitivity = STANDARD;
 
@@ -127,10 +128,12 @@ final class GalaxyProximityPolicy {
                 rearmAfter = at + tuning.returnDwellMs();
                 visit = Visit.LEFT;
                 relockRecoveryUsed = false;
+                unlockedThisVisit = false;
             } else if ((visit == Visit.WAITING || visit == Visit.LEFT)
                     && at >= rearmAfter && at - bandSince >= tuning.returnDwellMs()) {
                 visit = Visit.AWAY;
                 relockRecoveryUsed = false;
+                unlockedThisVisit = false;
             }
         }
     }
@@ -143,14 +146,27 @@ final class GalaxyProximityPolicy {
 
     void consume() { pending = null; }
 
-    /** Allows at most one re-arm to AWAY when the vehicle is confirmed LOCKED while still in NEAR. */
-    boolean tryRelockRecovery(boolean freshConfirmedLocked, long now) {
-        if (!freshConfirmedLocked || relockRecoveryUsed || visit != Visit.NEAR || pending != null) {
+    void markUnlocked() {
+        if (visit == Visit.NEAR || pending != null && pending.direction() == ControlDirection.UNLOCK) {
+            unlockedThisVisit = true;
+        }
+    }
+
+    /**
+     * Allows at most one re-arm to WAITING (requiring a fresh far+approach cycle) only when
+     * an unlock was delivered in this visit and a newer confirmed LOCKED reading arrives.
+     */
+    boolean tryRelockRecovery(boolean freshConfirmedLocked, long lockObservedWallMs,
+                              long unlockDispatchedWallMs, long now) {
+        if (!unlockedThisVisit || !freshConfirmedLocked || relockRecoveryUsed
+                || visit != Visit.NEAR || pending != null) {
             return false;
         }
+        if (unlockDispatchedWallMs <= 0L || lockObservedWallMs <= unlockDispatchedWallMs) return false;
         if (nearEnteredAt < 0 || now - nearEnteredAt < RELOCK_RECOVERY_MIN_NEAR_AGE_MS) return false;
         relockRecoveryUsed = true;
-        visit = Visit.AWAY;
+        unlockedThisVisit = false;
+        visit = Visit.WAITING;
         return true;
     }
 
@@ -165,6 +181,7 @@ final class GalaxyProximityPolicy {
         nearEnteredAt = -1;
         visit = Visit.WAITING;
         relockRecoveryUsed = false;
+        unlockedThisVisit = false;
         clearSampleWindow();
     }
 

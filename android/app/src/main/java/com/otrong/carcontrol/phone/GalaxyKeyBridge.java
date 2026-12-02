@@ -17,42 +17,52 @@ final class GalaxyKeyBridge {
     private static final String ACTION_DK_START = "com.geely.digitalkey.service.ACTION_START";
     private static final String ACTION_MIUI_GALAXY = "com.geely.digitalkey.service.MiuiService.GALAXY";
     private static final String ACTION_MIUI_CONSUMER = "com.geely.digitalkey.service.MiuiService.GEELY";
-    private static final String ACTION_NOTIFICATION_CTRL = "com.snc.dk.rv.notification.ctrl";
-    private static final String EXTRA_CMD = "com.extra.cmd";
-    private static final int DK15_CMD_LOCK = 1;
 
-    private static boolean bound;
+    private static boolean bindRegistered;
+    private static boolean connected;
+    private static Context boundContext;
     private static final ServiceConnection KEEP_ALIVE = new ServiceConnection() {
-        @Override public void onServiceConnected(ComponentName name, IBinder service) { }
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            synchronized (GalaxyKeyBridge.class) { connected = true; }
+        }
 
         @Override public void onServiceDisconnected(ComponentName name) {
-            synchronized (GalaxyKeyBridge.class) { bound = false; }
+            // System keeps the binding alive after onServiceDisconnected; keep bindRegistered so unbindKeepAlive releases it.
+            synchronized (GalaxyKeyBridge.class) { connected = false; }
         }
 
         @Override public void onBindingDied(ComponentName name) {
-            synchronized (GalaxyKeyBridge.class) { bound = false; }
+            unbindKeepAlive(boundContext);
         }
     };
 
     private GalaxyKeyBridge() {}
 
     static synchronized void bindKeepAlive(Context context) {
-        if (context == null || bound) return;
+        if (context == null || bindRegistered) return;
+        Context appContext = context.getApplicationContext();
         String pkg = BrandConfig.GALAXY.packageName;
         try {
             Intent intent = new Intent(ACTION_DK_START);
             intent.setComponent(new ComponentName(pkg, DK_BG_SERVICE_CLASS));
-            bound = context.getApplicationContext().bindService(intent, KEEP_ALIVE, Context.BIND_AUTO_CREATE);
+            bindRegistered = appContext.bindService(intent, KEEP_ALIVE, Context.BIND_AUTO_CREATE);
+            if (bindRegistered) boundContext = appContext;
         } catch (SecurityException | IllegalStateException | IllegalArgumentException ignored) {
-            bound = false;
+            bindRegistered = false;
+            connected = false;
+            boundContext = null;
         }
     }
 
     static synchronized void unbindKeepAlive(Context context) {
-        if (context == null || !bound) return;
-        bound = false;
+        Context target = boundContext != null ? boundContext : (context == null ? null : context.getApplicationContext());
+        boolean wasRegistered = bindRegistered;
+        bindRegistered = false;
+        connected = false;
+        boundContext = null;
+        if (target == null || !wasRegistered) return;
         try {
-            context.getApplicationContext().unbindService(KEEP_ALIVE);
+            target.unbindService(KEEP_ALIVE);
         } catch (IllegalArgumentException | IllegalStateException ignored) {
             // Already unbound by the system.
         }
@@ -76,19 +86,6 @@ final class GalaxyKeyBridge {
             intent.putExtra("setCarId", "");
             intent.putExtra("ScanResult", scanResult);
             return context.startService(intent) != null;
-        } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
-            return false;
-        }
-    }
-
-    static boolean sendLockFallbackBroadcast(Context context) {
-        if (context == null) return false;
-        try {
-            Intent intent = new Intent(ACTION_NOTIFICATION_CTRL);
-            intent.setPackage(BrandConfig.GALAXY.packageName);
-            intent.putExtra(EXTRA_CMD, DK15_CMD_LOCK);
-            context.sendBroadcast(intent);
-            return true;
         } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
             return false;
         }

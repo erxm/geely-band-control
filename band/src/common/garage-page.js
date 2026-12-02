@@ -8,7 +8,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
 import manifest from '../manifest.json'
-import { vehicleMotionDot } from './motion-dot.js'
+import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -461,6 +461,9 @@ export function createGaragePage(options = {}) {
     },
     motionDotColor() {
       return vehicleMotionDot(this.motion, this.themeDay)
+    },
+    motionDotClass() {
+      return 'motion-dot-' + vehicleMotionTone(this.motion) + (this.themeDay ? '-day' : '')
     },
     themeDay() {
       return this.hasThemeSurface && !this.themeNight
