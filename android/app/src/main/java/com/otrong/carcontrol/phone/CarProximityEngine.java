@@ -154,7 +154,6 @@ final class CarProximityEngine {
     }
 
     void setAclConnected(boolean connected) {
-        if (connected) abandonedWakeAwaitingFar = false;
         if (this.aclConnected != connected) {
             recordTransition("ACL_" + this.aclConnected, "ACL_" + connected, "acl_state_changed");
         }
@@ -219,8 +218,8 @@ final class CarProximityEngine {
 
     private void observeUnlockPath(long at, GalaxyProximityPolicy.Visit previousVisit) {
         if (unlockPath == UnlockPath.NONE) return;
-        if (unlockPath == UnlockPath.OFFICIAL_WAKE && !aclConnected
-                && at - unlockPathSampleAtMs >= ABANDONED_WAKE_SILENCE_MS) {
+        if (unlockPath == UnlockPath.OFFICIAL_WAKE && !unlockPathReachedNear
+                && unlockPathSampleAtMs > 0L && at - unlockPathSampleAtMs >= ABANDONED_WAKE_SILENCE_MS) {
             abandonedWakeAwaitingFar = true;
         }
         unlockPathSampleAtMs = Math.max(unlockPathSampleAtMs, at);

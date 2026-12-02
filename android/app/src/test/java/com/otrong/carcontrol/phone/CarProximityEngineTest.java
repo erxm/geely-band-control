@@ -81,4 +81,34 @@ public final class CarProximityEngineTest {
         assertFalse(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -62, 24_900, 25_100, "ble_scan"),
                 true, true, () -> profile));
     }
+
+    @Test public void abandonedFarWakeReleasesOnNextFarConfirmationEvenWhenAclConnectsEarly() {
+        CarProximityEngine engine = new CarProximityEngine();
+        GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        engine.syncSettings(1, 1_000);
+        // First visit: far beacon triggers official wake, never connects or enters near.
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, 2_000, 2_000, "ble_scan"),
+                true, true, () -> profile));
+        engine.markOfficialWakeChosen(2_000L);
+        assertTrue(engine.unlockPathChosenThisApproach());
+
+        // 62s silence, then second arrival: far beacon at 64s, early ACL connect at 66s, 8s far confirmation -> AWAY.
+        long base = 64_000;
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, base, base, "ble_scan"),
+                true, true, () -> profile));
+        engine.setAclConnected(true);
+        for (long at = base + 1_000; at <= base + 9_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertFalse(engine.unlockPathChosenThisApproach());
+
+        // Approaching now generates UNLOCK normally.
+        for (long at = base + 10_000; at <= base + 13_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -68, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(base + 13_000).direction());
+    }
 }

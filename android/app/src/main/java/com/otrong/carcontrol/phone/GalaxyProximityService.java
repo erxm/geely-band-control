@@ -449,6 +449,8 @@ public final class GalaxyProximityService extends Service {
         if (switching) {
             scanModePinned = true;
             fastScan = previousFast;
+        } else {
+            scanModePinned = false;
         }
         if (GalaxyKeyScanHealthPolicy.requiresHardReset(errorCode)) {
             scanner = null;
@@ -517,7 +519,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void recordSample(SampleSource source, int rssi, long at) {
-        if (callback == null || selected != proximity.binding()) return;
+        if (selected != proximity.binding() || (source == SampleSource.BROADCAST && callback == null)) return;
         boolean lock = proximity.enabled(ControlDirection.LOCK);
         boolean unlock = canMonitorUnlock(LocalDateTime.now());
         if (!lock && !unlock) {
@@ -742,6 +744,9 @@ public final class GalaxyProximityService extends Service {
         boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(), engine.observed() != null,
                 lastVehicleActivityAtMs, screenOffSinceMs, lastEvaluatedAt);
+        if (awayIdle || scanRecovery != GalaxyKeyScanHealthPolicy.Action.NONE) {
+            scanModePinned = false;
+        }
         boolean desiredFast = scanModePinned ? fastScan : !awayIdle && lastEvaluatedAt < fastScanUntil;
         evaluateScanHealth(false, lastEvaluatedAt);
         long scanNow = SystemClock.elapsedRealtime();
@@ -749,7 +754,7 @@ public final class GalaxyProximityService extends Service {
             startScanMode(desiredFast, scanNow);
         }
         if (!proximity.current(session)) return;
-        if (callback == null || adapter == null) {
+        if (adapter == null) {
             String recovering = scanErrorCode == 0 ? "等待扫描启动预算" : "蓝牙扫描恢复中（错误 " + scanErrorCode + "）";
             showStatus(recovering);
             updateScanNotice(recovering);
