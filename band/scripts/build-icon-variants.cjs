@@ -12,6 +12,7 @@ const cache = path.resolve(band, '../.local')
 fs.mkdirSync(cache, { recursive: true })
 const stage = fs.mkdtempSync(path.join(cache, 'vela-icon-build-'))
 const manifest = require('../src/manifest.json')
+const liteVersion = require('../lite-version.json')
 const toolkit = require.resolve('aiot-toolkit/lib/bin.js')
 const checksums = []
 
@@ -19,6 +20,7 @@ try {
   fs.cpSync(path.join(band, 'src'), path.join(stage, 'src'), { recursive: true })
   fs.cpSync(path.join(band, 'sign'), path.join(stage, 'sign'), { recursive: true })
   fs.copyFileSync(path.join(band, 'package.json'), path.join(stage, 'package.json'))
+  fs.copyFileSync(path.join(band, 'lite-version.json'), path.join(stage, 'lite-version.json'))
   fs.mkdirSync(path.join(stage, 'scripts'))
   fs.copyFileSync(path.join(__dirname, 'build-lite.cjs'), path.join(stage, 'scripts/build-lite.cjs'))
   fs.symlinkSync(path.join(band, 'node_modules'), path.join(stage, 'node_modules'), 'junction')
@@ -31,11 +33,11 @@ try {
 
     const variantDir = path.join(destination, variant)
     fs.mkdirSync(variantDir, { recursive: true })
-    for (const [type, fileName] of [
-      ['debug', 'wrist-car-control.rpk'],
-      ['lite', 'wrist-car-control-lite.rpk']
+    for (const [type, version, fileName] of [
+      ['debug', manifest.versionName, 'wrist-car-control.rpk'],
+      ['lite', liteVersion.versionName, 'wrist-car-control-lite.rpk']
     ]) {
-      const file = path.join(stage, 'dist', [manifest.package, type, manifest.versionName, 'rpk'].join('.'))
+      const file = path.join(stage, 'dist', [manifest.package, type, version, 'rpk'].join('.'))
       const data = fs.readFileSync(file)
       fs.copyFileSync(file, path.join(variantDir, fileName))
       const hash = crypto.createHash('sha256').update(data).digest('hex')
