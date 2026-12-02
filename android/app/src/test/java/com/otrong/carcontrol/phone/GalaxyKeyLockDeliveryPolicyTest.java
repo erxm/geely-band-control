@@ -69,5 +69,6 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
         var sameTimeConflict = GalaxyKeyLockDeliveryPolicy.resolveLockEvidence(
                 new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 101_000L), newerUnlockedWidget);
         assertFalse(sameTimeConflict.known());
+        assertTrue(sameTimeConflict.conflict());
     }
 }

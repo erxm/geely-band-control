@@ -57,6 +57,7 @@ const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const STARTUP_ASSET_WAIT_MS = 450
 const STARTUP_DISPLAY_WAIT_MS = 3200
+const CAR_IMAGE_SYNC_RETRIES = 2
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
 function validBandDisplay(value) {
@@ -581,6 +582,8 @@ export function createGaragePage(options = {}) {
     this.carImageUri = ''
     this.carImageFromCache = false
     this.failedCarImageHash = ''
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     this.carImageCacheLoading = false
     this.cachedCarImage = null
     this.vehicleWaitTimer = null
@@ -1920,6 +1923,9 @@ export function createGaragePage(options = {}) {
       return
     }
     if (!this.connect(true)) return
+    this.failedCarImageHash = ''
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     if (this.supportsRequest('refresh')) this.showToast('正在刷新车况…')
     this.request('refresh')
   },
@@ -2114,6 +2120,8 @@ export function createGaragePage(options = {}) {
     this.carImageUri = ""
     this.carImageFromCache = false
     this.failedCarImageHash = ""
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     this.mapped = []
     this.available = []
     this.controlDirections = {}
@@ -2214,6 +2222,9 @@ export function createGaragePage(options = {}) {
         this.carImageUri = uri
         this.carImageSrc = uri
         this.carImageFromCache = false
+        this.failedCarImageHash = ''
+        this.carImageFailureHash = ''
+        this.carImageFailureCount = 0
       }, imageBrand)
       this.continueAssetSync()
       return
@@ -2456,7 +2467,16 @@ export function createGaragePage(options = {}) {
 
   failAssetSync(type) {
     this.clearRequest()
-    if (type === 'car_image') this.imageSync = null
+    if (type === 'car_image') {
+      const failedHash = this.imageSync ? this.imageSync.hash : ''
+      this.imageSync = null
+      if (failedHash) {
+        const count = this.carImageFailureHash === failedHash ? this.carImageFailureCount + 1 : 1
+        this.carImageFailureHash = failedHash
+        this.carImageFailureCount = count
+        if (count >= CAR_IMAGE_SYNC_RETRIES) this.failedCarImageHash = failedHash
+      }
+    }
     else if (type === THEME_ASSET) {
       this.failThemeSync()
       return

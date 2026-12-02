@@ -635,7 +635,8 @@ class GalaxyWidgets implements BrandAdapter {
     String galaxyKeyCardSignature() {
         if (config != BrandConfig.GALAXY) return "";
         CarImage.Packaged image = carImage();
-        return image == null ? "" : providerVersion() + ":" + image.hash();
+        String identity = providerIdentity();
+        return image == null || identity == null ? "" : identity + ":" + image.hash();
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
@@ -840,10 +841,15 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private String providerVersion() {
+        String identity = providerIdentity();
+        return identity == null ? null
+                : identity + ":" + (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+    }
+
+    private String providerIdentity() {
         try {
             var info = context.getPackageManager().getPackageInfo(packageName, 0);
-            return info.getLongVersionCode() + ":" + info.lastUpdateTime + ":"
-                    + (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+            return info.getLongVersionCode() + ":" + info.lastUpdateTime;
         } catch (PackageManager.NameNotFoundException uninstalled) {
             return null;
         }

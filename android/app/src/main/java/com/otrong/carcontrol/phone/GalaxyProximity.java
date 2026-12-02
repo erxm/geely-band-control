@@ -356,8 +356,28 @@ final class GalaxyProximity {
                 && app.widgets.primary().id == selected.cardId();
     }
 
+    enum SignatureState { MATCHED, LOADING, CHANGED }
+
     boolean matchesCardSignature(Binding selected) {
-        return matchesAuthorizedCard(selected) && selected.cardSignature().equals(app.widgets.galaxyKeyCardSignature());
+        return cardSignatureState(selected) == SignatureState.MATCHED;
+    }
+
+    SignatureState cardSignatureState(Binding selected) {
+        if (!matchesAuthorizedCard(selected)) return SignatureState.CHANGED;
+        String live = app.widgets.galaxyKeyCardSignature();
+        if (live.isEmpty()) return SignatureState.LOADING;
+        String saved = selected.cardSignature();
+        if (saved.equals(live)) return SignatureState.MATCHED;
+        // Tolerate legacy 4-segment signatures (version:updateTime:nightMask:hash) when night mask is omitted.
+        String[] savedParts = saved.split(":");
+        String[] liveParts = live.split(":");
+        if (savedParts.length == 4 && liveParts.length == 3
+                && savedParts[0].equals(liveParts[0])
+                && savedParts[1].equals(liveParts[1])
+                && savedParts[3].equals(liveParts[2])) {
+            return SignatureState.MATCHED;
+        }
+        return SignatureState.CHANGED;
     }
 
     String start(Activity activity) {

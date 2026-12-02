@@ -10,19 +10,24 @@ final class GalaxyKeyLockDeliveryPolicy {
     static final long MAX_RETRY_WINDOW_MS = 15_000L;
     static final long MAX_CONFIRMED_LOCK_AGE_MS = 90_000L;
 
-    record LockEvidence(boolean known, boolean locked, long observedWallMs) {
-        static final LockEvidence UNKNOWN = new LockEvidence(false, false, 0L);
+    record LockEvidence(boolean known, boolean locked, boolean conflict, long observedWallMs) {
+        static final LockEvidence UNKNOWN = new LockEvidence(false, false, false, 0L);
+        static final LockEvidence CONFLICT = new LockEvidence(false, false, true, 0L);
+
+        LockEvidence(boolean known, boolean locked, long observedWallMs) {
+            this(known, locked, false, observedWallMs);
+        }
     }
 
     private GalaxyKeyLockDeliveryPolicy() {}
 
-    /** Picks the newer valid reading between official notification and widget; returns UNKNOWN on same-time conflict. */
+    /** Picks the newer valid reading between official notification and widget; returns CONFLICT on same-time mismatch. */
     static LockEvidence resolveLockEvidence(LockEvidence notice, LockEvidence widget) {
         boolean hasNotice = notice != null && notice.known() && notice.observedWallMs() > 0L;
         boolean hasWidget = widget != null && widget.known() && widget.observedWallMs() > 0L;
         if (hasNotice && hasWidget) {
             if (notice.observedWallMs() == widget.observedWallMs() && notice.locked() != widget.locked()) {
-                return LockEvidence.UNKNOWN;
+                return LockEvidence.CONFLICT;
             }
             return notice.observedWallMs() >= widget.observedWallMs() ? notice : widget;
         }
