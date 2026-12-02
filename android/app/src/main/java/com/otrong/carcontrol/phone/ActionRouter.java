@@ -86,6 +86,7 @@ final class ActionRouter {
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
     private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
     private final List<DispatchHistoryEntry> dispatchHistory = new ArrayList<>();
+    private long nonProximityDispatchSeq;
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -525,9 +526,14 @@ final class ActionRouter {
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
+        if (!"PROXIMITY".equals(entry)) nonProximityDispatchSeq++;
         dispatchHistory.add(new DispatchHistoryEntry(System.currentTimeMillis(), entry, action, state,
                 note == null ? "" : note));
         if (dispatchHistory.size() > 20) dispatchHistory.remove(0);
+    }
+
+    long nonProximityDispatchSeq() {
+        return nonProximityDispatchSeq;
     }
 
     List<DispatchHistoryEntry> recentDispatches() {

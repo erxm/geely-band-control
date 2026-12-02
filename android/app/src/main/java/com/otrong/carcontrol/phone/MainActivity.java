@@ -1654,6 +1654,18 @@ public final class MainActivity extends Activity {
                 palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
         switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
+        View wakeDivider = new View(this);
+        themeStyles.bind(wakeDivider, (view, palette) -> view.setBackgroundColor(
+                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
+        switches.addView(wakeDivider, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout wakeRow = row();
+        wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
+        wakeOfficial.setOnCheckedChangeListener((button, checked) -> {
+            if (app.loadedCarKey() == proximity) proximity.setAllowsOfficialWake(checked);
+        });
+        wakeRow.addView(wakeOfficial, new LinearLayout.LayoutParams(-2, dp(48)));
+        add(switches, wakeRow, 0);
         add(card, switches, 10);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -1725,6 +1737,10 @@ public final class MainActivity extends Activity {
             profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
+            boolean showWake = bound && proximity.enabled(ControlDirection.UNLOCK);
+            wakeDivider.setVisibility(showWake ? View.VISIBLE : View.GONE);
+            wakeRow.setVisibility(showWake ? View.VISIBLE : View.GONE);
+            wakeOfficial.setChecked(proximity.allowsOfficialWake());
         };
         return card;
     }

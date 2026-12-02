@@ -27,6 +27,7 @@ final class GalaxyProximity {
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
     private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
+    private static final String WAKE_OFFICIAL = "galaxyProximity.wakeOfficial";
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
@@ -157,6 +158,18 @@ final class GalaxyProximity {
     boolean hasEnabledAction() { return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK); }
 
     boolean prefersNotification() { return prefs.getBoolean(PREFER_NOTIFICATION, false); }
+
+    boolean allowsOfficialWake() {
+        return binding != null && enabled(ControlDirection.UNLOCK) && prefs.getBoolean(WAKE_OFFICIAL, false);
+    }
+
+    void setAllowsOfficialWake(boolean allowed) {
+        if (binding == null || prefs.getBoolean(WAKE_OFFICIAL, false) == allowed) return;
+        prefs.edit().putBoolean(WAKE_OFFICIAL, allowed).apply();
+        revision++;
+        recheckMonitoring();
+        app.galaxyProximityChanged();
+    }
 
     void setPrefersNotification(boolean preferred) {
         if (prefersNotification() == preferred) return;
@@ -332,7 +345,7 @@ final class GalaxyProximity {
         status = "";
         prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
                 .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
-                .putBoolean(UNLOCK, false).putBoolean(LOCK, false).apply();
+                .putBoolean(UNLOCK, false).putBoolean(LOCK, false).putBoolean(WAKE_OFFICIAL, false).apply();
         revision++;
         app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
         return "钥匙档案已保存，选择要启用的自动动作";
@@ -386,7 +399,7 @@ final class GalaxyProximity {
     static void revokeSavedBinding(SharedPreferences prefs) {
         if (!prefs.contains(CARD)) return;
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES)
-                .remove(UNLOCK).remove(LOCK).apply();
+                .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).apply();
     }
 
     void ended(long id, String reason) {

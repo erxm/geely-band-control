@@ -11,7 +11,7 @@
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
             <div class="vehicle-motion-tag">
-              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
+              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
             </div>
           </div>
@@ -115,7 +115,7 @@
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
-              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion }}"></div>
+              <div class="vehicle-motion-dot" if="{{ motion }}" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ 'watch-motion' + themeInk }}">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
@@ -159,7 +159,7 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' + (themeDay ? ' watch-pager-active-day' : '') : 'watch-pager-dot' + (themeDay ? ' watch-pager-dot-day' : '') }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
-    <div id="settingsScroll" class="{{ 'lite-settings-screen' + themeStage }}" if="{{ settingsOpen && !confirmTitle }}">
+    <div id="settingsScroll" class="{{ 'lite-settings-screen' + themeStage }}" if="{{ settingsOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <text class="{{ 'lite-settings-title' + themeInk }}">设置</text>
       <text class="{{ 'lite-settings-version' + themeMuted }}">{{ appVersionText }}</text>
       <text class="{{ 'lite-settings-button' + themeInk + themeControl }}" @click="closeSettings">返回</text>
@@ -213,7 +213,7 @@ export default createGaragePage({ lite: true })
 .startup-button {
   color: #ebf2fc;
   font-size: 16px;
-  height: 36px;
+  min-height: 32px;
   margin-top: 6px;
   padding: 4px 14px;
   border-radius: 12px;
@@ -282,18 +282,9 @@ export default createGaragePage({ lite: true })
   width: 6px;
   height: 6px;
   margin-right: 5px;
+  flex-shrink: 0;
   border-radius: 3px;
 }
-.motion-dot-warning { background-color: #ffb16a; }
-.motion-dot-warning-day { background-color: #9f4a13; }
-.motion-dot-charging { background-color: #c7a7ff; }
-.motion-dot-charging-day { background-color: #683bbc; }
-.motion-dot-parked { background-color: #53b9f5; }
-.motion-dot-parked-day { background-color: #17648f; }
-.motion-dot-driving { background-color: #55d8c8; }
-.motion-dot-driving-day { background-color: #176e63; }
-.motion-dot-unknown { background-color: #8999a6; }
-.motion-dot-unknown-day { background-color: #667787; }
 .dot {
   width: 6px;
   height: 6px;
@@ -1463,7 +1454,7 @@ export default createGaragePage({ lite: true })
 }
 .lite-settings-button {
   height: 38px;
-  width: 72px;
+  min-width: 62px;
   padding: 0 10px;
   border-radius: 12px;
   background-color: #203139;
@@ -1473,6 +1464,6 @@ export default createGaragePage({ lite: true })
 }
 .lite-settings-home {
   margin-top: 10px;
-  margin-left: 114px;
+  align-self: center;
 }
 </style>

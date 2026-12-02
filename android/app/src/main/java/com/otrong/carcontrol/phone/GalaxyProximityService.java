@@ -115,12 +115,13 @@ public final class GalaxyProximityService extends Service {
     private long pendingLockRetryAtMs;
     private long lockRetrySentAtMs;
     private long lockRetrySentWallMs;
-    private int lockRetryDispatchBaseline;
+    private long lockRetryManualSeq;
     private boolean lockRetryUsed;
     private long lastUnlockDispatchedWallMs;
     private long lastWidgetLockReadAtMs;
-    private boolean cachedWidgetLocked;
-    private long cachedWidgetLockedWallMs;
+    private long lastWidgetLockRevision = -1L;
+    private ControlDirection cachedWidgetDirection;
+    private long cachedWidgetObservedWallMs;
 
     private record LockEvidence(boolean locked, long observedWallMs) {}
 
@@ -178,8 +179,9 @@ public final class GalaxyProximityService extends Service {
         lastVehicleActivityAtMs = 0L;
         lastUnlockDispatchedWallMs = 0L;
         lastWidgetLockReadAtMs = 0L;
-        cachedWidgetLocked = false;
-        cachedWidgetLockedWallMs = 0L;
+        lastWidgetLockRevision = -1L;
+        cachedWidgetDirection = null;
+        cachedWidgetObservedWallMs = 0L;
         GalaxyKeyBridge.unbindKeepAlive(this);
         engine.resetRanging(SystemClock.elapsedRealtime());
         engine.setAclConnected(false);
@@ -235,13 +237,18 @@ public final class GalaxyProximityService extends Service {
     }
 
     private boolean canWakeOfficialKey(LocalDateTime localNow) {
-        return callback != null
-                && proximity != null
-                && proximity.current(session)
-                && selected == proximity.binding()
-                && proximity.matchesAuthorizedCard(selected)
-                && canMonitorUnlock(localNow)
-                && (engine.upcoming() != null || proximity.unlockProfiles().defaultEnabled());
+        if (callback == null
+                || proximity == null
+                || !proximity.current(session)
+                || selected != proximity.binding()
+                || !proximity.matchesAuthorizedCard(selected)
+                || !proximity.allowsOfficialWake()
+                || !canMonitorUnlock(localNow)) {
+            return false;
+        }
+        GalaxyUnlockProfiles.Choice liveChoice = proximity.unlockProfiles()
+                .choose(location != null ? location.current() : null, localNow);
+        return liveChoice != null && liveChoice.activeAt(localNow);
     }
 
     private void onScreenStateChanged(boolean interactive) {
@@ -498,6 +505,11 @@ public final class GalaxyProximityService extends Service {
         }
         if (unlock && firstSample) updateLocation(now, true);
         engine.recordSample(sample, lock, unlock, this::chooseUnlockProfile);
+        if (pendingLockRetryAtMs > 0L && (!sampleFresh(now)
+                || rssi > engine.farDbm()
+                || engine.activePolicy(ControlDirection.LOCK).signalBand() != GalaxyProximityPolicy.Band.FAR)) {
+            pendingLockRetryAtMs = 0L;
+        }
         GalaxyProximityPolicy.Proposal proposal = engine.nextProposal(now);
         if (firstSample || proposal != null && (proposal != engine.observed() || now - lastEvaluatedAt >= TICK_MS)) evaluate();
     }
@@ -510,6 +522,7 @@ public final class GalaxyProximityService extends Service {
         if (engine.revision() != proximity.revision()) {
             engine.syncSettings(proximity.revision(), SystemClock.elapsedRealtime());
             sampleSource = null;
+            pendingLockRetryAtMs = 0L;
             nextWaitingLinkCheckAt = 0;
         }
         if (proximity.enabled(ControlDirection.UNLOCK)) {
@@ -520,6 +533,7 @@ public final class GalaxyProximityService extends Service {
     private void resetDistanceEvidence() {
         engine.resetDistanceEvidence();
         sampleSource = null;
+        pendingLockRetryAtMs = 0L;
     }
 
     private void updateLocation(long now) {
@@ -597,10 +611,8 @@ public final class GalaxyProximityService extends Service {
 
     private void pauseRanging(ZonedDateTime now) {
         proximity.clearAddressObservation();
-        if (callback != null) {
-            stopRanging();
-            engine.resetRanging(lastEvaluatedAt);
-        }
+        stopRanging();
+        engine.resetRanging(lastEvaluatedAt);
         lastVehicleScanResult = null;
         lastVehicleActivityAtMs = 0L;
         GalaxyKeyBridge.unbindKeepAlive(this);
@@ -655,6 +667,10 @@ public final class GalaxyProximityService extends Service {
         if (!lock && !unlock) {
             pauseRanging(now);
             return;
+        }
+        if (!unlock || !proximity.allowsOfficialWake()) {
+            GalaxyKeyBridge.unbindKeepAlive(this);
+            lastVehicleScanResult = null;
         }
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding());
         if ((!sampleFresh(lastEvaluatedAt) || keyAcl.disconnected()) && lastEvaluatedAt >= nextWaitingLinkCheckAt) {
@@ -722,9 +738,12 @@ public final class GalaxyProximityService extends Service {
                 () -> !keyAcl.disconnected() && (keyAcl.recentlyConnected(lastEvaluatedAt) || proximity.hasConnectedKey(selected.address())));
         updateLocation(lastEvaluatedAt);
         if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
-        boolean needRelockCheck = unlock && engine.activePolicy(ControlDirection.UNLOCK).visit() == GalaxyProximityPolicy.Visit.NEAR;
+        long nowWall = System.currentTimeMillis();
+        boolean needRelockCheck = unlock && engine.unlockedThisVisit()
+                && engine.activePolicy(ControlDirection.UNLOCK).visit() == GalaxyProximityPolicy.Visit.NEAR
+                && lastUnlockDispatchedWallMs > 0L && nowWall >= lastUnlockDispatchedWallMs
+                && (nowWall - lastUnlockDispatchedWallMs) <= GalaxyKeyLockDeliveryPolicy.MAX_CONFIRMED_LOCK_AGE_MS;
         if (pendingLockRetryAtMs > 0L || needRelockCheck) {
-            long nowWall = System.currentTimeMillis();
             LockEvidence lockEvidence = readLockEvidence(nowWall, lastEvaluatedAt);
             if (pendingLockRetryAtMs > 0L) {
                 evaluatePendingLockRetry(lockEvidence, nowWall);
@@ -843,7 +862,7 @@ public final class GalaxyProximityService extends Service {
                     pendingLockRetryAtMs = lastEvaluatedAt + GalaxyKeyLockDeliveryPolicy.RETRY_DELAY_MS;
                     lockRetrySentAtMs = lastEvaluatedAt;
                     lockRetrySentWallMs = nowWall;
-                    lockRetryDispatchBaseline = app.actions.recentDispatches().size();
+                    lockRetryManualSeq = app.actions.nonProximityDispatchSeq();
                     lockRetryUsed = false;
                 }
             }
@@ -865,50 +884,52 @@ public final class GalaxyProximityService extends Service {
     }
 
     private LockEvidence readLockEvidence(long nowWallMs, long nowElapsedMs) {
-        if (app.galaxyKeyNotifications.identifies(selected.address(), nowWallMs)
-                && Boolean.TRUE.equals(app.galaxyKeyNotifications.explicitLockState())) {
-            return new LockEvidence(true, app.galaxyKeyNotifications.postedAt());
+        Boolean noticeLock = app.galaxyKeyNotifications.identifies(selected.address(), nowWallMs)
+                ? app.galaxyKeyNotifications.explicitLockState() : null;
+        long noticePostedAt = noticeLock != null ? app.galaxyKeyNotifications.postedAt() : 0L;
+        if (Boolean.FALSE.equals(noticeLock) && noticePostedAt >= cachedWidgetObservedWallMs) {
+            cachedWidgetDirection = ControlDirection.LOCK;
+            cachedWidgetObservedWallMs = noticePostedAt;
+            return new LockEvidence(false, noticePostedAt);
         }
-        if (app.widgets != null && (lastWidgetLockReadAtMs <= 0L || nowElapsedMs - lastWidgetLockReadAtMs >= 5_000L)) {
-            lastWidgetLockReadAtMs = nowElapsedMs;
-            GalaxyWidgets.PhoneLockCheck check = app.widgets.checkGalaxyPhoneLock(nowWallMs);
-            if (check.target() != null) {
-                if (check.target().direction() == ControlDirection.UNLOCK) {
-                    if (!cachedWidgetLocked) {
-                        cachedWidgetLocked = true;
-                        cachedWidgetLockedWallMs = nowWallMs;
-                    }
-                } else if (check.target().direction() == ControlDirection.LOCK) {
-                    cachedWidgetLocked = false;
-                    cachedWidgetLockedWallMs = 0L;
+        if (Boolean.TRUE.equals(noticeLock)) {
+            return new LockEvidence(true, noticePostedAt);
+        }
+        if (app.widgets != null) {
+            long currentRevision = app.widgets.primaryRevision();
+            if (currentRevision != lastWidgetLockRevision || lastWidgetLockReadAtMs <= 0L
+                    || nowElapsedMs - lastWidgetLockReadAtMs >= 5_000L) {
+                lastWidgetLockReadAtMs = nowElapsedMs;
+                lastWidgetLockRevision = currentRevision;
+                GalaxyWidgets.PhoneLockCheck check = app.widgets.checkGalaxyPhoneLock(nowWallMs);
+                if (check.target() != null && check.observedAtWallMs() > 0L) {
+                    cachedWidgetDirection = check.target().direction();
+                    cachedWidgetObservedWallMs = check.observedAtWallMs();
+                } else {
+                    cachedWidgetDirection = null;
+                    cachedWidgetObservedWallMs = 0L;
                 }
             }
         }
-        return cachedWidgetLocked
-                ? new LockEvidence(true, cachedWidgetLockedWallMs)
+        boolean widgetLocked = cachedWidgetDirection == ControlDirection.UNLOCK
+                && cachedWidgetObservedWallMs > 0L
+                && nowWallMs >= cachedWidgetObservedWallMs
+                && (nowWallMs - cachedWidgetObservedWallMs) <= GalaxyKeyLockDeliveryPolicy.MAX_CONFIRMED_LOCK_AGE_MS;
+        return widgetLocked
+                ? new LockEvidence(true, cachedWidgetObservedWallMs)
                 : new LockEvidence(false, 0L);
-    }
-
-    private boolean hasManualInterventionSinceLock() {
-        var dispatches = app.actions.recentDispatches();
-        for (int i = Math.max(0, lockRetryDispatchBaseline); i < dispatches.size(); i++) {
-            var entry = dispatches.get(i);
-            if (entry.timeMs() >= lockRetrySentWallMs && !"PROXIMITY".equals(entry.entry())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void evaluatePendingLockRetry(LockEvidence evidence, long nowWallMs) {
         boolean lockedAfterLock = evidence.locked() && evidence.observedWallMs() > lockRetrySentWallMs;
         boolean inFarBand = engine.activePolicy(ControlDirection.LOCK).signalBand() == GalaxyProximityPolicy.Band.FAR;
-        boolean manualIntervened = hasManualInterventionSinceLock();
+        boolean inDepartureVisit = engine.activePolicy(ControlDirection.LOCK).visit() == GalaxyProximityPolicy.Visit.LEFT;
+        boolean manualIntervened = app.actions.nonProximityDispatchSeq() != lockRetryManualSeq;
         boolean fresh = sampleFresh(lastEvaluatedAt);
         int rawRssi = engine.lastRssi();
         int farDbm = engine.farDbm();
         if (GalaxyKeyLockDeliveryPolicy.shouldCancelRetry(
-                fresh, rawRssi, farDbm, inFarBand, lockedAfterLock, manualIntervened)) {
+                fresh, rawRssi, farDbm, inFarBand, lockedAfterLock, manualIntervened) || !inDepartureVisit) {
             pendingLockRetryAtMs = 0L;
             return;
         }
@@ -921,12 +942,14 @@ public final class GalaxyProximityService extends Service {
         if (GalaxyKeyLockDeliveryPolicy.canRetryNow(
                 lockRetryUsed, proximity.enabled(ControlDirection.LOCK),
                 hasLiveKeyLink(), fresh, rawRssi, engine.smoothedRssi(ControlDirection.LOCK),
-                farDbm, inFarBand, lockedAfterLock, manualIntervened, elapsed)) {
+                farDbm, inFarBand, inDepartureVisit, lockedAfterLock, manualIntervened, elapsed)) {
             lockRetryUsed = true;
             pendingLockRetryAtMs = 0L;
             ActionRouter.DispatchResult retry = app.actions.retryGalaxyProximityLock(selected);
             app.actions.consumeLastNotificationLockPostedAt();
             finishDispatchOutcome("离开自动上锁复核", retry);
+        } else if (elapsed > GalaxyKeyLockDeliveryPolicy.MAX_RETRY_WINDOW_MS) {
+            pendingLockRetryAtMs = 0L;
         }
     }
 

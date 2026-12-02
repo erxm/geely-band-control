@@ -93,6 +93,10 @@ final class CarProximityEngine {
         unlockPolicy.markUnlocked();
     }
 
+    boolean unlockedThisVisit() {
+        return unlockPolicy.unlockedThisVisit();
+    }
+
     boolean tryRelockRecovery(boolean freshConfirmedLocked, long lockObservedWallMs,
                               long unlockDispatchedWallMs, long nowElapsedMs) {
         if (unlockPolicy.tryRelockRecovery(freshConfirmedLocked, lockObservedWallMs,

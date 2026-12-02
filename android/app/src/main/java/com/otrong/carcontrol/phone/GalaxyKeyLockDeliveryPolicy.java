@@ -7,6 +7,7 @@ package com.otrong.carcontrol.phone;
 final class GalaxyKeyLockDeliveryPolicy {
     static final long STALE_NOTICE_MS = 60_000L;
     static final long RETRY_DELAY_MS = 6_000L;
+    static final long MAX_RETRY_WINDOW_MS = 15_000L;
     static final long MAX_CONFIRMED_LOCK_AGE_MS = 90_000L;
 
     private GalaxyKeyLockDeliveryPolicy() {}
@@ -35,16 +36,19 @@ final class GalaxyKeyLockDeliveryPolicy {
     static boolean canRetryNow(boolean retryUsed, boolean autoLockEnabled,
                                boolean officialConnected, boolean signalFresh,
                                int rawRssi, int smoothedRssi, int farDbm,
-                               boolean inFarBand, boolean confirmedLocked,
-                               boolean manualControlIntervened, long elapsedSinceDeliveryMs) {
+                               boolean inFarBand, boolean inDepartureVisit,
+                               boolean confirmedLocked, boolean manualControlIntervened,
+                               long elapsedSinceDeliveryMs) {
         return !retryUsed
                 && autoLockEnabled
                 && officialConnected
                 && signalFresh
                 && inFarBand
+                && inDepartureVisit
                 && !confirmedLocked
                 && !manualControlIntervened
                 && elapsedSinceDeliveryMs >= RETRY_DELAY_MS
+                && elapsedSinceDeliveryMs <= MAX_RETRY_WINDOW_MS
                 && rawRssi <= farDbm
                 && smoothedRssi <= farDbm;
     }

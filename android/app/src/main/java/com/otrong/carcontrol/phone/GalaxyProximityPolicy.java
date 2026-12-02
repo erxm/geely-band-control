@@ -72,6 +72,8 @@ final class GalaxyProximityPolicy {
 
     Visit visit() { return visit; }
 
+    boolean unlockedThisVisit() { return unlockedThisVisit; }
+
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
     int smoothedRssi() { return smoothInitialized ? (int) Math.round(smoothDbm) : Integer.MIN_VALUE; }
