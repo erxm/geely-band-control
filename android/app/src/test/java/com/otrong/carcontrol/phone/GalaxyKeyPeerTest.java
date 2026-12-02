@@ -68,4 +68,13 @@ public final class GalaxyKeyPeerTest {
         assertEquals(String.join(",", CAR, OTHER_CAR, BAND, "02:00:00:00:12:01"), history.encode());
     }
 
+    @Test public void nameBasedRotationRequiresAnExactThreeCharacterSuffixOnALePeer() {
+        GalaxyKeyPeer named = new GalaxyKeyPeer(CAR, " GeelyVehicle948 ", true);
+        assertTrue(named.matchesFullVehicleName("geelyvehicle948"));
+        assertFalse(named.matchesFullVehicleName("GeelyVehicle849"));
+        assertFalse(new GalaxyKeyPeer(CAR, "GeelyVehicle48", true).matchesFullVehicleName("GeelyVehicle48"));
+        assertFalse(new GalaxyKeyPeer(CAR, "GeelyAuto", true).matchesFullVehicleName("GeelyAuto"));
+        assertFalse(new GalaxyKeyPeer(CAR, "GeelyVehicle948", false).matchesFullVehicleName("GeelyVehicle948"));
+    }
+
 }

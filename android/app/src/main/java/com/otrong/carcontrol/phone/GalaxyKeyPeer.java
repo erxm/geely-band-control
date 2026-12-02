@@ -11,6 +11,7 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
     private static final Pattern VEHICLE_NAME = Pattern.compile("Geely_?Auto|GeelyVehicle[A-Z0-9]{2,3}",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SPECIFIC_NAME = Pattern.compile("GeelyVehicle[A-Z0-9]{2,3}", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FULL_NAME = Pattern.compile("GeelyVehicle[A-Z0-9]{3}", Pattern.CASE_INSENSITIVE);
 
     GalaxyKeyPeer {
         address = address.toUpperCase(Locale.ROOT);
@@ -30,6 +31,10 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
     }
 
     boolean hasVehicleSuffix() { return SPECIFIC_NAME.matcher(name).matches(); }
+
+    boolean matchesFullVehicleName(String savedName) {
+        return lowEnergy && name.equalsIgnoreCase(savedName) && FULL_NAME.matcher(name).matches();
+    }
 
     static boolean namesConflict(String saved, String observed) {
         return observed != null && !observed.isEmpty() && !saved.equalsIgnoreCase(observed)

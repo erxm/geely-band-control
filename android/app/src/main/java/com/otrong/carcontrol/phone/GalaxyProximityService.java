@@ -36,6 +36,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
+import java.util.StringJoiner;
 
 /** Keeps user-started distance monitoring active while the phone is locked. */
 public final class GalaxyProximityService extends Service {
@@ -452,6 +453,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void pauseRanging(ZonedDateTime now) {
+        proximity.clearAddressObservation();
         if (callback != null) {
             stopRanging();
             engine.resetRanging(lastEvaluatedAt);
@@ -464,7 +466,7 @@ public final class GalaxyProximityService extends Service {
             status = "等待 " + resume.format(format) + " 恢复扫描";
         }
         updateScanNotice("蓝牙扫描已暂停 · " + status);
-        proximity.showStatus(session, status, "", ScanState.PAUSED, unlockMatchStatus(now.toLocalDateTime()));
+        proximity.showStatus(session, status, "", ScanState.PAUSED, unlockMatchStatus(now.toLocalDateTime()), null);
         scheduleEvaluation(now, Long.MAX_VALUE);
     }
 
@@ -510,7 +512,7 @@ public final class GalaxyProximityService extends Service {
         }
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding());
         if ((!sampleFresh(lastEvaluatedAt) || keyAcl.disconnected()) && lastEvaluatedAt >= nextWaitingLinkCheckAt) {
-            GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(selected);
+            GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(selected, lastEvaluatedAt);
             if (selected != proximity.binding()) {
                 selectRangingTarget(proximity.binding());
                 syncSettings();
@@ -522,7 +524,7 @@ public final class GalaxyProximityService extends Service {
                     && check.boundLink() != GalaxyKeyAcl.GattState.PRESENT) connectedRssi.stop();
             connectedRssi.observeRotationCandidate(check.candidateForBondCheck());
             waitingLink = check.detail();
-            nextWaitingLinkCheckAt = lastEvaluatedAt + 5_000L;
+            nextWaitingLinkCheckAt = lastEvaluatedAt + (check.checkingName() ? GalaxyProximity.NAME_RECHECK_MS : 5_000L);
         }
         if (callback == null && !startScan()) return;
         updateScanNotice(lock && !unlock ? "仅监测离开上锁" : SCANNING_NOTICE);
@@ -694,18 +696,28 @@ public final class GalaxyProximityService extends Service {
 
     private void showStatus(String status) {
         long now = SystemClock.elapsedRealtime();
+        LocalDateTime localTime = LocalDateTime.now();
         boolean fresh = sampleFresh(now);
         boolean connectedSample = sampleSource == SampleSource.CONNECTION;
-        String details = fresh
-                ? (connectedSample ? "连接态 RSSI · " : "广播 RSSI · ") + engine.lastRssi() + " dBm"
-                : waitingForSamples();
-        if (connectedRssi.measuring() && !(fresh && connectedSample)) details += "\n连接态测距 · " + connectedRssi.status();
-        String profile = unlockMatchStatus(LocalDateTime.now());
-        if (location.locating() && !"正在定位".equals(profile)) details += "\n正在定位";
+        StringJoiner details = new StringJoiner("\n");
+        if (!fresh) details.add(waitingForSamples());
+        if (connectedRssi.measuring() && !(fresh && connectedSample)) details.add("连接态测距 · " + connectedRssi.status());
+        String profile = unlockMatchStatus(localTime);
+        if (location.locating() && !"正在定位".equals(profile)) details.add("正在定位");
         GalaxyUnlockProfiles.Choice effective = engine.effectiveUnlockProfile();
-        if (effective != null && !effective.equals(engine.upcoming())) details += "\n本轮使用 · " + profileLabel(effective);
+        if (effective != null && !effective.equals(engine.upcoming())) details.add("本轮使用 · " + profileLabel(effective));
+        GalaxyProximity.Signal signal = null;
+        if (fresh) {
+            GalaxyProximityPolicy.Band band = null;
+            if (effective != null && canMonitorUnlock(localTime)) {
+                band = engine.activePolicy(ControlDirection.UNLOCK).signalBand();
+            } else if (proximity.enabled(ControlDirection.LOCK)) {
+                band = engine.activePolicy(ControlDirection.LOCK).signalBand();
+            }
+            signal = new GalaxyProximity.Signal(connectedSample, engine.lastRssi(), band);
+        }
         proximity.updateTransitions(session, engine.recentTransitions());
-        proximity.showStatus(session, status, details, fastScan ? ScanState.FAST : ScanState.BALANCED, profile);
+        proximity.showStatus(session, status, details.toString(), fastScan ? ScanState.FAST : ScanState.BALANCED, profile, signal);
     }
 
     private static String actionLabel(ControlDirection direction) {

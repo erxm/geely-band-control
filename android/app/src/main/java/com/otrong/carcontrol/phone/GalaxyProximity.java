@@ -12,10 +12,13 @@ import android.os.Build;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /** Owner-confirmed card and vehicle address for the single-car trial, with no automatic restarts. */
 final class GalaxyProximity {
+    static final long NAME_RECHECK_MS = 1_000L;
+    private static final long NAME_OBSERVATION_MAX_AGE_MS = 12_000L;
     private static final String CARD = "galaxyProximity.card";
     private static final String SIGNATURE = "galaxyProximity.signature";
     private static final String DEVICE = "galaxyProximity.device";
@@ -28,6 +31,13 @@ final class GalaxyProximity {
 
     record Binding(int cardId, String cardSignature, String address) {}
 
+    record Signal(boolean connected, int dbm, GalaxyProximityPolicy.Band band) {
+        String label() {
+            return (connected ? "连接态信号" : "广播信号") + " · " + dbm + " dBm"
+                    + (band == null ? "" : " · " + band.label);
+        }
+    }
+
     enum ScanState {
         STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"),
         BALANCED("平衡扫描"), FAST("快速扫描");
@@ -35,6 +45,7 @@ final class GalaxyProximity {
         final String label;
 
         ScanState(String label) { this.label = label; }
+        boolean scanning() { return this == BALANCED || this == FAST; }
     }
 
     enum KeyConnectionState {
@@ -73,10 +84,13 @@ final class GalaxyProximity {
     private GalaxyUnlockProfiles unlockProfiles;
     private Binding binding;
     private GalaxyKeyAddresses addresses;
+    private record NameObservation(String address, long elapsedMs) {}
+    private NameObservation nameObservation;
     private long session;
     private long revision;
     private String status = "";
     private ScanState scanState = ScanState.STOPPED;
+    private Signal signal;
     private String matchingProfile = "";
     private Runnable monitoringObserver;
     private String monitoringDetails = "";
@@ -114,6 +128,7 @@ final class GalaxyProximity {
     long revision() { return revision; }
     String status() { return status; }
     ScanState scanState() { return scanState; }
+    Signal signal() { return signal; }
     String monitoringSummary() {
         String text = status;
         if (!matchingProfile.isEmpty()) text += "\n当前匹配方案 · " + matchingProfile;
@@ -175,6 +190,10 @@ final class GalaxyProximity {
         return matchesCardSignature(previous) && !conflictsWithBoundName(peer.name());
     }
 
+    boolean isSameNamedNewAddress(Binding previous, GalaxyKeyPeer peer) {
+        return previous != null && !previous.address().equals(peer.address()) && peer.matchesFullVehicleName(savedDeviceName());
+    }
+
     /** A new GATT address is only a candidate until the owner confirms the current vehicle on screen. */
     String confirmAddress(Binding reviewed, GalaxyKeyPeer reviewedPeer) {
         if (!app.phoneVisible() || !canUpdateAddress(reviewed, reviewedPeer)) return "车辆档案已变化，请重新核对";
@@ -191,13 +210,18 @@ final class GalaxyProximity {
         return "已更新同车地址，继续使用原有自动动作和方案";
     }
 
-    record AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck) {
+    record AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck, boolean checkingName) {
         AddressCheck(String detail) { this(detail, GalaxyKeyAcl.GattState.UNKNOWN); }
-        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink) { this(detail, boundLink, ""); }
+        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink) { this(detail, boundLink, "", false); }
     }
 
-    /** Called only while ranging is eligible. Discovery alone cannot change the active address. */
-    AddressCheck checkConnectedAddress(Binding selected) {
+    void clearAddressObservation() { nameObservation = null; }
+
+    /** A foreground review or an eligible monitoring tick can check actual system connections. */
+    AddressCheck checkConnectedAddress(Binding selected, long now) {
+        NameObservation previousName = nameObservation;
+        clearAddressObservation();
+        if (!matchesAuthorizedCard(selected)) return new AddressCheck("车辆授权已变化，请重新核对绑定");
         KeyConnections snapshot = connections.get();
         if (snapshot.state() == KeyConnectionState.NO_GATT_CONNECTION) {
             return new AddressCheck("等待绑定车机重新连接", GalaxyKeyAcl.GattState.ABSENT);
@@ -216,16 +240,32 @@ final class GalaxyProximity {
         if (conflictsWithBoundName(peer.name())) return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
         boolean officialConfirmsAddress = prefersNotification() && app.voiceListenerConnected()
                 && app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis());
-        if (!addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress)) {
+        boolean knownAddress = addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress);
+        boolean sameName = peer.matchesFullVehicleName(savedDeviceName());
+        if (!knownAddress && !sameName) {
             if (hasSystemBond(selected.address())) {
-                return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address());
+                return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address(), false);
             }
             return new AddressCheck("发现新连接「" + peer.label() + "」，请在钥匙设置中核对车机", GalaxyKeyAcl.GattState.ABSENT);
         }
         if (!matchesCardSignature(selected)) return new AddressCheck("车辆卡片已变化，请重新核对绑定");
         if (hasConnectedKey(selected.address())) return new AddressCheck("原车机仍在线，等待唯一的本车连接");
+        if (!knownAddress && !hasStableNamedConnection(previousName, peer.address(), now)) {
+            return new AddressCheck("正在复核同名车机的连接", GalaxyKeyAcl.GattState.ABSENT, "", true);
+        }
         activateAddress(peer);
-        return new AddressCheck("已切换到核实的同车地址", GalaxyKeyAcl.GattState.PRESENT);
+        return new AddressCheck(knownAddress ? "已切换到核实的同车地址" : "已按同名车机更新地址", GalaxyKeyAcl.GattState.PRESENT);
+    }
+
+    private boolean hasStableNamedConnection(NameObservation previous, String address, long now) {
+        if (previous == null || !previous.address().equals(address) || now < previous.elapsedMs()
+                || now - previous.elapsedMs() > NAME_OBSERVATION_MAX_AGE_MS) {
+            nameObservation = new NameObservation(address, now);
+            return false;
+        }
+        if (now - previous.elapsedMs() >= NAME_RECHECK_MS) return true;
+        nameObservation = previous;
+        return false;
     }
 
     @SuppressLint("MissingPermission")
@@ -243,6 +283,8 @@ final class GalaxyProximity {
     }
 
     private void activateAddress(GalaxyKeyPeer peer) {
+        clearAddressObservation();
+        signal = null;
         addresses = new GalaxyKeyAddresses(peer.address(), addresses.encode());
         binding = new Binding(binding.cardId(), binding.cardSignature(), peer.address());
         SharedPreferences.Editor edit = prefs.edit().putString(DEVICE, peer.address())
@@ -284,6 +326,7 @@ final class GalaxyProximity {
         String address = candidate.peer().address();
         if (!reviewedPeer.equals(candidate.peer())) return "车机连接已变化，请重新核对绑定";
         stop();
+        clearAddressObservation();
         binding = new Binding(card.id, signature, address);
         addresses = new GalaxyKeyAddresses(address, "");
         status = "";
@@ -332,6 +375,7 @@ final class GalaxyProximity {
 
     void revoke() {
         stop();
+        clearAddressObservation();
         if (binding == null) return;
         binding = null;
         addresses = null;
@@ -350,17 +394,21 @@ final class GalaxyProximity {
         session = 0;
         status = reason;
         scanState = ScanState.STOPPED;
+        signal = null;
+        clearAddressObservation();
         matchingProfile = "";
         monitoringDetails = "";
         app.galaxyProximityChanged();
     }
 
-    void showStatus(long id, String value, String details, ScanState scan, String profile) {
+    void showStatus(long id, String value, String details, ScanState scan, String profile, Signal sample) {
+        Signal visibleSignal = scan.scanning() ? sample : null;
         if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details)
-                || scanState != scan || !matchingProfile.equals(profile))) {
+                || scanState != scan || !matchingProfile.equals(profile) || !Objects.equals(signal, visibleSignal))) {
             status = value;
             monitoringDetails = details;
             scanState = scan;
+            signal = visibleSignal;
             matchingProfile = profile;
             app.changed();
         }
