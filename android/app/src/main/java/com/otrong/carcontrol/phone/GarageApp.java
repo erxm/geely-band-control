@@ -26,8 +26,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class GarageApp extends Application {
-    final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications(BrandConfig.GALAXY);
-    final OfficialKeyNotifications lynkKeyNotifications = new OfficialKeyNotifications(BrandConfig.LYNKCO);
+    final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
     private static final String ARMED_CARD_ID = "armedCardId";
@@ -64,7 +63,6 @@ public final class GarageApp extends Application {
     private boolean screenVisible;
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
-    private boolean lynkKeyPanelActive;
     private String vehicleName = DEFAULT_VEHICLE_NAME;
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC_SYSTEM;
     private ThemeConfig wearableTheme = ThemeConfig.CLASSIC_SYSTEM;
@@ -415,21 +413,11 @@ public final class GarageApp extends Application {
     }
 
     boolean needsNotificationListener() {
-        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications() || usesLynkKeyNotifications();
+        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications();
     }
 
     boolean usesGalaxyKeyNotifications() {
         return carKey != null && carKey.running() && carKey.hasEnabledAction() && carKey.prefersNotification();
-    }
-
-    boolean usesLynkKeyNotifications() {
-        return brand == BrandConfig.LYNKCO && (lynkKeyPanelActive || lynkKey != null && lynkKey.run() != null);
-    }
-
-    void setLynkKeyPanelActive(boolean active) {
-        if (lynkKeyPanelActive == active) return;
-        lynkKeyPanelActive = active;
-        syncNotificationListener();
     }
 
     void syncNotificationListener() { MiHomeNotificationListener.syncBinding(this); }
@@ -442,8 +430,7 @@ public final class GarageApp extends Application {
             actions.confirmations.clearMiHome();
             actions.confirmations.clearOppoPage();
         }
-        String source = usesLynkKeyNotifications() && !voiceEnabled() && !oppoEnabled() ? "领克蓝牙钥匙"
-                : oppoEnabled() && !voiceEnabled() ? "小布语音试点" : "米家语音";
+        String source = oppoEnabled() && !voiceEnabled() ? "小布语音试点" : "米家语音";
         appendEvent(connected ? "通知监听已连接" : "通知监听已断开", source, !connected);
         updateWidgetListening();
         changed();
@@ -531,11 +518,12 @@ public final class GarageApp extends Application {
         changed();
     }
 
-    private void updateWidgetListening() {
+    void updateWidgetListening() {
         if (widgets == null) return;
         boolean armed = isArmed();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
-                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed) || (carKey != null && carKey.running() && armed));
+                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed)
+                || armed && (carKey != null && carKey.running() || lynkKey.run() != null));
     }
 
     void galaxyProximityChanged() {
@@ -574,7 +562,7 @@ public final class GarageApp extends Application {
 
     void disarm() {
         actions.revoke();
-        if (brand == BrandConfig.LYNKCO) lynkKey.clearWidget();
+        if (brand == BrandConfig.LYNKCO) lynkKey.revokeWidget();
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             revokeCarKey();
             return;
@@ -632,6 +620,7 @@ public final class GarageApp extends Application {
 
     private void onWidgetChange(int id) {
         if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()) disarm();
+        if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         actions.onWidgetChange(id);
         changed();
     }

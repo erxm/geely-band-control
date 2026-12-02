@@ -111,14 +111,4 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && nowMs >= lockObservedAtMs
                 && (nowMs - lockObservedAtMs) <= MAX_CONFIRMED_LOCK_AGE_MS;
     }
-
-    static boolean confirmedUnlockedAfter(LockEvidence evidence, long dispatchedWallMs) {
-        return evidence.known() && !evidence.conflict() && !evidence.locked()
-                && dispatchedWallMs > 0 && evidence.observedWallMs() > dispatchedWallMs;
-    }
-
-    static boolean isNoticeRenewedAfter(long postedAtWallMs, long dispatchedWallMs, long nowWallMs) {
-        return dispatchedWallMs > 0 && postedAtWallMs > dispatchedWallMs
-                && !isStaleNotification(postedAtWallMs, nowWallMs);
-    }
 }
