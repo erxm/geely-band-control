@@ -19,6 +19,8 @@ import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Default BLE + ACL implementation of {@link CarTransport} filtered to a single bound address. */
 final class BleCarTransport implements CarTransport {
@@ -52,6 +54,28 @@ final class BleCarTransport implements CarTransport {
             result.clear();
         }
         return result;
+    }
+
+    @SuppressLint("MissingPermission")
+    static Set<String> connectedAddresses(Context context) {
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        if (manager == null) return Set.of();
+        HashSet<String> addresses = new HashSet<>();
+        try {
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
+                if (BluetoothAdapter.checkBluetoothAddress(device.getAddress())) addresses.add(device.getAddress());
+            }
+        } catch (IllegalStateException | SecurityException unavailable) {
+            return Set.of();
+        }
+        try {
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT_SERVER)) {
+                if (BluetoothAdapter.checkBluetoothAddress(device.getAddress())) addresses.add(device.getAddress());
+            }
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            // Some Android builds only expose the GATT client list.
+        }
+        return addresses;
     }
 
     @SuppressLint("MissingPermission")
@@ -108,7 +132,9 @@ final class BleCarTransport implements CarTransport {
                     String seen = result.getDevice().getAddress();
                     if (!address.equals(seen)) return;
                     long at = result.getTimestampNanos() / 1_000_000;
-                    listener.onSample(new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan"));
+                    Sample sample = new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan");
+                    listener.onAdvertisement(result, sample);
+                    listener.onSample(sample);
                 }
 
                 @Override public void onScanFailed(int errorCode) {
@@ -144,6 +170,34 @@ final class BleCarTransport implements CarTransport {
             }
         };
         context.registerReceiver(aclReceiver, filter);
+    }
+
+    boolean aclConnected() { return aclConnected; }
+
+    @SuppressLint("MissingPermission")
+    static String bondedLeName(Context context, String address) {
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        BluetoothAdapter bluetooth = manager == null ? null : manager.getAdapter();
+        if (bluetooth == null || !BluetoothAdapter.checkBluetoothAddress(address)) return "";
+        try {
+            BluetoothDevice device = bluetooth.getRemoteDevice(address);
+            int type = device.getType();
+            if (device.getBondState() != BluetoothDevice.BOND_BONDED
+                    || (type != BluetoothDevice.DEVICE_TYPE_LE && type != BluetoothDevice.DEVICE_TYPE_DUAL)) return "";
+            String name = device.getName();
+            return name == null ? "" : name.trim();
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            return "";
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    boolean isBonded(String address) {
+        try {
+            return adapter != null && adapter.getRemoteDevice(address).getBondState() == BluetoothDevice.BOND_BONDED;
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     @SuppressLint("MissingPermission")
