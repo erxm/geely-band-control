@@ -169,15 +169,16 @@ test('Lite syncs and persists screen-off exit duration and switch', () => {
   assert.equal(exits, 1)
 })
 
-test('Lite acknowledges the applied palette without requesting theme images', () => {
+test('Lite ignores phone themes and never requests theme assets', () => {
   const link = startLite()
   const token = '00000000-0000-0000-0000-000000000001'
   const theme = { themeId: 'classic', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080,
     followToken: token, online: { id: 'preview-asset', version: 1, title: 'Preview asset' } }
   link.hello({ features: ['refresh', 'theme_asset', 'theme_sync_status'], theme })
-  assert.deepEqual(Array.from(link.sent.at(-1).data.themeSync), [token, 'palette'])
-  assert.equal(link.page.themeNight, true)
   assert.equal(link.sent.some(request => request.data.type === 'theme_asset'), false)
+  assert.equal(link.sent.some(request => Array.isArray(request.data.themeSync)), false)
+  assert.equal(link.page.hasThemeSurface, false)
+  assert.equal(link.page.themeStage, '')
 })
 
 test('lite targets rect and capsule layouts and clamps watch shapes to rect', () => {
@@ -196,30 +197,24 @@ test('lite targets rect and capsule layouts and clamps watch shapes to rect', ()
   assert.equal(circleClamped.page.layoutProfile, 'rect')
 })
 
-test('lite uses phone-controlled solid day/night themes without image assets', () => {
+test('lite stays on classic dark theme regardless of phone theme updates', () => {
   const link = startLite({ now: new Date(2026, 3, 1, 12, 0).getTime() })
   assert.equal(link.page.hasThemeSurface, false)
   assert.equal(link.page.themeStage, '')
 
   link.hello({ theme: { themeId: 'alpine', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 } })
   assert.equal(link.page.themeArt, '')
-  assert.equal(link.page.hasThemeSurface, true)
-  assert.equal(link.page.themeDay, true)
-  assert.equal(link.page.themeStage, ' theme-stage-day')
-  assert.equal(link.page.themeIconPath, '/common/day-icons/')
+  assert.equal(link.page.hasThemeSurface, false)
+  assert.equal(link.page.themeDay, false)
+  assert.equal(link.page.themeStage, '')
+  assert.equal(link.page.themeIconPath, '/common/images/')
 
   link.reply({ theme: { themeId: 'alpine', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080 } })
   assert.equal(link.page.themeArt, '')
-  assert.equal(link.page.hasThemeSurface, true)
-  assert.equal(link.page.themeDay, false)
-  assert.equal(link.page.themeStage, ' theme-stage-night')
-  assert.equal(link.page.themeIconPath, '/common/images/')
-
-  link.advance(12000)
-  link.reply({ theme: { themeId: 'classic', mode: 'schedule', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 } })
   assert.equal(link.page.hasThemeSurface, false)
-  assert.equal(link.page.themeStage, '')
   assert.equal(link.page.themeDay, false)
+  assert.equal(link.page.themeStage, '')
+  assert.equal(link.page.themeIconPath, '/common/images/')
 })
 
 test('lite settings show the installed version and sync other preferences from the phone', () => {

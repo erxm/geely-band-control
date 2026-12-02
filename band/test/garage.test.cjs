@@ -1485,6 +1485,31 @@ test('an asset timeout keeps the connection and continues with the other asset',
   assert.equal(link.types().filter(type => type === 'hello').length, 1)
 })
 
+test('repeated car image transfer failures stop polling the same hash until user refresh', () => {
+  const link = start()
+  link.hello({ features: ['car_image', 'refresh'] })
+  const payload = { carImageHash: 'vehicle-photo', carImageChunks: 3 }
+  link.reply(payload)
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+  link.advance(8000)
+
+  link.advance(12000)
+  link.reply(payload)
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+  link.advance(8000)
+  assert.equal(link.page.failedCarImageHash, 'vehicle-photo')
+
+  const before = link.sent.filter(item => item.data.type === 'car_image').length
+  link.advance(12000)
+  link.reply(payload)
+  assert.equal(link.sent.filter(item => item.data.type === 'car_image').length, before)
+
+  link.page.refresh()
+  assert.equal(link.sent.at(-1).data.type, 'refresh')
+  link.reply({ ...payload, status: 'refreshed' })
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+})
+
 test('a user refresh can preempt and restart a background icon download', () => {
   const link = start()
   link.hello({ features: ['refresh', 'control_icons'] })

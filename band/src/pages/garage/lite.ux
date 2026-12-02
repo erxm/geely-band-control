@@ -1,44 +1,44 @@
 <template>
   <stack class="page">
-    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
-      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '正在载入车况…' : homeStatusMessage }}</text>
-      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
-      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
+    <div id="startupScreen" class="startup-screen" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
+      <text class="startup-text">{{ homePhase === 'loading' ? '正在载入车况…' : homeStatusMessage }}</text>
+      <text class="startup-button" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
+      <text class="startup-button" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
     </div>
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
+        <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
+            <text class="{{ ui.model }}">{{ vehicleName }}</text>
             <div class="vehicle-motion-tag">
-              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-              <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
+              <text class="{{ ui.motion }}">{{ motion || '—' }}</text>
             </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
-            <text class="{{ ui.distance + ' range-total' + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
+            <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
             <div class="range-breakdown range-breakdown-summary">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
-                <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
-                <text class="{{ 'range-breakdown-value' + (layoutProfile === 'capsule' ? ' range-breakdown-value-narrow' : '') + themeMuted }}">{{ $item.value }}</text>
+                <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+                <text class="{{ 'range-breakdown-value' + (layoutProfile === 'capsule' ? ' range-breakdown-value-narrow' : '') }}">{{ $item.value }}</text>
               </div>
             </div>
           </div>
           <image class="{{ ui.vehicleImage }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange }}">
-            <div class="{{ ui.energy + themeControl }}">
+            <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
-                <image class="{{ ui.energyIcon }}" src="{{ themeIconPath + 'energy-electric.png' }}"></image>
-                <text class="{{ (electric.length > 3 ? ui.distanceCompact : ui.distance) + themeInk }}">{{ electric }}<span class="{{ ui.unit + themeMuted }}">{{ electricUnit }}</span></text>
+                <image class="{{ ui.energyIcon }}" src="/common/images/energy-electric.png"></image>
+                <text class="{{ electric.length > 3 ? ui.distanceCompact : ui.distance }}">{{ electric }}<span class="{{ ui.unit }}">{{ electricUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
                 <div class="{{ ui.energyFill }} electric-fill" if="{{ electricPercent > 0 }}" style="width: {{ electricPercent }}%"></div>
               </div>
             </div>
-            <div class="{{ ui.energy + themeControl }}">
+            <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
-                <image class="{{ ui.energyIcon }}" src="{{ themeIconPath + 'energy-fuel.png' }}"></image>
-                <text class="{{ (fuel.length > 3 ? ui.distanceCompact : ui.distance) + themeInk }}">{{ fuel }}<span class="{{ ui.unit + themeMuted }}">{{ fuelUnit }}</span></text>
+                <image class="{{ ui.energyIcon }}" src="/common/images/energy-fuel.png"></image>
+                <text class="{{ fuel.length > 3 ? ui.distanceCompact : ui.distance }}">{{ fuel }}<span class="{{ ui.unit }}">{{ fuelUnit }}</span></text>
               </div>
               <div class="{{ ui.energyTrack }}">
                 <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelPercent > 0 }}" style="width: {{ fuelPercent }}%"></div>
@@ -50,62 +50,62 @@
             <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
           </div>
         </div>
-        <div class="{{ ui.vehicleMeta + themePanelClass }}">
+        <div class="{{ ui.vehicleMeta }}">
           <div class="{{ ui.refresh }}" @click="refresh">
-            <image class="{{ ui.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
-            <text class="{{ ui.updated + themeMuted }}">{{ refreshText }}</text>
+            <image class="{{ ui.refreshIcon }}" src="/common/images/refresh.png"></image>
+            <text class="{{ ui.updated }}">{{ refreshText }}</text>
           </div>
           <div class="{{ ui.metaDivider }}"></div>
           <div class="{{ ui.connection }}" @click="refresh">
             <div class="{{ ui.connectionStatus }}">
-              <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? ui.dot + (themeDay ? ' online-day' : ' online') : ui.dot }}"></div>
-              <text class="{{ ui.mode + themeMuted }}">{{ modeLabel }}</text>
+              <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? ui.dot + ' online' : ui.dot }}"></div>
+              <text class="{{ ui.mode }}">{{ modeLabel }}</text>
             </div>
           </div>
         </div>
-        <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
+        <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
         <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
           <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
-            <div class="{{ $item.first.style + themeTileClass + $item.first.tileStateStyle }}" @click="select($item.first.id)">
-              <div class="{{ $item.first.symbolStyle + themeTileIconClass }}">
+            <div class="{{ $item.first.style + $item.first.tileStateStyle }}" @click="select($item.first.id)">
+              <div class="{{ $item.first.symbolStyle }}">
                 <image class="{{ $item.first.iconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
               </div>
               <div class="{{ $item.first.copyStyle }}">
                 <text class="{{ $item.first.labelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                <text if="{{ $item.first.displayHint }}" class="{{ $item.first.hintStyle + themeMuted }}">{{ $item.first.displayHint }}</text>
+                <text if="{{ $item.first.displayHint }}" class="{{ $item.first.hintStyle }}">{{ $item.first.displayHint }}</text>
               </div>
             </div>
           </div>
-          <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+          <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
         </div>
-        <text class="{{ 'lite-settings-button lite-settings-home' + themeInk + themeControl }}" @click="openSettings">设置</text>
+        <text class="lite-settings-button lite-settings-home" @click="openSettings">设置</text>
       </div>
     </scroll>
-    <stack class="{{ hasThemeSurface ? 'watch-shell' + themeStage : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + (hasThemeSurface ? themeStage : ' watch-mileage-page-classic') }}">
+        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="watch-home-top">
             <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
-              <text class="{{ 'watch-model-top-left' + themeInk }}" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
+              <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-connection" @click="refresh">
-                <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? (themeDay ? 'dot online-day' : 'dot online') : 'dot' }}"></div>
-                <text class="{{ 'watch-connection-text' + themeInk }}">{{ modeLabel }}</text>
+                <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
+                <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
             <div class="{{ watchHomeUi.heroHeader }}">
-              <text class="{{ watchHomeUi.model + themeInk }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
+              <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
-                <text class="{{ watchHomeUi.hero + themeInk }}">{{ total }}</text>
-                <text class="{{ watchHomeUi.heroUnit + themeMuted }}">{{ totalUnit }}</text>
+                <text class="{{ watchHomeUi.hero }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
               <div class="watch-energy-summary">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
-                    <image class="watch-energy-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
-                    <text class="{{ 'watch-energy-value' + themeInk }}">{{ $item.value }}</text>
+                    <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+                    <text class="watch-energy-value">{{ $item.value }}</text>
                   </div>
-                  <div class="{{ 'watch-energy-track' + (themeDay ? ' watch-energy-track-day' : '') }}">
+                  <div class="watch-energy-track">
                     <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
                   </div>
                 </div>
@@ -115,69 +115,69 @@
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
-              <div class="vehicle-motion-dot" if="{{ motion }}" style="background-color: {{ motionDotColor }}"></div>
-              <text class="{{ 'watch-motion' + themeInk }}">{{ motion }}</text>
+              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion }}"></div>
+              <text class="watch-motion">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
-              <image class="watch-next-icon" src="{{ themeIconPath + 'chevron-down.png' }}"></image>
+              <image class="watch-next-icon" src="/common/images/chevron-down.png"></image>
             </div>
           </div>
         </div>
-        <div class="{{ watchControlsUi.controlsPage + (hasThemeSurface ? themeStage : ' watch-controls-page-classic') }}"
+        <div class="{{ watchControlsUi.controlsPage + ' watch-controls-page-classic' }}"
              @touchstart="startControlsPull" @touchmove="moveControlsPull" @touchend="endControlsPull">
           <div class="lite-controls-header">
             <div class="{{ watchControlsUi.topPill }}" @click="refresh">
               <div class="watch-top-pill-row">
-                <image class="{{ watchControlsUi.refreshIcon }}" src="{{ themeIconPath + 'refresh.png' }}"></image>
-                <text class="{{ watchControlsUi.topText + themeInk }}">{{ controlsPullText || refreshText }}</text>
+                <image class="{{ watchControlsUi.refreshIcon }}" src="/common/images/refresh.png"></image>
+                <text class="{{ watchControlsUi.topText }}">{{ controlsPullText || refreshText }}</text>
               </div>
-              <div class="{{ 'watch-pull-progress' + (themeDay ? ' watch-pull-progress-day' : '') }}" if="{{ controlsPullProgress > 0 || refreshing }}">
-                <div class="{{ 'watch-pull-fill' + (themeDay ? ' watch-pull-fill-day' : '') }}" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
+              <div class="watch-pull-progress" if="{{ controlsPullProgress > 0 || refreshing }}">
+                <div class="watch-pull-fill" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
               </div>
             </div>
-            <text class="{{ 'lite-settings-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+            <text class="lite-settings-button" @click="openSettings">设置</text>
           </div>
-          <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
+          <text class="{{ watchControlsUi.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}">
             <div class="{{ watchControlsUi.controlRow }}" for="{{ displayRows }}" tid="id">
-              <div class="{{ $item.first.watchCellStyle + themeTileClass + $item.first.watchCellStateStyle }}" @click="select($item.first.id)">
-                <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle + $item.first.watchOrbDayStyle }}">
+              <div class="{{ $item.first.watchCellStyle + $item.first.watchCellStateStyle }}" @click="select($item.first.id)">
+                <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle }}">
                   <image class="{{ $item.first.watchOrbIconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
                 </div>
                 <div class="{{ $item.first.watchCellCopyStyle }}">
                   <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                  <text if="{{ $item.first.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.first.displayHint }}</text>
+                  <text if="{{ $item.first.displayHint }}" class="watch-cell-hint">{{ $item.first.displayHint }}</text>
                 </div>
               </div>
             </div>
-            <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
           </div>
         </div>
       </swiper>
       <div class="{{ watchControlsUi.pager }}">
-        <div class="{{ watchPage === 0 ? 'watch-pager-dot watch-pager-active' + (themeDay ? ' watch-pager-active-day' : '') : 'watch-pager-dot' + (themeDay ? ' watch-pager-dot-day' : '') }}" @click="setWatchPage(0)"></div>
-        <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' + (themeDay ? ' watch-pager-active-day' : '') : 'watch-pager-dot' + (themeDay ? ' watch-pager-dot-day' : '') }}" @click="setWatchPage(1)"></div>
+        <div class="{{ watchPage === 0 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(0)"></div>
+        <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
-    <div id="settingsScroll" class="{{ 'lite-settings-screen' + themeStage }}" if="{{ settingsOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
-      <text class="{{ 'lite-settings-title' + themeInk }}">设置</text>
-      <text class="{{ 'lite-settings-version' + themeMuted }}">{{ appVersionText }}</text>
-      <text class="{{ 'lite-settings-button' + themeInk + themeControl }}" @click="closeSettings">返回</text>
+    <div id="settingsScroll" class="lite-settings-screen" if="{{ settingsOpen && !confirmTitle }}">
+      <text class="lite-settings-title">设置</text>
+      <text class="lite-settings-version">{{ appVersionText }}</text>
+      <text class="lite-settings-button" @click="closeSettings">返回</text>
     </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
-      <div class="{{ ui.confirmation + (themeDay ? ' theme-confirmation-day' : '') }}">
+      <div class="{{ ui.confirmation }}">
         <div class="{{ ui.confirmAction }}">
           <image class="{{ ui.confirmIcon }}" src="{{ themeConfirmIcon }}"></image>
-          <text class="{{ ui.confirmTitle + themeInk }}">{{ confirmTitle }}</text>
+          <text class="{{ ui.confirmTitle }}">{{ confirmTitle }}</text>
         </div>
         <div class="{{ ui.confirmActions }}">
           <text class="{{ ui.confirmButton }}" @click="execute">确认</text>
-          <text class="{{ ui.cancelButton + themeInk + themeControl }}" @click="cancel">取消</text>
+          <text class="{{ ui.cancelButton }}" @click="cancel">取消</text>
         </div>
       </div>
     </div>
-    <div class="{{ ui.toast + themeControl }}" if="{{ toastText && !confirmTitle }}">
-      <text class="{{ ui.toastText + themeInk }}">{{ toastText }}</text>
+    <div class="{{ ui.toast }}" if="{{ toastText && !confirmTitle }}">
+      <text class="{{ ui.toastText }}">{{ toastText }}</text>
     </div>
   </stack>
 </template>
@@ -213,7 +213,7 @@ export default createGaragePage({ lite: true })
 .startup-button {
   color: #ebf2fc;
   font-size: 16px;
-  min-height: 32px;
+  height: 36px;
   margin-top: 6px;
   padding: 4px 14px;
   border-radius: 12px;
@@ -282,9 +282,13 @@ export default createGaragePage({ lite: true })
   width: 6px;
   height: 6px;
   margin-right: 5px;
-  flex-shrink: 0;
   border-radius: 3px;
 }
+.motion-dot-warning { background-color: #ffb16a; }
+.motion-dot-charging { background-color: #c7a7ff; }
+.motion-dot-parked { background-color: #53b9f5; }
+.motion-dot-driving { background-color: #55d8c8; }
+.motion-dot-unknown { background-color: #8999a6; }
 .dot {
   width: 6px;
   height: 6px;
@@ -1289,29 +1293,6 @@ export default createGaragePage({ lite: true })
   right: 8px;
   top: 226px;
 }
-.theme-panel-day {
-  background-color: rgba(243, 248, 252, 0.93);
-  border-color: #a7becc;
-}
-.theme-panel-night {
-  background-color: rgba(20, 34, 53, 0.91);
-  border-color: #405976;
-}
-.theme-confirmation-day {
-  background-color: #f4f8fc;
-}
-.theme-tile-day, .theme-tile-night, .theme-tile-icon {
-  border-width: 0px;
-}
-.theme-tile-day {
-  background-color: rgba(247, 251, 254, 0.94);
-}
-.theme-tile-night {
-  background-color: rgba(29, 44, 67, 0.68);
-}
-.theme-tile-icon {
-  background-color: rgba(0, 0, 0, 0);
-}
 .watch-cell-paused {
   border-width: 0px;
   background-color: rgba(18, 28, 42, 0.56);
@@ -1324,18 +1305,6 @@ export default createGaragePage({ lite: true })
   border-width: 0px;
   background-color: rgba(24, 98, 232, 0.62);
 }
-.watch-cell-paused-day {
-  border-width: 0px;
-  background-color: #d6e4ee;
-}
-.watch-cell-ready-day {
-  border-width: 0px;
-  background-color: rgba(247, 251, 254, 0.94);
-}
-.watch-cell-active-day {
-  border-width: 0px;
-  background-color: rgba(142, 197, 255, 0.88);
-}
 .tile-paused {
   border-width: 0px;
   background-color: rgba(20, 30, 42, 0.55);
@@ -1343,14 +1312,6 @@ export default createGaragePage({ lite: true })
 .tile-active {
   border-width: 0px;
   background-color: rgba(24, 98, 232, 0.58);
-}
-.tile-paused-day {
-  border-width: 0px;
-  background-color: #d6e4ee;
-}
-.tile-active-day {
-  border-width: 0px;
-  background-color: rgba(142, 197, 255, 0.86);
 }
 .range-summary {
   width: 100%;
@@ -1393,41 +1354,6 @@ export default createGaragePage({ lite: true })
 .range-breakdown-value-narrow {
   font-size: 22px;
 }
-.theme-ink-day {
-  color: #152c3c;
-}
-.theme-muted-day {
-  color: #415b6c;
-}
-.theme-control-day {
-  background-color: #dbe8f0;
-  border-color: #a7becc;
-  color: #152c3c;
-}
-.theme-stage-day {
-  background-color: #e7eff4;
-}
-.theme-stage-night {
-  background-color: #0d1626;
-}
-.online-day {
-  background-color: #126052;
-}
-.watch-energy-track-day {
-  background-color: rgba(21, 44, 60, 0.2);
-}
-.watch-pull-progress-day {
-  background-color: rgba(21, 44, 60, 0.22);
-}
-.watch-pull-fill-day {
-  background-color: #126052;
-}
-.watch-pager-dot-day {
-  background-color: #9cb0be;
-}
-.watch-pager-active-day {
-  background-color: #126052;
-}
 .lite-controls-header {
   width: 100%;
   align-items: center;
@@ -1454,7 +1380,7 @@ export default createGaragePage({ lite: true })
 }
 .lite-settings-button {
   height: 38px;
-  min-width: 62px;
+  width: 72px;
   padding: 0 10px;
   border-radius: 12px;
   background-color: #203139;
@@ -1464,6 +1390,6 @@ export default createGaragePage({ lite: true })
 }
 .lite-settings-home {
   margin-top: 10px;
-  align-self: center;
+  margin-left: 114px;
 }
 </style>

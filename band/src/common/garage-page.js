@@ -8,7 +8,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
 import manifest from '../manifest.json'
-import { vehicleMotionDot } from './motion-dot.js'
+import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -57,6 +57,7 @@ const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const STARTUP_ASSET_WAIT_MS = 450
 const STARTUP_DISPLAY_WAIT_MS = 3200
+const CAR_IMAGE_SYNC_RETRIES = 2
 const FAILURE_PULSE_GAP_MS = 200
 const CONTROLS_PULL_THRESHOLD = 50
 function validBandDisplay(value) {
@@ -457,10 +458,13 @@ export function createGaragePage(options = {}) {
       return this.carImageSrc || DEFAULT_CAR_IMAGE
     },
     hasThemeSurface() {
-      return LITE ? this.solidTheme : !!this.themeArt
+      return LITE ? false : !!this.themeArt
     },
     motionDotColor() {
       return vehicleMotionDot(this.motion, this.themeDay)
+    },
+    motionDotClass() {
+      return 'motion-dot-' + vehicleMotionTone(this.motion)
     },
     themeDay() {
       return this.hasThemeSurface && !this.themeNight
@@ -581,6 +585,8 @@ export function createGaragePage(options = {}) {
     this.carImageUri = ''
     this.carImageFromCache = false
     this.failedCarImageHash = ''
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     this.carImageCacheLoading = false
     this.cachedCarImage = null
     this.vehicleWaitTimer = null
@@ -813,8 +819,8 @@ export function createGaragePage(options = {}) {
   scheduleFocusActive() {
     if (!this.visible || this.destroyed) return
     const targetId = this.confirmTitle ? ''
-      : this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
-        : LITE ? ''
+      : LITE ? ''
+        : this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
           : this.homePhase !== 'ready' ? 'startupScreen'
             : this.showRoundSingle ? 'circleSingleShell'
               : this.isTwoPageShell() ? 'watchSwiper'
@@ -1030,6 +1036,10 @@ export function createGaragePage(options = {}) {
   },
 
   loadThemes() {
+    if (LITE) {
+      this.localThemeLoaded = true
+      return
+    }
     const loadLocal = value => {
       if (this.destroyed || this.localThemeLoaded) return
       this.localThemeLoaded = true
@@ -1085,6 +1095,7 @@ export function createGaragePage(options = {}) {
   },
 
   receiveTheme(value) {
+    if (LITE) return
     const next = readTheme(value)
     if (!next) return
     const token = validThemeToken(value.syncToken) ? value.syncToken : value.followToken || ''
@@ -1154,6 +1165,14 @@ export function createGaragePage(options = {}) {
   refreshTheme(now = new Date()) {
     clearTimeout(this.themeTimer)
     this.themeTimer = null
+    if (LITE) {
+      this.themeArt = ''
+      this.solidTheme = false
+      this.onlineThemeVisible = false
+      this.themeNight = false
+      this.updateRows()
+      return
+    }
     const followsPhone = LITE || !this.canEditTheme || this.followPhoneTheme
     const config = followsPhone ? this.phoneTheme : this.localTheme
     const variant = themeVariant(config, now)
@@ -1920,6 +1939,9 @@ export function createGaragePage(options = {}) {
       return
     }
     if (!this.connect(true)) return
+    this.failedCarImageHash = ''
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     if (this.supportsRequest('refresh')) this.showToast('正在刷新车况…')
     this.request('refresh')
   },
@@ -2025,7 +2047,7 @@ export function createGaragePage(options = {}) {
       request.themeDay = this.themeDay
       this.requestedIconThemeDay = request.themeDay
     }
-    if (type === 'status' && this.features && this.features.includes(THEME_SYNC_FEATURE)) {
+    if (!LITE && type === 'status' && this.features && this.features.includes(THEME_SYNC_FEATURE)) {
       request.themeSync = this.themeSyncReport()
     }
     if (type === 'car_image' && this.imageSync) {
@@ -2114,6 +2136,8 @@ export function createGaragePage(options = {}) {
     this.carImageUri = ""
     this.carImageFromCache = false
     this.failedCarImageHash = ""
+    this.carImageFailureHash = ''
+    this.carImageFailureCount = 0
     this.mapped = []
     this.available = []
     this.controlDirections = {}
@@ -2214,6 +2238,9 @@ export function createGaragePage(options = {}) {
         this.carImageUri = uri
         this.carImageSrc = uri
         this.carImageFromCache = false
+        this.failedCarImageHash = ''
+        this.carImageFailureHash = ''
+        this.carImageFailureCount = 0
       }, imageBrand)
       this.continueAssetSync()
       return
@@ -2456,7 +2483,16 @@ export function createGaragePage(options = {}) {
 
   failAssetSync(type) {
     this.clearRequest()
-    if (type === 'car_image') this.imageSync = null
+    if (type === 'car_image') {
+      const failedHash = this.imageSync ? this.imageSync.hash : ''
+      this.imageSync = null
+      if (failedHash) {
+        const count = this.carImageFailureHash === failedHash ? this.carImageFailureCount + 1 : 1
+        this.carImageFailureHash = failedHash
+        this.carImageFailureCount = count
+        if (count >= CAR_IMAGE_SYNC_RETRIES) this.failedCarImageHash = failedHash
+      }
+    }
     else if (type === THEME_ASSET) {
       this.failThemeSync()
       return

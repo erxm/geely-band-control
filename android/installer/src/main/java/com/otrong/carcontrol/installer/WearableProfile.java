@@ -11,6 +11,7 @@ enum WearableProfile {
     BAND_8_PRO(R.string.band_8_pro, InstallTarget.BAND_LITE),
     BAND_9_PRO(R.string.band_9_pro, InstallTarget.BAND_LITE),
     STRAIGHT_BAND(R.string.straight_band, InstallTarget.BAND_LITE),
+    WATCH_S4(R.string.watch_s4, InstallTarget.BAND_LITE),
     VELA_WATCH(R.string.vela_watch, InstallTarget.BAND),
     WATCH_5(R.string.watch_5, InstallTarget.WATCH);
 
@@ -40,7 +41,8 @@ enum WearableProfile {
         if (normalized.matches(BAND_PREFIX + "9pro" + SUFFIX)) return BAND_9_PRO;
         if (normalized.matches(BAND_PREFIX + "(9|10)" + SUFFIX)) return STRAIGHT_BAND;
         if (normalized.matches("(xiaomiwatch5|小米watch5|小米手表5|m2501w1)" + SUFFIX)) return WATCH_5;
-        if (normalized.matches("((xiaomi|小米)(watch|手表)(s[3-9]|h1)|(redmi|红米)(watch|手表)[4-9])" + SUFFIX)) {
+        if (normalized.matches("(xiaomi|小米)(watch|手表)s4" + SUFFIX)) return WATCH_S4;
+        if (normalized.matches("((xiaomi|小米)(watch|手表)(s[35-9]|h1)|(redmi|红米)(watch|手表)[4-9])" + SUFFIX)) {
             return VELA_WATCH;
         }
         return null;

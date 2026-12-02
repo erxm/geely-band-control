@@ -36,12 +36,13 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
     fs.copyFileSync(from, to)
     continue
   }
-  if (entry.name === 'themes') continue
+  if (entry.name === 'themes' || entry.name === 'day-icons') continue
   fs.cpSync(from, to, {
     recursive: true,
     filter: item => {
       const base = path.basename(item)
-      return base !== 'settings.png' && base !== 'back.png'
+      const normalized = item.replace(/\\/g, '/')
+      return base !== 'settings.png' && base !== 'back.png' && !normalized.includes('/confirm-icons/day')
     }
   })
 }
