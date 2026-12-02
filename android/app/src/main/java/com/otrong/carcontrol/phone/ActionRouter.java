@@ -9,6 +9,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.otrong.carcontrol.phone.MiHomeVoiceStatus.ControlStage;
@@ -69,7 +70,7 @@ final class ActionRouter {
         }
     }
     record DispatchResult(String state, String note) {}
-    record ProximityLockCheck(BrandAdapter.Target widget, GalaxyKeyNotifications.Button notice,
+    record ProximityLockCheck(BrandAdapter.Target widget, OfficialKeyNotifications.Button notice,
                               String reason, boolean needsRefresh) {
         ProximityLockCheck(String reason) { this(null, null, reason, false); }
 
@@ -421,6 +422,34 @@ final class ActionRouter {
         return note;
     }
 
+    private long nextLynkKeyActionAt;
+
+    String executeLynkPhoneLock(ControlDirection direction, OfficialKeyNotifications.Revision reviewed) {
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (!app.usesLynkKeyNotifications() || !app.phoneVisible() || keyguard == null || keyguard.isKeyguardLocked()) {
+            return "请解锁手机并打开领克蓝牙钥匙卡片";
+        }
+        if (!app.voiceListenerConnected() || !MiHomeNotificationListener.hasAccess(app)) return "请授予通知使用权";
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextLynkKeyActionAt) return "操作过快，请先核对实车锁态";
+        if (controlPause() != ControlPause.NONE || confirmations.pendingMiHome() != null) {
+            return "已有车控操作待处理，请稍后再试";
+        }
+        MiHomeNotificationListener.refreshLynkKeyNotifications();
+        OfficialKeyNotifications notices = app.lynkKeyNotifications;
+        OfficialKeyNotifications.Button button = notices.button(direction);
+        if (reviewed == null || !reviewed.equals(notices.readyRevision()) || button == null) {
+            return "领克钥匙通知已变化，请重新核对车辆";
+        }
+        nextLynkKeyActionAt = now + 2_000L;
+        try {
+            if (button.send()) return "已交给领克 App，请核对实车锁态";
+        } catch (PendingIntent.CanceledException | RuntimeException unavailable) {
+            return "交付结果未知，请核对实车锁态";
+        }
+        return "官方通知按钮不可用，请回领克 App 检查";
+    }
+
     private boolean canUseGalaxyPhoneKey() {
         if (app.brand != BrandConfig.GALAXY) return false;
         KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
@@ -439,7 +468,7 @@ final class ActionRouter {
             return new ProximityLockCheck("已有语音车控在等待确认");
         }
         long now = System.currentTimeMillis();
-        GalaxyKeyNotifications.Button notice = proximity.prefersNotification()
+        OfficialKeyNotifications.Button notice = proximity.prefersNotification()
                 ? app.galaxyKeyNotifications.button(direction) : null;
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck(null, notice, "", false);
@@ -497,12 +526,12 @@ final class ActionRouter {
     }
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
-                                                         GalaxyKeyNotifications.Button button) {
+                                                         OfficialKeyNotifications.Button button) {
         long postedAt = app.galaxyKeyNotifications.postedAt();
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            GalaxyKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
+            OfficialKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
             if (refreshed != null && refreshed != button) {
                 postedAt = app.galaxyKeyNotifications.postedAt();
                 try {

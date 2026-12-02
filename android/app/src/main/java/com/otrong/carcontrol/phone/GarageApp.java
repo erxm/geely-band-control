@@ -26,7 +26,8 @@ import java.util.Map;
 import java.util.Set;
 
 public final class GarageApp extends Application {
-    final GalaxyKeyNotifications galaxyKeyNotifications = new GalaxyKeyNotifications();
+    final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications(BrandConfig.GALAXY);
+    final OfficialKeyNotifications lynkKeyNotifications = new OfficialKeyNotifications(BrandConfig.LYNKCO);
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
     private static final String ARMED_CARD_ID = "armedCardId";
@@ -62,6 +63,7 @@ public final class GarageApp extends Application {
     private boolean screenVisible;
     private boolean serviceRunning;
     private boolean voiceListenerConnected;
+    private boolean lynkKeyPanelActive;
     private String vehicleName = DEFAULT_VEHICLE_NAME;
     private ThemeConfig phoneTheme = ThemeConfig.CLASSIC_SYSTEM;
     private ThemeConfig wearableTheme = ThemeConfig.CLASSIC_SYSTEM;
@@ -410,11 +412,19 @@ public final class GarageApp extends Application {
     }
 
     boolean needsNotificationListener() {
-        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications();
+        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications() || usesLynkKeyNotifications();
     }
 
     boolean usesGalaxyKeyNotifications() {
         return carKey != null && carKey.running() && carKey.hasEnabledAction() && carKey.prefersNotification();
+    }
+
+    boolean usesLynkKeyNotifications() { return brand == BrandConfig.LYNKCO && lynkKeyPanelActive; }
+
+    void setLynkKeyPanelActive(boolean active) {
+        if (lynkKeyPanelActive == active) return;
+        lynkKeyPanelActive = active;
+        syncNotificationListener();
     }
 
     void syncNotificationListener() { MiHomeNotificationListener.syncBinding(this); }
@@ -427,7 +437,8 @@ public final class GarageApp extends Application {
             actions.confirmations.clearMiHome();
             actions.confirmations.clearOppoPage();
         }
-        String source = oppoEnabled() && !voiceEnabled() ? "小布语音试点" : "米家语音";
+        String source = usesLynkKeyNotifications() && !voiceEnabled() && !oppoEnabled() ? "领克蓝牙钥匙"
+                : oppoEnabled() && !voiceEnabled() ? "小布语音试点" : "米家语音";
         appendEvent(connected ? "通知监听已连接" : "通知监听已断开", source, !connected);
         updateWidgetListening();
         changed();

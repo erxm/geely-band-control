@@ -155,6 +155,13 @@ public final class MainActivity extends Activity {
     private Button voiceSetup;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
     private LinearLayout galaxyKeyPanel;
+    private LinearLayout lynkKeyPanel;
+    private TextView lynkKeyStatus;
+    private TextView lynkKeyResult;
+    private Button lynkKeyAccess;
+    private Button lynkKeyUnlock;
+    private Button lynkKeyLock;
+    private AlertDialog lynkKeyConfirmation;
     private Runnable galaxyKeyStatusObserver;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
@@ -298,6 +305,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         showBrandIcon(homeBrand, app.brand, 22);
         updateSettingsSummary();
@@ -322,6 +330,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        app.setLynkKeyPanelActive(false);
+        if (lynkKeyConfirmation != null) lynkKeyConfirmation.dismiss();
         super.onPause();
     }
 
@@ -451,8 +461,12 @@ public final class MainActivity extends Activity {
 
         homeFeatures = column();
         add(screen, homeFeatures, 0);
+        LinearLayout keyPanels = column();
         galaxyKeyPanel = buildGalaxyKeyPanel();
-        addHomeFeature(HomeFeature.BLUETOOTH_KEY, galaxyKeyPanel);
+        lynkKeyPanel = buildLynkKeyPanel();
+        keyPanels.addView(galaxyKeyPanel);
+        keyPanels.addView(lynkKeyPanel);
+        addHomeFeature(HomeFeature.BLUETOOTH_KEY, keyPanels);
 
         LinearLayout voicePanel = panel();
         LinearLayout voiceHeader = row();
@@ -693,12 +707,14 @@ public final class MainActivity extends Activity {
     }
 
     private void updateHomeFeature(HomeFeature feature) {
-        if (feature == HomeFeature.BLUETOOTH_KEY && galaxyKeyStatusObserver != null) {
-            galaxyKeyStatusObserver.run();
-        } else {
-            boolean show = feature != HomeFeature.BLUETOOTH_KEY && showsHomeFeature(feature);
-            homeFeaturePanels.get(feature).setVisibility(show ? View.VISIBLE : View.GONE);
+        if (feature == HomeFeature.BLUETOOTH_KEY) {
+            if (galaxyKeyStatusObserver != null) galaxyKeyStatusObserver.run();
+            updateLynkKeyPanel();
+            boolean visible = galaxyKeyPanel.getVisibility() == View.VISIBLE || lynkKeyPanel.getVisibility() == View.VISIBLE;
+            homeFeaturePanels.get(feature).setVisibility(visible ? View.VISIBLE : View.GONE);
+            return;
         }
+        homeFeaturePanels.get(feature).setVisibility(showsHomeFeature(feature) ? View.VISIBLE : View.GONE);
     }
 
     private LinearLayout addSettingsGroup(LinearLayout parent, String label, int top) {
@@ -766,6 +782,7 @@ public final class MainActivity extends Activity {
     private void setSettingsOpen(boolean open) {
         settingsPage.setVisibility(open ? View.VISIBLE : View.GONE);
         homeRoot.setVisibility(open ? View.GONE : View.VISIBLE);
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         if (Build.VERSION.SDK_INT >= 33) {
             if (open && settingsBackCallback == null) {
                 OnBackInvokedCallback callback = () -> setSettingsOpen(false);
@@ -1025,7 +1042,7 @@ public final class MainActivity extends Activity {
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
         updateLogs();
         updateVoiceControls();
-        if (galaxyKeyStatusObserver != null) galaxyKeyStatusObserver.run();
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null ? View.GONE : View.VISIBLE);
         if (card == null) {
             phoneConfirmation.setVisibility(View.GONE);
@@ -1638,6 +1655,81 @@ public final class MainActivity extends Activity {
                         proximity.stop();
                     }
                 }).show();
+    }
+
+    private LinearLayout buildLynkKeyPanel() {
+        LinearLayout card = panel();
+        add(card, text("领克蓝牙钥匙", 18, INK, true), 0);
+        lynkKeyStatus = text("", 14, MUTED, false);
+        lynkKeyStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(card, lynkKeyStatus, 6);
+        lynkKeyAccess = button("授予通知使用权", this::openNotificationAccess);
+        add(card, lynkKeyAccess, 8);
+        add(card, button("打开领克 App", () -> {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(BrandConfig.LYNKCO.packageName);
+            if (launch != null) {
+                try {
+                    startActivity(launch);
+                    return;
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    // The app may have changed since lookup.
+                }
+            }
+            toast("请安装并打开中国版领克 App");
+        }), 8);
+
+        LinearLayout buttons = row();
+        lynkKeyUnlock = button("解锁", () -> confirmLynkKeyAction(ControlDirection.UNLOCK, "解锁"));
+        lynkKeyLock = button("闭锁", () -> confirmLynkKeyAction(ControlDirection.LOCK, "闭锁"));
+        buttons.addView(lynkKeyUnlock, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams lockBounds = new LinearLayout.LayoutParams(0, -2, 1);
+        lockBounds.setMarginStart(dp(8));
+        buttons.addView(lynkKeyLock, lockBounds);
+        add(card, buttons, 8);
+        lynkKeyResult = text("", 13, MUTED, false);
+        lynkKeyResult.setVisibility(View.GONE);
+        lynkKeyResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(card, lynkKeyResult, 6);
+        return card;
+    }
+
+    private void updateLynkKeyPanel() {
+        boolean visible = app.brand == BrandConfig.LYNKCO && showsHomeFeature(HomeFeature.BLUETOOTH_KEY);
+        lynkKeyPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        boolean active = visible && resumed && (settingsPage == null || settingsPage.getVisibility() != View.VISIBLE);
+        app.setLynkKeyPanelActive(active);
+        if (!visible) return;
+
+        boolean access = MiHomeNotificationListener.hasAccess(this);
+        boolean listening = active && access && app.voiceListenerConnected();
+        var notices = app.lynkKeyNotifications;
+        boolean canUnlock = listening && notices.button(ControlDirection.UNLOCK) != null;
+        boolean canLock = listening && notices.button(ControlDirection.LOCK) != null;
+        lynkKeyAccess.setVisibility(access ? View.GONE : View.VISIBLE);
+        lynkKeyUnlock.setEnabled(canUnlock);
+        lynkKeyLock.setEnabled(canLock);
+        if (!access) lynkKeyStatus.setText("允许通知使用权后，从领克 App 的钥匙通知读取连接状态和按钮。");
+        else if (!listening) lynkKeyStatus.setText("正在连接通知监听");
+        else if (notices.ready()) lynkKeyStatus.setText(canUnlock || canLock ? "手机钥匙已连接"
+                : "手机钥匙已连接，官方通知暂未提供可用按钮");
+        else lynkKeyStatus.setText(notices.status() + "。请在领克 App 连接手机钥匙后返回。");
+    }
+
+    private void confirmLynkKeyAction(ControlDirection direction, String label) {
+        OfficialKeyNotifications.Revision reviewed = app.lynkKeyNotifications.readyRevision();
+        if (!resumed || !lynkKeyPanel.isShown() || reviewed == null || lynkKeyConfirmation != null) return;
+        long expiresAt = SystemClock.elapsedRealtime() + 15_000L;
+        lynkKeyConfirmation = dialogs.builder().setTitle("确认" + label)
+                .setMessage("请确认领克 App 当前连接的是你要操作的车辆。")
+                .setNegativeButton("取消", null).setPositiveButton(label, (dialog, which) -> {
+                    String result = SystemClock.elapsedRealtime() > expiresAt ? "确认已超时，请重新操作"
+                            : app.actions.executeLynkPhoneLock(direction, reviewed);
+                    lynkKeyResult.setText(label + " · " + result);
+                    lynkKeyResult.setVisibility(View.VISIBLE);
+                    app.setResult("领克蓝牙钥匙 · " + label + " · " + result);
+                }).create();
+        lynkKeyConfirmation.setOnDismissListener(dialog -> lynkKeyConfirmation = null);
+        lynkKeyConfirmation.show();
     }
 
     private LinearLayout buildGalaxyKeyPanel() {
