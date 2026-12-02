@@ -30,7 +30,13 @@ final class GalaxyProximityPolicy {
     static final long SAMPLE_AGE_MS = Tuning.DEFAULT.sampleAgeMs();
 
     enum Visit { WAITING, AWAY, NEAR, LEFT }
-    private enum Band { NEAR, MIDDLE, FAR }
+    enum Band {
+        NEAR("近场"), MIDDLE("过渡区"), FAR("远场");
+
+        final String label;
+
+        Band(String label) { this.label = label; }
+    }
     private record Sample(long at, int rssi) {}
     record Proposal(ControlDirection direction, long at) {}
 
@@ -57,6 +63,8 @@ final class GalaxyProximityPolicy {
     }
 
     Visit visit() { return visit; }
+
+    Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
     GalaxyUnlockProfiles.Choice sensitivity() { return sensitivity; }
 

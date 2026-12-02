@@ -8,6 +8,21 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 public final class GalaxyProximityPolicyTest {
+    @Test public void signalBandUsesThePolicyAndClearsWithOldSamples() {
+        GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
+        assertNull(policy.signalBand());
+        samples(policy, -87, 0);
+        assertEquals(GalaxyProximityPolicy.Band.FAR, policy.signalBand());
+        samples(policy, -79, 1_000);
+        assertEquals(GalaxyProximityPolicy.Band.MIDDLE, policy.signalBand());
+        policy.changeSampleSource();
+        assertNull(policy.signalBand());
+        samples(policy, -66, 2_000);
+        assertEquals(GalaxyProximityPolicy.Band.NEAR, policy.signalBand());
+        assertNull(policy.pending(5_001));
+        assertNull(policy.signalBand());
+    }
+
     @Test public void startingNextToCarDoesNotUnlock() {
         GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
         samples(policy, -70, 0, 500, 1_000);

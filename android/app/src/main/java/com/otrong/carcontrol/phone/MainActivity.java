@@ -1624,6 +1624,14 @@ public final class MainActivity extends Activity {
         });
         add(card, header, 0);
 
+        TextView signal = text("", 13, MUTED, true);
+        signal.setSingleLine(true);
+        signal.setEllipsize(TextUtils.TruncateAt.END);
+        signal.setFontFeatureSettings("tnum");
+        themeStyles.bind(signal, (view, palette) -> ((TextView) view).setTextColor(new ColorStateList(BUTTON_STATES,
+                new int[]{foreground(MUTED, palette), foreground(INK, palette), foreground(MUTED, palette)})));
+        add(card, signal, 3);
+
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setSingleLine(true);
@@ -1675,8 +1683,12 @@ public final class MainActivity extends Activity {
             card.setVisibility(showsHomeFeature(HomeFeature.BLUETOOTH_KEY) && step != GalaxyKeyStep.INACTIVE
                     ? View.VISIBLE : View.GONE);
             GalaxyProximity.ScanState scan = proximity.scanState();
-            state.setActivated(scan == GalaxyProximity.ScanState.BALANCED || scan == GalaxyProximity.ScanState.FAST);
+            state.setActivated(scan.scanning());
             updateGalaxyText(state, bound ? scan.label : step.title);
+            GalaxyProximity.Signal reading = proximity.signal();
+            signal.setVisibility(step == GalaxyKeyStep.MONITORING && scan.scanning() ? View.VISIBLE : View.GONE);
+            signal.setActivated(reading != null);
+            updateGalaxyText(signal, reading == null ? "车机信号 · 等待测距" : reading.label());
             boolean collapsed = bound && homeDisplay.getBoolean(GALAXY_KEY_INFO_COLLAPSED, false);
             disclosure.setVisibility(bound ? View.VISIBLE : View.GONE);
             disclosure.setRotation(collapsed ? 0f : 180f);
@@ -1809,13 +1821,30 @@ public final class MainActivity extends Activity {
     }
 
     private void checkGalaxyKeyBinding(GalaxyKeyBindingReview review) {
+        checkGalaxyKeyBinding(review, false);
+    }
+
+    private void checkGalaxyKeyBinding(GalaxyKeyBindingReview review, boolean retriedNameCheck) {
         if (!isCurrentGalaxyKeyReview(review)) {
-            if (resumed && galaxyKeyPanel.isShown()) toast("车辆卡片或授权已变化，请重新核对绑定");
+            if (!retriedNameCheck && resumed && galaxyKeyPanel.isShown()) toast("车辆卡片或授权已变化，请重新核对绑定");
             return;
         }
-        if (!hasGalaxyProximityPermissions(() -> checkGalaxyKeyBinding(review))) return;
-        GalaxyProximity.KeyCandidate candidate = review.proximity().findKeyCandidate();
+        if (!hasGalaxyProximityPermissions(() -> checkGalaxyKeyBinding(review, retriedNameCheck))) return;
+        GalaxyProximity proximity = review.proximity();
+        GalaxyProximity.KeyCandidate candidate = proximity.findKeyCandidate();
         if (candidate.peer() != null) {
+            if (proximity.isSameNamedNewAddress(review.previousBinding(), candidate.peer())) {
+                GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(review.previousBinding(), SystemClock.elapsedRealtime());
+                if (proximity.binding() != review.previousBinding()) {
+                    proximity.recheckMonitoring();
+                    Toast.makeText(this, check.detail(), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (check.checkingName() && !retriedNameCheck) {
+                    galaxyKeyPanel.postDelayed(() -> checkGalaxyKeyBinding(review, true), GalaxyProximity.NAME_RECHECK_MS);
+                    return;
+                }
+            }
             confirmGalaxyKeyBinding(review, candidate.peer());
             return;
         }
