@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import android.util.Log;
 
 public class MiHomeNotificationListener extends NotificationListenerService {
     private static MiHomeNotificationListener bound;
@@ -100,9 +101,25 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         Notification notification = posted.getNotification();
         Bundle extras = notification.extras;
         if (extras == null || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
+        boolean handled = app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
                 extras.getCharSequence(Notification.EXTRA_TEXT), extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
                 extras.getCharSequence(Notification.EXTRA_TITLE)));
+        if (handled && MiHomeVoice.isSource(source) && posted.isClearable()) {
+            dismissHandledMiHomeNotification(posted);
+        }
+    }
+
+    private void dismissHandledMiHomeNotification(StatusBarNotification posted) {
+        String key = posted.getKey();
+        try {
+            StatusBarNotification[] active = getActiveNotifications(new String[]{key});
+            // A replacement can reuse the same key while the command is being handled.
+            if (active != null && active.length == 1 && active[0].getPostTime() == posted.getPostTime()) {
+                cancelNotification(key);
+            }
+        } catch (SecurityException | IllegalStateException unavailable) {
+            Log.w("MiHomeNotification", "Unable to dismiss processed Mi Home notification", unavailable);
+        }
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification removed) {

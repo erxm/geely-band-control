@@ -438,10 +438,10 @@ public final class GarageApp extends Application {
         return source != null && voiceListenerConnected && voiceEnabled(source);
     }
 
-    void onVoiceNotification(VoiceAdapter.Notice notice) {
+    boolean onVoiceNotification(VoiceAdapter.Notice notice) {
         VoiceIngress.Accepted accepted = voiceIngress.receive(brand, notice, this::canReceiveVoice,
                 System.currentTimeMillis(), SystemClock.elapsedRealtime());
-        if (accepted != null) actions.onVoiceProposal(accepted);
+        return accepted != null && actions.onVoiceProposal(accepted);
     }
 
     private boolean canReceiveVoice(ModuleRegistry.Voice source, BrandConfig current) {
