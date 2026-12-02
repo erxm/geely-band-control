@@ -813,8 +813,8 @@ export function createGaragePage(options = {}) {
   scheduleFocusActive() {
     if (!this.visible || this.destroyed) return
     const targetId = this.confirmTitle ? ''
-      : this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
-        : LITE ? ''
+      : LITE ? ''
+        : this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
           : this.homePhase !== 'ready' ? 'startupScreen'
             : this.showRoundSingle ? 'circleSingleShell'
               : this.isTwoPageShell() ? 'watchSwiper'

@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -48,5 +49,25 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
         assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 15_000L, 10_000L, 105_001L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 10_000L, 10_000L, 20_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(false, 15_000L, 10_000L, 20_000L));
+    }
+
+    @Test public void resolvesLockEvidenceByNewestTimestampAndRejectsSameTimeConflict() {
+        var olderLockedNotice = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 100_000L);
+        var newerUnlockedWidget = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, false, 101_000L);
+        var resolved1 = GalaxyKeyLockDeliveryPolicy.resolveLockEvidence(olderLockedNotice, newerUnlockedWidget);
+        assertTrue(resolved1.known());
+        assertFalse(resolved1.locked());
+        assertEquals(101_000L, resolved1.observedWallMs());
+
+        var olderUnlockedNotice = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, false, 100_000L);
+        var newerLockedWidget = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 101_000L);
+        var resolved2 = GalaxyKeyLockDeliveryPolicy.resolveLockEvidence(olderUnlockedNotice, newerLockedWidget);
+        assertTrue(resolved2.known());
+        assertTrue(resolved2.locked());
+        assertEquals(101_000L, resolved2.observedWallMs());
+
+        var sameTimeConflict = GalaxyKeyLockDeliveryPolicy.resolveLockEvidence(
+                new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 101_000L), newerUnlockedWidget);
+        assertFalse(sameTimeConflict.known());
     }
 }

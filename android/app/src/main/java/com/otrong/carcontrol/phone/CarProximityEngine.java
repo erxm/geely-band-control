@@ -29,6 +29,8 @@ final class CarProximityEngine {
     private long refreshRequestedAtMs = -1;
     private String waitingReason = "";
     private boolean aclConnected;
+    private boolean officialWakeChosen;
+    private boolean departureFarRun;
 
     CarProximityEngine() {
         this(GalaxyProximityPolicy.Tuning.DEFAULT);
@@ -61,6 +63,7 @@ final class CarProximityEngine {
         lockPolicy = new GalaxyProximityPolicy(tuning);
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         lastSampleAtMs = -1;
+        departureFarRun = false;
     }
 
     void resetRanging(long nowElapsedMs) {
@@ -68,12 +71,14 @@ final class CarProximityEngine {
         resetDistanceEvidence();
         upcoming = null;
         observed = null;
+        officialWakeChosen = false;
         clearRefreshState();
     }
 
     void changeSampleSource() {
         lockPolicy.changeSampleSource();
         unlockPolicy.changeSampleSource();
+        departureFarRun = false;
     }
 
     boolean sampleFresh(long now) {
@@ -91,6 +96,27 @@ final class CarProximityEngine {
 
     void markUnlocked() {
         unlockPolicy.markUnlocked();
+    }
+
+    void markOfficialWakeChosen() {
+        officialWakeChosen = true;
+        recordTransition("WAKE", "CHOSEN", "official_wake_accepted");
+    }
+
+    boolean officialWakeChosen() {
+        return officialWakeChosen;
+    }
+
+    void beginDepartureFarRun() {
+        departureFarRun = lockPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR;
+    }
+
+    boolean inDepartureFarRun() {
+        return departureFarRun;
+    }
+
+    void clearDepartureFarRun() {
+        departureFarRun = false;
     }
 
     boolean unlockedThisVisit() {
@@ -155,8 +181,16 @@ final class CarProximityEngine {
         if (lockPolicy.visit() != prevLockVisit) {
             recordTransition("LOCK:" + prevLockVisit, "LOCK:" + lockPolicy.visit(), "rssi=" + rssi);
         }
+        if (lockPolicy.signalBand() != GalaxyProximityPolicy.Band.FAR || rssi > tuning.farDbm()) {
+            departureFarRun = false;
+        }
         if (unlockEnabled && unlockPolicy.visit() != prevUnlockVisit) {
             recordTransition("UNLOCK:" + prevUnlockVisit, "UNLOCK:" + unlockPolicy.visit(), "rssi=" + rssi);
+            if (prevUnlockVisit == GalaxyProximityPolicy.Visit.NEAR
+                    && (unlockPolicy.visit() == GalaxyProximityPolicy.Visit.LEFT
+                    || unlockPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY)) {
+                officialWakeChosen = false;
+            }
         }
         lastSampleAtMs = at;
         lastRssi = rssi;
@@ -235,6 +269,8 @@ final class CarProximityEngine {
         observed = null;
         clearRefreshState();
         aclConnected = false;
+        officialWakeChosen = false;
+        departureFarRun = false;
         transitions.clear();
     }
 

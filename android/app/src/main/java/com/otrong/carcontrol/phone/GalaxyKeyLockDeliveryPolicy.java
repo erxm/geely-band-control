@@ -10,7 +10,26 @@ final class GalaxyKeyLockDeliveryPolicy {
     static final long MAX_RETRY_WINDOW_MS = 15_000L;
     static final long MAX_CONFIRMED_LOCK_AGE_MS = 90_000L;
 
+    record LockEvidence(boolean known, boolean locked, long observedWallMs) {
+        static final LockEvidence UNKNOWN = new LockEvidence(false, false, 0L);
+    }
+
     private GalaxyKeyLockDeliveryPolicy() {}
+
+    /** Picks the newer valid reading between official notification and widget; returns UNKNOWN on same-time conflict. */
+    static LockEvidence resolveLockEvidence(LockEvidence notice, LockEvidence widget) {
+        boolean hasNotice = notice != null && notice.known() && notice.observedWallMs() > 0L;
+        boolean hasWidget = widget != null && widget.known() && widget.observedWallMs() > 0L;
+        if (hasNotice && hasWidget) {
+            if (notice.observedWallMs() == widget.observedWallMs() && notice.locked() != widget.locked()) {
+                return LockEvidence.UNKNOWN;
+            }
+            return notice.observedWallMs() >= widget.observedWallMs() ? notice : widget;
+        }
+        if (hasNotice) return notice;
+        if (hasWidget) return widget;
+        return LockEvidence.UNKNOWN;
+    }
 
     static boolean isStaleNotification(long postedAtWallMs, long nowWallMs) {
         return postedAtWallMs <= 0L || nowWallMs < postedAtWallMs
@@ -36,16 +55,16 @@ final class GalaxyKeyLockDeliveryPolicy {
     static boolean canRetryNow(boolean retryUsed, boolean autoLockEnabled,
                                boolean officialConnected, boolean signalFresh,
                                int rawRssi, int smoothedRssi, int farDbm,
-                               boolean inFarBand, boolean inDepartureVisit,
-                               boolean confirmedLocked, boolean manualControlIntervened,
+                               boolean inFarBand, boolean inSameDepartureRun,
+                               boolean confirmedLockedAfterDispatch, boolean manualControlIntervened,
                                long elapsedSinceDeliveryMs) {
         return !retryUsed
                 && autoLockEnabled
                 && officialConnected
                 && signalFresh
                 && inFarBand
-                && inDepartureVisit
-                && !confirmedLocked
+                && inSameDepartureRun
+                && !confirmedLockedAfterDispatch
                 && !manualControlIntervened
                 && elapsedSinceDeliveryMs >= RETRY_DELAY_MS
                 && elapsedSinceDeliveryMs <= MAX_RETRY_WINDOW_MS
