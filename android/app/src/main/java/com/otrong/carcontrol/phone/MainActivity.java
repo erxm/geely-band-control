@@ -1795,7 +1795,7 @@ public final class MainActivity extends Activity {
         if (app.loadedCarKey() != proximity) return;
         GalaxyKeyStep step = galaxyKeyStep(proximity);
         boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
-        AlertDialog settings = dialogs.builder().setTitle("钥匙设置")
+        AlertDialog.Builder builder = dialogs.builder()
                 .setSingleChoiceItems(new String[]{"官方小组件", "优先官方通知"}, proximity.prefersNotification() ? 1 : 0,
                         (dialog, index) -> {
                             if (app.loadedCarKey() != proximity) return;
@@ -1803,12 +1803,31 @@ public final class MainActivity extends Activity {
                             updateGalaxyNotificationAccess((AlertDialog) dialog, proximity);
                         })
                 .setNeutralButton("通知授权", (dialog, which) -> openNotificationAccess())
-                .setPositiveButton(bound ? "核对车机" : "解锁方案", (dialog, which) -> {
-                    dialog.dismiss();
-                    if (bound) chooseGalaxyProximityKey(proximity);
-                    else showUnlockProfiles(proximity);
-                })
-                .setNegativeButton("关闭", null).show();
+                .setNegativeButton("关闭", null);
+        LinearLayout header = null;
+        if (bound) {
+            builder.setTitle("钥匙设置")
+                    .setPositiveButton("核对车机", (dialog, which) -> {
+                        dialog.dismiss();
+                        chooseGalaxyProximityKey(proximity);
+                    });
+        } else {
+            header = row();
+            header.setPaddingRelative(dp(24), dp(12), dp(14), dp(4));
+            TextView title = text("钥匙设置", 22, INK, true);
+            title.setAccessibilityHeading(true);
+            header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            builder.setCustomTitle(header);
+        }
+        AlertDialog settings = builder.show();
+        if (header != null) {
+            Button profiles = button("解锁方案", () -> {
+                settings.dismiss();
+                showUnlockProfiles(proximity);
+            }, true);
+            themeStyles.bind(profiles, (view, palette) -> ((Button) view).setTextColor(foreground(MINT, palette)));
+            header.addView(profiles, new LinearLayout.LayoutParams(-2, -2));
+        }
         updateGalaxyNotificationAccess(settings, proximity);
     }
 
