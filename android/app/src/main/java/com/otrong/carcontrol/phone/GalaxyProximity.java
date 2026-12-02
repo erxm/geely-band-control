@@ -41,7 +41,7 @@ final class GalaxyProximity {
 
     enum ScanState {
         STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"),
-        BALANCED("平衡扫描"), FAST("快速扫描");
+        RECOVERING("扫描恢复中"), BALANCED("平衡扫描"), FAST("快速扫描");
 
         final String label;
 
@@ -352,8 +352,10 @@ final class GalaxyProximity {
     }
 
     boolean matchesAuthorizedCard(Binding selected) {
-        return selected != null && selected.equals(binding) && app.brand == BrandConfig.GALAXY && app.isArmed()
-                && app.widgets.primary().id == selected.cardId();
+        if (selected == null || !selected.equals(binding) || app.brand != BrandConfig.GALAXY || !app.isArmed()
+                || app.widgets == null) return false;
+        GalaxyWidgets.Card card = app.widgets.primary();
+        return card != null && card.id == selected.cardId();
     }
 
     enum SignatureState { MATCHED, LOADING, CHANGED }
@@ -363,10 +365,15 @@ final class GalaxyProximity {
     }
 
     SignatureState cardSignatureState(Binding selected) {
+        return cardSignatureState(selected, app.widgets == null ? null : app.widgets.providerIdentity());
+    }
+
+    SignatureState cardSignatureState(Binding selected, String providerIdentity) {
         if (!matchesAuthorizedCard(selected)) return SignatureState.CHANGED;
-        String live = app.widgets.galaxyKeyCardSignature();
-        if (live.isEmpty()) return SignatureState.LOADING;
         String saved = selected.cardSignature();
+        if (providerIdentity == null || !saved.startsWith(providerIdentity + ":")) return SignatureState.CHANGED;
+        String live = app.widgets.galaxyKeyCardSignature(providerIdentity);
+        if (live.isEmpty()) return SignatureState.LOADING;
         if (saved.equals(live)) return SignatureState.MATCHED;
         // Tolerate legacy 4-segment signatures (version:updateTime:nightMask:hash) when night mask is omitted.
         String[] savedParts = saved.split(":");

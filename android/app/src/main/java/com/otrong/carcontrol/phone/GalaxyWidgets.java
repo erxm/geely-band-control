@@ -633,10 +633,15 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     String galaxyKeyCardSignature() {
-        if (config != BrandConfig.GALAXY) return "";
+        return galaxyKeyCardSignature(providerIdentity());
+    }
+
+    String galaxyKeyCardSignature(String identity) {
+        if (config != BrandConfig.GALAXY || identity == null) return "";
+        Card card = primary();
+        if (card == null) return "";
         CarImage.Packaged image = carImage();
-        String identity = providerIdentity();
-        return image == null || identity == null ? "" : identity + ":" + image.hash();
+        return image == null || card.carImageRevision != card.view.revision ? "" : identity + ":" + image.hash();
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
@@ -846,7 +851,7 @@ class GalaxyWidgets implements BrandAdapter {
                 : identity + ":" + (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
     }
 
-    private String providerIdentity() {
+    String providerIdentity() {
         try {
             var info = context.getPackageManager().getPackageInfo(packageName, 0);
             return info.getLongVersionCode() + ":" + info.lastUpdateTime;

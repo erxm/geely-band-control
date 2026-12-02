@@ -2,6 +2,8 @@ package com.otrong.carcontrol.phone;
 
 import android.bluetooth.le.ScanCallback;
 
+import java.util.ArrayDeque;
+
 /** Evaluates BLE scan health, failure recovery intensity, and screen-on rescan throttling. */
 final class GalaxyKeyScanHealthPolicy {
     enum Action { NONE, RESTART, HARD_RESET }
@@ -16,6 +18,22 @@ final class GalaxyKeyScanHealthPolicy {
     static final long HARD_RESET_RETRY_MS = 3_000L;
     static final long NORMAL_RETRY_MS = 1_800L;
     static final long TOO_FREQUENT_RETRY_MS = 6_500L;
+
+    static final class StartBudget {
+        private static final long WINDOW_MS = 30_000L;
+        private static final long MIN_GAP_MS = 1_000L;
+        private static final int MAX_STARTS = 4;
+        private final ArrayDeque<Long> starts = new ArrayDeque<>(MAX_STARTS);
+
+        long nextStartAt(long now) {
+            while (!starts.isEmpty() && now - starts.getFirst() >= WINDOW_MS) starts.removeFirst();
+            if (starts.isEmpty()) return now;
+            long next = Math.max(now, starts.getLast() + MIN_GAP_MS);
+            return starts.size() >= MAX_STARTS ? Math.max(next, starts.getFirst() + WINDOW_MS) : next;
+        }
+
+        void started(long now) { starts.addLast(now); }
+    }
 
     private GalaxyKeyScanHealthPolicy() {}
 

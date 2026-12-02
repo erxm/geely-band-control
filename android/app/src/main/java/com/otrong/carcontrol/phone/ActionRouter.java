@@ -477,13 +477,19 @@ final class ActionRouter {
         return postedAt;
     }
 
-    DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected) {
+    DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected, BooleanSupplier stillInRange) {
+        GalaxyProximity proximity = app.loadedCarKey();
+        if (proximity != null && proximity.cardSignatureState(selected) == GalaxyProximity.SignatureState.LOADING) {
+            return new DispatchResult("waiting", "官方卡片加载中，等待恢复车况");
+        }
         ProximityLockCheck check = checkGalaxyProximityLock(selected, ControlDirection.LOCK);
+        if (check.needsRefresh()) return new DispatchResult("waiting", check.reason());
         if (!check.ready()) return new DispatchResult("blocked", check.reason());
         BrandAdapter.Target target = check.widget();
         if (target != null && target.direction() != ControlDirection.LOCK) {
             return new DispatchResult("satisfied", "卡片当前已锁");
         }
+        if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "补锁期限或蓝牙距离证据已失效");
         if (check.notice() != null) {
             return dispatchGalaxyKeyNotification(selected, ControlDirection.LOCK, check.notice());
         }
