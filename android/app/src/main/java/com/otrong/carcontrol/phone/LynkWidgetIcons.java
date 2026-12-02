@@ -11,6 +11,7 @@ import android.widget.ImageView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.BitSet;
 import java.util.LinkedHashSet;
@@ -18,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Identifies the displayed icon. It does not establish the vehicle's state or the next action. */
+/** Identifies icon categories and matches the exact official lock-state artwork. */
 final class LynkWidgetIcons {
     enum Kind {
         LOCK("车锁", ""),
@@ -50,29 +51,35 @@ final class LynkWidgetIcons {
     private static final String PACKAGE = "com.lynkco.customer";
     enum IconStatus { NO_DRAWABLE, NO_CURRENT, UNREADABLE_BITMAP, UNSUPPORTED_DRAWABLE, UNMATCHED, MATCHED, CONFLICT }
     enum Source { NONE, DESCRIPTION, SILHOUETTE, BOTH, CONFLICT }
+    enum LockAppearance { UNKNOWN, LOCKED, UNLOCKED }
 
     record Icon(BitSet silhouette, Kind kind, String resource) {}
+    record LockRaster(int[] pixels, LockAppearance appearance) {}
     record IconMatch(Kind kind, IconStatus status, List<String> resources) {}
     record Evidence(Kind kind, Kind descriptionKind, IconMatch icon, Source source,
-                    String drawableType, String currentType, String silhouetteFingerprint) {
+                    String drawableType, String currentType, String silhouetteFingerprint, LockAppearance lockAppearance) {
         boolean conflict() { return source == Source.CONFLICT; }
     }
 
-    private record Catalog(String version, int density, List<Icon> icons) {}
+    private record Catalog(String version, int density, List<Icon> icons, List<LockRaster> lockRasters) {}
 
     private final Map<Resources, Catalog> catalogs = new WeakHashMap<>();
 
     Evidence inspect(ImageView image, String description, String providerVersion) {
         Drawable drawable = image == null ? null : image.getDrawable();
         Drawable current = current(drawable);
-        BitSet silhouette = current instanceof BitmapDrawable bitmap ? silhouette(bitmap.getBitmap()) : null;
+        int[] pixels = current instanceof BitmapDrawable bitmap ? normalizedPixels(bitmap.getBitmap()) : null;
+        BitSet silhouette = pixels == null ? null : silhouette(pixels);
         IconStatus unavailable = drawable == null ? IconStatus.NO_DRAWABLE
                 : current == null ? IconStatus.NO_CURRENT
                 : current instanceof BitmapDrawable ? IconStatus.UNREADABLE_BITMAP : IconStatus.UNSUPPORTED_DRAWABLE;
-        IconMatch match = silhouette == null ? new IconMatch(null, unavailable, List.of())
-                : matchSilhouette(silhouette, catalog(image.getResources(), providerVersion).icons());
+        Catalog references = silhouette == null ? null : catalog(image.getResources(), providerVersion);
+        IconMatch match = references == null ? new IconMatch(null, unavailable, List.of())
+                : matchSilhouette(silhouette, references.icons());
+        LockAppearance lockAppearance = references == null || match.kind() == null || !Kind.LOCK.category.equals(match.kind().category)
+                ? LockAppearance.UNKNOWN : matchLockAppearance(pixels, references.lockRasters());
         return resolve(fromDescription(description), match, type(drawable), type(current),
-                silhouette == null ? "" : shapeFingerprint(silhouette));
+                silhouette == null ? "" : shapeFingerprint(silhouette), lockAppearance);
     }
 
     private static Drawable current(Drawable drawable) {
@@ -94,6 +101,11 @@ final class LynkWidgetIcons {
     }
 
     static Evidence resolve(Kind described, IconMatch icon, String drawableType, String currentType, String fingerprint) {
+        return resolve(described, icon, drawableType, currentType, fingerprint, LockAppearance.UNKNOWN);
+    }
+
+    private static Evidence resolve(Kind described, IconMatch icon, String drawableType, String currentType, String fingerprint,
+                                    LockAppearance lockAppearance) {
         Kind drawn = icon.kind();
         boolean conflict = icon.status() == IconStatus.CONFLICT
                 || described != null && drawn != null && !described.category.equals(drawn.category);
@@ -102,13 +114,15 @@ final class LynkWidgetIcons {
                 : (drawn == null ? Source.DESCRIPTION : Source.BOTH);
         Kind kind = conflict ? null : described != null && (drawn == null || !described.detail.isEmpty())
                 ? described : drawn;
-        return new Evidence(kind, described, icon, source, drawableType, currentType, fingerprint);
+        return new Evidence(kind, described, icon, source, drawableType, currentType, fingerprint,
+                conflict ? LockAppearance.UNKNOWN : lockAppearance);
     }
 
     static Kind fromDescription(String value) {
         return switch (value) {
             case "车锁", "锁车", "上锁", "解锁", "闭锁", "锁定车辆", "上锁车辆", "解锁车辆", "解锁车门",
-                    "上锁车门", "车门已解锁", "车门已上锁", "车门未锁", "车辆已解锁", "车辆已上锁" -> Kind.LOCK;
+                    "上锁车门", "车门已解锁", "车门已上锁", "车门未锁", "车辆已解锁", "车辆已上锁",
+                    "车门已锁", "车辆已锁", "车门已闭锁", "车辆已闭锁", "车辆未锁" -> Kind.LOCK;
             case "车窗", "开窗", "打开车窗", "开启车窗", "关窗", "关闭车窗" -> Kind.WINDOW;
             case "车窗微开", "微开车窗" -> Kind.WINDOW_VENT;
             case "车窗全开", "全开车窗" -> Kind.WINDOW_OPEN;
@@ -129,8 +143,11 @@ final class LynkWidgetIcons {
         Catalog catalog = catalogs.get(resources);
         if (catalog == null || !catalog.version().equals(providerVersion) || catalog.density() != density) {
             List<Icon> icons = new ArrayList<>();
-            add(resources, icons, Kind.CLOSED_LOCK, "ic_ck_js_off", "ic_ck_js_off2", "ic_ck_js_offs", "ic_kjck_js_off");
-            add(resources, icons, Kind.OPEN_LOCK, "ic_ck_js_on", "ic_ck_js_on2", "ic_ck_js_ons", "ic_kjck_js_on");
+            List<LockRaster> lockRasters = new ArrayList<>();
+            add(resources, icons, lockRasters, Kind.CLOSED_LOCK, "ic_ck_js_off", "ic_ck_js_off2", "ic_ck_js_offs", "ic_ck_js_off3");
+            add(resources, icons, lockRasters, Kind.OPEN_LOCK, "ic_ck_js_on", "ic_ck_js_on2", "ic_ck_js_ons", "ic_ck_js_on3");
+            add(resources, icons, Kind.CLOSED_LOCK, "ic_kjck_js_off");
+            add(resources, icons, Kind.OPEN_LOCK, "ic_kjck_js_on");
             add(resources, icons, Kind.WINDOW, "ic_ck_cc_off", "ic_ck_cc_off2", "ic_ck_cc_offs",
                     "ic_ck_cc_on", "ic_ck_cc_on2", "ic_ck_cc_ons", "ic_kjck_ccqk_off", "ic_kjck_ccqk_on");
             add(resources, icons, Kind.TRUNK, "ic_ck_hbx_off", "ic_ck_hbx_off2", "ic_ck_hbx_off3",
@@ -144,7 +161,7 @@ final class LynkWidgetIcons {
             add(resources, icons, Kind.COOL, "ic_hj_jsjw_off", "ic_hj_jsjw_off2", "ic_hj_jsjw_on", "ic_hj_jsjw_on2");
             add(resources, icons, Kind.CHARGE_PORT, "icon_vehicle_widget_charging_port_close", "icon_vehicle_widget_charging_port_close2",
                     "icon_vehicle_widget_charging_port_open", "icon_vehicle_widget_charging_port_open2");
-            catalog = new Catalog(providerVersion, density, icons);
+            catalog = new Catalog(providerVersion, density, icons, lockRasters);
             catalogs.put(resources, catalog);
         }
         return catalog;
@@ -168,33 +185,52 @@ final class LynkWidgetIcons {
         return new IconMatch(match, match == null ? IconStatus.UNMATCHED : IconStatus.MATCHED, new ArrayList<>(resources));
     }
 
-    @SuppressLint("DiscouragedApi")
     private static void add(Resources resources, List<Icon> icons, Kind kind, String... names) {
+        add(resources, icons, null, kind, names);
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private static void add(Resources resources, List<Icon> icons, List<LockRaster> lockRasters, Kind kind, String... names) {
         BitmapFactory.Options unscaled = new BitmapFactory.Options();
         unscaled.inScaled = false;
         for (String name : names) {
             int id = resources.getIdentifier(name, "mipmap", PACKAGE);
             if (id == 0) continue;
             try {
-                addBitmap(icons, kind, name, BitmapFactory.decodeResource(resources, id, unscaled));
-                addBitmap(icons, kind, name, BitmapFactory.decodeResource(resources, id));
+                addBitmap(icons, lockRasters, kind, name, BitmapFactory.decodeResource(resources, id, unscaled));
+                addBitmap(icons, lockRasters, kind, name, BitmapFactory.decodeResource(resources, id));
             } catch (Resources.NotFoundException unavailable) {
                 // The provider can update its resources while the host still displays an older card.
             }
         }
     }
 
-    private static void addBitmap(List<Icon> icons, Kind kind, String resource, Bitmap bitmap) {
+    private static void addBitmap(List<Icon> icons, List<LockRaster> lockRasters, Kind kind, String resource, Bitmap bitmap) {
         if (bitmap == null) return;
         try {
-            BitSet shape = silhouette(bitmap);
-            if (shape != null) icons.add(new Icon(shape, kind, resource));
+            int[] pixels = normalizedPixels(bitmap);
+            BitSet shape = pixels == null ? null : silhouette(pixels);
+            if (shape == null) return;
+            icons.add(new Icon(shape, kind, resource));
+            if (lockRasters != null) {
+                lockRasters.add(new LockRaster(pixels, kind == Kind.CLOSED_LOCK ? LockAppearance.LOCKED : LockAppearance.UNLOCKED));
+            }
         } finally {
             bitmap.recycle();
         }
     }
 
-    private static BitSet silhouette(Bitmap bitmap) {
+    static LockAppearance matchLockAppearance(int[] pixels, List<LockRaster> references) {
+        LockAppearance matched = LockAppearance.UNKNOWN;
+        for (LockRaster reference : references) {
+            if (!Arrays.equals(pixels, reference.pixels())) continue;
+            if (matched != LockAppearance.UNKNOWN && matched != reference.appearance()) return LockAppearance.UNKNOWN;
+            matched = reference.appearance();
+        }
+        return matched;
+    }
+
+    private static int[] normalizedPixels(Bitmap bitmap) {
         if (bitmap == null || bitmap.isRecycled() || !bitmap.hasAlpha()) return null;
         if (bitmap.getConfig() == Bitmap.Config.HARDWARE) return null;
         Bitmap scaled = null;
@@ -202,7 +238,7 @@ final class LynkWidgetIcons {
             scaled = Bitmap.createScaledBitmap(bitmap, SIDE, SIDE, true);
             int[] pixels = new int[SIDE * SIDE];
             scaled.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE);
-            return silhouette(pixels);
+            return pixels;
         } catch (RuntimeException unreadable) {
             return null;
         } finally {

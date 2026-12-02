@@ -51,6 +51,24 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
         assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(false, 15_000L, 10_000L, 20_000L));
     }
 
+    @Test public void requiresNewExplicitUnlockedEvidenceForLynkLockRetry() {
+        var unlocked = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, false, 101_000L);
+        var locked = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 101_000L);
+        assertTrue(GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(unlocked, 100_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(unlocked, 101_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(locked, 100_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(GalaxyKeyLockDeliveryPolicy.LockEvidence.CONFLICT, 100_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN, 100_000L));
+    }
+
+    @Test public void renewedNoticeMustBeNewerThanDispatchAndFreshOnTheSameClock() {
+        assertTrue(GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(101_000L, 100_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(100_000L, 100_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(99_000L, 100_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(101_000L, 100_000L, 100_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(101_000L, 100_000L, 161_000L));
+    }
+
     @Test public void resolvesLockEvidenceByNewestTimestampAndRejectsSameTimeConflict() {
         var olderLockedNotice = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 100_000L);
         var newerUnlockedWidget = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, false, 101_000L);

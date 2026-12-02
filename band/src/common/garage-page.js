@@ -630,11 +630,13 @@ export function createGaragePage(options = {}) {
     this.deferredTheme = null
     this.downloadedThemes = []
     this.phoneThemeReceived = false
-    this.detectLayout()
+    if (!LITE) this.detectLayout()
     this.updateRangeBreakdown()
-    this.loadThemes()
-    this.loadSnapshot()
-    this.loadCarImageCache()
+    if (!LITE) {
+      this.loadThemes()
+      this.loadSnapshot()
+      this.loadCarImageCache()
+    }
   },
 
   loadControlIconCache() {
@@ -883,6 +885,7 @@ export function createGaragePage(options = {}) {
     this.startTimer = setTimeout(() => {
       this.startTimer = null
       if (!this.visible) return
+      if (LITE) this.detectLayout()
       if (!this.hasReply && this.storedSnapshot === null && !this.snapshotChecked) this.loadSnapshot()
       if (!this.carImageHash && !this.carImageSrc) this.loadCarImageCache()
       if (!Object.keys(this.controlIconUris).length) this.loadControlIconCache()

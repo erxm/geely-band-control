@@ -9,9 +9,12 @@ import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.otrong.carcontrol.phone.MiHomeVoiceStatus.ControlStage;
+
+import java.util.function.BooleanSupplier;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,12 +48,18 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY, LYNK_PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
-                                    BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {}
+                                    BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
+                                    ControlDirection proximityDirection) {
+        AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
+                         BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {
+            this(entry, session, action, target, expected, voiceTitle, null);
+        }
+    }
     private record VoiceObservation(String title, long previousReadingAt) {}
-    private record Dispatch(int cardId, CarAction action, String slot, String targetKey,
+    private record Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
                             LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
                             ControlDirection phoneLockDirection, LegacyEntry entry) {}
     private final class PendingControl {
@@ -69,7 +78,7 @@ final class ActionRouter {
         }
     }
     record DispatchResult(String state, String note) {}
-    record ProximityLockCheck(BrandAdapter.Target widget, GalaxyKeyNotifications.Button notice,
+    record ProximityLockCheck(BrandAdapter.Target widget, OfficialKeyNotifications.Button notice,
                               String reason, boolean needsRefresh) {
         ProximityLockCheck(String reason) { this(null, null, reason, false); }
 
@@ -422,6 +431,118 @@ final class ActionRouter {
         return note;
     }
 
+    private long nextLynkKeyActionAt;
+
+    String executeLynkPhoneLock(ControlDirection direction, OfficialKeyNotifications.Revision reviewed) {
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (!app.usesLynkKeyNotifications() || !app.phoneVisible() || keyguard == null || keyguard.isKeyguardLocked()) {
+            return "请解锁手机并打开领克蓝牙钥匙卡片";
+        }
+        return dispatchLynkKeyButton(direction, reviewed);
+    }
+
+    record LynkAutoLockResult(String state, String note, long noticePostedAt) {
+        LynkAutoLockResult(String state, String note) { this(state, note, -1L); }
+    }
+
+    LynkAutoLockResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
+                                          BooleanSupplier verifyNotice, BooleanSupplier stillEligible, long retryAfterWall) {
+        if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+            return new LynkAutoLockResult("blocked", "自动动作或本车距离证据已失效");
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextLynkKeyActionAt || controlPause() != ControlPause.NONE || confirmations.pendingMiHome() != null) {
+            return new LynkAutoLockResult("waiting", "等待当前车控操作完成");
+        }
+        long wall = System.currentTimeMillis();
+        MiHomeNotificationListener.refreshLynkKeyNotifications();
+        var notices = app.lynkKeyNotifications;
+        var button = notices.button(direction);
+        boolean verifiedNotice = app.voiceListenerConnected() && MiHomeNotificationListener.hasAccess(app)
+                && verifyNotice.getAsBoolean();
+        var evidence = lynkLockEvidence(verifiedNotice, wall);
+        boolean retry = retryAfterWall > 0;
+        if (evidence.conflict()) return new LynkAutoLockResult("blocked", "官方锁态冲突，请核对实车");
+        if (evidence.known() && (!retry || evidence.observedWallMs() > retryAfterWall)
+                && evidence.locked() == (direction == ControlDirection.LOCK)) {
+            return new LynkAutoLockResult("satisfied", evidence.locked() ? "官方回读已闭锁" : "官方回读已解锁");
+        }
+        long postedAt = notices.postedAt();
+        if (verifiedNotice && button != null && (!retry || direction == ControlDirection.LOCK
+                && GalaxyKeyLockDeliveryPolicy.isNoticeRenewedAfter(postedAt, retryAfterWall, wall))) {
+            if (!stillEligible.getAsBoolean()) return new LynkAutoLockResult("blocked", "本车距离证据已变化");
+            try {
+                if (button.send()) {
+                    nextLynkKeyActionAt = now + 2_000L;
+                    confirmations.clearWearable();
+                    confirmations.clearMiHome();
+                    return new LynkAutoLockResult("dispatched", "已交给领克 App，请核对实车锁态", postedAt);
+                }
+                return new LynkAutoLockResult("unknown", "官方通知按钮未确认交付，请核对实车");
+            } catch (PendingIntent.CanceledException expired) {
+                // A canceled PendingIntent has not been delivered. Try the reviewed widget below.
+            } catch (RuntimeException unavailable) {
+                return new LynkAutoLockResult("unknown", "领克钥匙按钮转交结果未知，请核对实车");
+            }
+        }
+        if (!app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) {
+            return retry ? new LynkAutoLockResult("waiting", "等待领克官方钥匙更新闭锁按钮")
+                    : new LynkAutoLockResult("blocked", "领克钥匙通知不可用，等待关联本车的备用小组件");
+        }
+        var check = widgets.checkAutomaticLock(wall);
+        if (check.needsRefresh()) return new LynkAutoLockResult("refresh", check.reason());
+        if (retry && (check.observedAt() <= retryAfterWall
+                || !GalaxyKeyLockDeliveryPolicy.confirmedUnlockedAfter(evidence, retryAfterWall))) {
+            return new LynkAutoLockResult("refresh", "等待本次闭锁后的新车况");
+        }
+        if (check.direction() != direction || !stillEligible.getAsBoolean()) {
+            String note = check.reason().isEmpty() ? "小组件按钮方向或本车距离证据已变化" : check.reason();
+            return new LynkAutoLockResult("blocked", note);
+        }
+        var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
+                check.target(), null, null, direction));
+        if ("dispatched".equals(result.state())) nextLynkKeyActionAt = now + 2_000L;
+        return new LynkAutoLockResult(result.state(), result.note());
+    }
+
+    GalaxyKeyLockDeliveryPolicy.LockEvidence lynkLockEvidence(boolean verifiedNotice, long nowWall) {
+        var notice = GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN;
+        if (verifiedNotice) {
+            long postedAt = app.lynkKeyNotifications.postedAt();
+            Boolean locked = app.lynkKeyNotifications.explicitLockState();
+            if (locked != null && postedAt > 0L && nowWall >= postedAt
+                    && nowWall - postedAt <= GalaxyKeyLockDeliveryPolicy.MAX_CONFIRMED_LOCK_AGE_MS) {
+                notice = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, locked, postedAt);
+            }
+        }
+        var widget = app.lynkKey.matchesWidget() && app.widgets instanceof LynkWidgets widgets
+                ? widgets.checkAutomaticLock(nowWall).evidence() : GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN;
+        return GalaxyKeyLockDeliveryPolicy.resolveLockEvidence(notice, widget);
+    }
+
+    private String dispatchLynkKeyButton(ControlDirection direction, OfficialKeyNotifications.Revision reviewed) {
+        if (!app.voiceListenerConnected() || !MiHomeNotificationListener.hasAccess(app)) return "请授予通知使用权";
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextLynkKeyActionAt) return "操作过快，请先核对实车锁态";
+        if (controlPause() != ControlPause.NONE || confirmations.pendingMiHome() != null) {
+            return "已有车控操作待处理，请稍后再试";
+        }
+        MiHomeNotificationListener.refreshLynkKeyNotifications();
+        OfficialKeyNotifications notices = app.lynkKeyNotifications;
+        OfficialKeyNotifications.Button button = notices.button(direction);
+        if (reviewed == null || !reviewed.equals(notices.readyRevision()) || button == null) {
+            return "领克钥匙通知已变化，请重新核对车辆";
+        }
+        app.lynkKey.manualAction();
+        nextLynkKeyActionAt = now + 2_000L;
+        try {
+            if (button.send()) return "已交给领克 App，请核对实车锁态";
+        } catch (PendingIntent.CanceledException | RuntimeException unavailable) {
+            return "交付结果未知，请核对实车锁态";
+        }
+        return "官方通知按钮不可用，请回领克 App 检查";
+    }
+
     private boolean canUseGalaxyPhoneKey() {
         if (app.brand != BrandConfig.GALAXY) return false;
         KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
@@ -440,7 +561,7 @@ final class ActionRouter {
             return new ProximityLockCheck("已有语音车控在等待确认");
         }
         long now = System.currentTimeMillis();
-        GalaxyKeyNotifications.Button notice = proximity.prefersNotification()
+        OfficialKeyNotifications.Button notice = proximity.prefersNotification()
                 ? app.galaxyKeyNotifications.button(direction) : null;
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck(null, notice, "", false);
@@ -498,12 +619,12 @@ final class ActionRouter {
     }
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
-                                                         GalaxyKeyNotifications.Button button) {
+                                                         OfficialKeyNotifications.Button button) {
         long postedAt = app.galaxyKeyNotifications.postedAt();
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            GalaxyKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
+            OfficialKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
             if (refreshed != null && refreshed != button) {
                 postedAt = app.galaxyKeyNotifications.postedAt();
                 try {
@@ -518,7 +639,8 @@ final class ActionRouter {
             return new DispatchResult("unknown", "官方通知交付结果未知，请核对实车");
         }
         lastNotificationLockPostedAt = direction == ControlDirection.LOCK ? postedAt : -1L;
-        Dispatch dispatch = new Dispatch(selected.cardId(), CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
+        Dispatch dispatch = new Dispatch(selected.cardId(), app.widgets.primaryRevision(), System.currentTimeMillis(),
+                CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
         observeControl(dispatch, CarAction.LOCK.id, true, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
@@ -533,7 +655,9 @@ final class ActionRouter {
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
-        if (!"PROXIMITY".equals(entry)) nonProximityDispatchSeq++;
+        if (!LegacyEntry.PROXIMITY.name().equals(entry) && !LegacyEntry.LYNK_PROXIMITY.name().equals(entry)) {
+            nonProximityDispatchSeq++;
+        }
         dispatchHistory.add(new DispatchHistoryEntry(System.currentTimeMillis(), entry, action, state,
                 note == null ? "" : note));
         if (dispatchHistory.size() > 20) dispatchHistory.remove(0);
@@ -555,6 +679,7 @@ final class ActionRouter {
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
+            case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
         };
         BrandAdapter.Target target = authorized.target();
         CarAction action = authorized.action();
@@ -562,6 +687,7 @@ final class ActionRouter {
             return new DispatchResult("blocked", "车控授权或连接已变化");
         }
         boolean exclusive = authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
+                || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
                 || lynkRequiresExclusive(target, authorized.expected());
         String function = ControlDispatches.function(action, target, "");
         ControlPause pause = controlPause(function, exclusive);
@@ -573,15 +699,17 @@ final class ActionRouter {
             app.appendEvent("准备" + target.title(), "车辆状态「" + app.widgets.read().motion()
                     + "」 · 锁态「" + target.lockState() + "」", false);
         }
-        LegacyLynkConfirmation.Attempt attempt = app.brand == BrandConfig.LYNKCO
+        LegacyLynkConfirmation.Attempt attempt = app.brand == BrandConfig.LYNKCO && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
                 ? legacyLynk.prepare(target, authorized.expected(), fromVoice, authorized.session()) : null;
         VoiceObservation voice = fromVoice
                 ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
         ControlDirection phoneLock = switch (authorized.entry()) {
             case PHONE_KEY, PROXIMITY -> target.direction();
+            case LYNK_PROXIMITY -> authorized.proximityDirection();
             default -> null;
         };
-        Dispatch dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt, voice,
+        Dispatch dispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(), action,
+                target.slot(), target.key(), attempt, voice,
                 phoneLock, authorized.entry());
         try {
             if (!app.widgets.clickAuthorizedControl(action, target)) {
@@ -594,9 +722,20 @@ final class ActionRouter {
         observeControl(dispatch, function, exclusive, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
-        String note = authorized.entry() != LegacyEntry.PROXIMITY ? DISPATCHED
-                : "已点按官方小组件，等待锁态回读";
+        String note = switch (authorized.entry()) {
+            case PROXIMITY, LYNK_PROXIMITY -> "已点按官方小组件，等待锁态回读";
+            default -> DISPATCHED;
+        };
         return new DispatchResult("dispatched", note);
+    }
+
+    private boolean canDispatchLynkWidget(AuthorizedTarget authorized) {
+        var run = app.lynkKey.run();
+        if (!app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
+                || !app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) return false;
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+        return check.direction() == authorized.proximityDirection() && check.action() == authorized.action()
+                && authorized.target().equals(check.target());
     }
 
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
@@ -642,7 +781,7 @@ final class ActionRouter {
                 app.changed();
                 return;
             }
-            if (app.brand == BrandConfig.LYNKCO) {
+            if (app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
                     handledConfirmation = finished.cardId();
@@ -661,6 +800,18 @@ final class ActionRouter {
                 && app.widgets.hasValidReading(finished.cardId())
                 && app.widgets.read().updatedAt() > voice.previousReadingAt()) {
             app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片返回新车况");
+        } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY && app.lynkKey.matchesWidget()
+                && app.widgets instanceof LynkWidgets widgets) {
+            var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+            Boolean locked = check.locked();
+            if (locked != null && check.target() != null && check.target().cardId() == finished.cardId()
+                    && check.target().revision() > finished.widgetRevision() && check.target().slot().equals(finished.slot())
+                    && check.observedAt() >= finished.dispatchedWall()
+                    && locked == (finished.phoneLockDirection() == ControlDirection.LOCK)) {
+                app.setResult("领克自动车锁 · 官方卡片回读" + (locked ? "已锁" : "已解锁"));
+            } else {
+                app.changed();
+            }
         } else if (finished.phoneLockDirection() != null && app.isArmed()) {
             BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())

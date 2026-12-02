@@ -17,6 +17,21 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 public final class LynkWidgetIconsTest {
+    @Test public void lockStateMatchesExactColorAndRejectsSharedRasters() {
+        int[] locked = {0, 0xff293334, 0xff293334};
+        int[] unlocked = {0, 0xff347ecc, 0xff347ecc};
+        var lockedRef = new LynkWidgetIcons.LockRaster(locked, LynkWidgetIcons.LockAppearance.LOCKED);
+        var unlockedRef = new LynkWidgetIcons.LockRaster(unlocked, LynkWidgetIcons.LockAppearance.UNLOCKED);
+        var catalog = List.of(lockedRef, unlockedRef);
+        assertEquals(LynkWidgetIcons.silhouette(locked), LynkWidgetIcons.silhouette(unlocked));
+        assertEquals(LynkWidgetIcons.LockAppearance.LOCKED, LynkWidgetIcons.matchLockAppearance(locked.clone(), catalog));
+        assertEquals(LynkWidgetIcons.LockAppearance.UNLOCKED, LynkWidgetIcons.matchLockAppearance(unlocked.clone(), catalog));
+        assertEquals(LynkWidgetIcons.LockAppearance.UNKNOWN,
+                LynkWidgetIcons.matchLockAppearance(new int[]{0, 0xff293335, 0xff293334}, catalog));
+        assertEquals(LynkWidgetIcons.LockAppearance.UNKNOWN, LynkWidgetIcons.matchLockAppearance(locked, List.of(
+                lockedRef, new LynkWidgetIcons.LockRaster(locked, LynkWidgetIcons.LockAppearance.UNLOCKED))));
+    }
+
     @Test public void recognizedDescriptionSurvivesAnUnavailableDrawable() {
         for (var status : List.of(NO_DRAWABLE, NO_CURRENT, UNREADABLE_BITMAP, UNSUPPORTED_DRAWABLE, UNMATCHED)) {
             var icon = new LynkWidgetIcons.IconMatch(null, status, List.of());

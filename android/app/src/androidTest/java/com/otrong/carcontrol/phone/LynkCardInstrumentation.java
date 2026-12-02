@@ -207,10 +207,21 @@ public final class LynkCardInstrumentation extends Instrumentation {
             for (boolean selected : new boolean[]{false, true}) {
                 first.setSelected(selected);
                 layout(root);
-                var evidence = sample(root, version, UNLOCK).evidence();
+                var scan = sample(root, version, UNLOCK);
+                var evidence = scan.evidence();
                 expect(evidence.kind() != null && selector.category().equals(evidence.kind().category), selector.suffix());
                 expect(evidence.source() == LynkWidgetIcons.Source.SILHOUETTE, selector.suffix() + " source");
                 expect(evidence.icon().resources().contains(selected ? selector.selected() : selector.unselected()), selector.suffix() + " resource");
+                if ("lock".equals(selector.suffix())) {
+                    var appearance = selected ? LynkWidgetIcons.LockAppearance.UNLOCKED : LynkWidgetIcons.LockAppearance.LOCKED;
+                    expect(scan.button() != null && scan.button().lynkLockAppearance() == appearance, "exact official lock pixels");
+                    var reading = LynkWidgets.automaticLockReading(null, "", scan.button().lynkLockAppearance());
+                    expect(Boolean.valueOf(!selected).equals(reading.locked())
+                            && reading.direction() == (selected ? ControlDirection.LOCK : ControlDirection.UNLOCK),
+                            "official icon identifies the next lock action");
+                } else {
+                    expect(evidence.lockAppearance() == LynkWidgetIcons.LockAppearance.UNKNOWN, "non-lock icon never decides lock state");
+                }
             }
         }
         first.setContentDescription("关闭车窗");

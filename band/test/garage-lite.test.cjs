@@ -97,6 +97,7 @@ function startLite(options = {}) {
   page.onInit()
   page.onShow()
   page.onReady()
+  if (options.beforeSession) options.beforeSession(page)
   advance(100)
 
   function receive(reply) {
@@ -116,6 +117,45 @@ function startLite(options = {}) {
 function walk(nodes) {
   return nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
 }
+
+test('Lite renders the 9 Pro startup and settings when there is no phone connection', () => {
+  const { page, advance } = startLite({ alreadyOpen: false, deviceInfo: {
+    screenWidth: 336, screenHeight: 480, screenShape: 'rect'
+  } })
+  const render = () => walk([page.template(page)])
+  assert.ok(render().some(node => node.text === '正在载入车况…'))
+  advance(11000)
+  assert.ok(render().some(node => node.text === '未收到手机车况'))
+  assert.ok(render().some(node => node.text === '设置'))
+  page.openSettings()
+  assert.ok(render().some(node => node.text === page.appVersionText))
+  assert.equal(page.onBackPress(), true)
+  assert.ok(render().some(node => node.text === '未收到手机车况'))
+})
+
+test('Lite can render its first frame before reading the layout and caches', () => {
+  const reads = []
+  const link = startLite({
+    native: {
+      '@app-module/system.device': { getInfo({ success }) {
+        reads.push('display')
+        success({ screenWidth: 336, screenHeight: 480 })
+      } },
+      '@app-module/system.storage': { get({ key, fail }) {
+        reads.push(key)
+        fail()
+      } }
+    },
+    beforeSession(page) {
+      assert.deepEqual(reads, [])
+      assert.ok(walk([page.template(page)]).some(node => node.text === '正在载入车况…'))
+    }
+  })
+  assert.equal(link.page.layoutProfile, 'rect')
+  assert.ok(reads.includes('display'))
+  assert.ok(reads.includes('vehicle-snapshot'))
+  assert.ok(reads.includes('car-image-cache'))
+})
 
 test('Lite waits for vehicle data and accepts a zero reading after retry', () => {
   const link = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })

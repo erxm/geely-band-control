@@ -8,6 +8,22 @@ import java.util.function.IntConsumer;
 
 /** Configurable slot identities shared by 4.2.9 through 4.3.1. */
 final class LynkWidgets extends GalaxyWidgets {
+    private static final long LOCK_READING_MAX_AGE_MS = 45_000L;
+
+    record LockReading(ControlDirection direction, Boolean locked) {
+        private static final LockReading UNKNOWN = new LockReading(null, null);
+    }
+
+    record LockCheck(CarAction action, Target target, ControlDirection direction, Boolean locked,
+                     long observedAt, boolean needsRefresh, String reason) {
+        LockCheck(String reason, boolean needsRefresh) { this(null, null, null, null, 0L, needsRefresh, reason); }
+
+        GalaxyKeyLockDeliveryPolicy.LockEvidence evidence() {
+            return locked == null ? GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN
+                    : new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, locked, observedAt);
+        }
+    }
+
     enum SlotState {
         READY(""), LOADING("loading"), UNKNOWN("unknown"), CONFIRMING("");
 
@@ -44,6 +60,63 @@ final class LynkWidgets extends GalaxyWidgets {
 
     LynkWidgets(Context context, SharedPreferences prefs, Handler main, IntConsumer onChange, BrandConfig config) {
         super(context, prefs, main, onChange, config);
+    }
+
+    LockCheck checkAutomaticLock(long now) {
+        Card card = primary();
+        if (card == null) return new LockCheck("请先关联领克官方小组件", false);
+        long observedAt = read().updatedAt();
+        if (!hasValidReading(card.id) || observedAt <= 0 || observedAt > now || now - observedAt > LOCK_READING_MAX_AGE_MS) {
+            return new LockCheck("等待领克小组件返回新车况", true);
+        }
+        CarAction action = null;
+        Target target = null;
+        for (var entry : resolve().entrySet()) {
+            var candidate = entry.getValue().target();
+            if (!entry.getValue().ready() || candidate == null || !candidate.isLynkLock()) continue;
+            if (target != null) return new LockCheck("小组件有多个车锁按钮，请核对", false);
+            action = entry.getKey();
+            target = candidate;
+        }
+        if (target != null) {
+            for (WidgetTree.Button button : buttons(card)) {
+                if (!target.slot().equals(button.slot()) || !target.fingerprint().equals(button.fingerprint())) continue;
+                var reading = automaticLockReading(target.direction(), button.label(), button.lynkLockAppearance());
+                return new LockCheck(action, target, reading.direction(), reading.locked(), observedAt, false,
+                        reading.direction() == null ? "领克小组件车锁方向未核对" : "");
+            }
+        }
+        return new LockCheck("领克小组件车锁按钮不可用", false);
+    }
+
+    static LockReading automaticLockReading(ControlDirection marked, String label, LynkWidgetIcons.LockAppearance appearance) {
+        ControlDirection explicit = switch (label) {
+            case "锁车", "上锁", "闭锁", "锁定车辆", "上锁车辆", "上锁车门" -> ControlDirection.LOCK;
+            case "解锁", "解锁车辆", "解锁车门" -> ControlDirection.UNLOCK;
+            default -> null;
+        };
+        if (explicit != null && marked != null && explicit != marked) return LockReading.UNKNOWN;
+        ControlDirection direction = explicit != null ? explicit : marked;
+        Boolean describedLock = explicitLocked(label);
+        Boolean depictedLock = switch (appearance) {
+            case LOCKED -> true;
+            case UNLOCKED -> false;
+            case UNKNOWN -> null;
+        };
+        if (depictedLock != null && describedLock != null && !depictedLock.equals(describedLock)) return LockReading.UNKNOWN;
+        Boolean locked = describedLock != null ? describedLock : depictedLock;
+        if (direction == null && depictedLock != null) direction = depictedLock ? ControlDirection.UNLOCK : ControlDirection.LOCK;
+        if (direction != null && (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK
+                || locked != null && locked == (direction == ControlDirection.LOCK))) return LockReading.UNKNOWN;
+        return new LockReading(direction, locked);
+    }
+
+    static Boolean explicitLocked(String label) {
+        return switch (label) {
+            case "车门已上锁", "车辆已上锁", "车门已锁", "车辆已锁", "车门已闭锁", "车辆已闭锁" -> true;
+            case "车门已解锁", "车辆已解锁", "车门未锁", "车辆未锁" -> false;
+            default -> null;
+        };
     }
 
     static Binding binding(WidgetTree.Button button) {

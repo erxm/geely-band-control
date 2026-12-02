@@ -21,6 +21,7 @@ try {
   fs.cpSync(path.join(band, 'sign'), path.join(stage, 'sign'), { recursive: true })
   fs.copyFileSync(path.join(band, 'package.json'), path.join(stage, 'package.json'))
   fs.copyFileSync(path.join(band, 'lite-version.json'), path.join(stage, 'lite-version.json'))
+  fs.copyFileSync(path.join(band, 'quickapp.config.js'), path.join(stage, 'quickapp.config.js'))
   fs.mkdirSync(path.join(stage, 'scripts'))
   fs.copyFileSync(path.join(__dirname, 'build-lite.cjs'), path.join(stage, 'scripts/build-lite.cjs'))
   fs.symlinkSync(path.join(band, 'node_modules'), path.join(stage, 'node_modules'), 'junction')
