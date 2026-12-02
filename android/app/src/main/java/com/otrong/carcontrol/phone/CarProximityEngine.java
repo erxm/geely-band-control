@@ -35,6 +35,7 @@ final class CarProximityEngine {
     private UnlockPath unlockPath = UnlockPath.NONE;
     private boolean unlockPathReachedNear;
     private boolean abandonedWakeAwaitingFar;
+    private boolean wakeDisconnectedBeforeFar;
     private long unlockPathSampleAtMs = -1L;
     private boolean departureFarRun;
 
@@ -108,6 +109,8 @@ final class CarProximityEngine {
     void markOfficialWakeChosen(long nowElapsedMs) {
         unlockPath = UnlockPath.OFFICIAL_WAKE;
         unlockPathReachedNear = sampleFresh(nowElapsedMs) && unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR;
+        abandonedWakeAwaitingFar = false;
+        wakeDisconnectedBeforeFar = !aclConnected;
         unlockPathSampleAtMs = nowElapsedMs;
         recordTransition("WAKE", "CHOSEN", "official_wake_accepted");
     }
@@ -116,6 +119,7 @@ final class CarProximityEngine {
         unlockPath = UnlockPath.NONE;
         unlockPathReachedNear = false;
         abandonedWakeAwaitingFar = false;
+        wakeDisconnectedBeforeFar = false;
         unlockPathSampleAtMs = -1L;
     }
 
@@ -154,6 +158,12 @@ final class CarProximityEngine {
     }
 
     void setAclConnected(boolean connected) {
+        if (!connected) {
+            wakeDisconnectedBeforeFar = true;
+        } else if (!abandonedWakeAwaitingFar) {
+            // An unbroken link keeps the original wake active; only prior disconnect/silence can abandon it.
+            wakeDisconnectedBeforeFar = false;
+        }
         if (this.aclConnected != connected) {
             recordTransition("ACL_" + this.aclConnected, "ACL_" + connected, "acl_state_changed");
         }
@@ -218,8 +228,10 @@ final class CarProximityEngine {
 
     private void observeUnlockPath(long at, GalaxyProximityPolicy.Visit previousVisit) {
         if (unlockPath == UnlockPath.NONE) return;
+        boolean hasSampleBefore = unlockPathSampleAtMs >= 0L;
         if (unlockPath == UnlockPath.OFFICIAL_WAKE && !unlockPathReachedNear
-                && unlockPathSampleAtMs > 0L && at - unlockPathSampleAtMs >= ABANDONED_WAKE_SILENCE_MS) {
+                && wakeDisconnectedBeforeFar
+                && hasSampleBefore && at - unlockPathSampleAtMs >= ABANDONED_WAKE_SILENCE_MS) {
             abandonedWakeAwaitingFar = true;
         }
         unlockPathSampleAtMs = Math.max(unlockPathSampleAtMs, at);

@@ -111,4 +111,25 @@ public final class CarProximityEngineTest {
         }
         assertEquals(ControlDirection.UNLOCK, engine.nextProposal(base + 13_000).direction());
     }
+
+    @Test public void unbrokenAclConnectionKeepsOfficialWakeLockedAcrossSilence() {
+        CarProximityEngine engine = new CarProximityEngine();
+        GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        engine.syncSettings(1, 1_000);
+        // Wake in far field, then connect ACL and stay connected across 62s silence.
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, 2_000, 2_000, "ble_scan"),
+                true, true, () -> profile));
+        engine.markOfficialWakeChosen(2_000L);
+        engine.setAclConnected(true);
+
+        long base = 64_000;
+        for (long at = base; at <= base + 9_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        // Must still hold OFFICIAL_WAKE because the link never disconnected.
+        assertTrue(engine.officialWakeChosen());
+        assertTrue(engine.unlockPathChosenThisApproach());
+    }
 }

@@ -49,6 +49,7 @@ public final class GalaxyProximityService extends Service {
     private static final long TICK_MS = GalaxyKeyPowerSavePolicy.ACTIVE_TICK_INTERVAL_MS;
     private static final long IDLE_TICK_MS = GalaxyKeyPowerSavePolicy.IDLE_TICK_INTERVAL_MS;
     private static final long FAST_SCAN_IDLE_MS = 20_000;
+    private static final long PINNED_SCAN_MODE_MS = 30_000;
     private static final long NOTICE_FALLBACK_MS = 30_000;
     private static final DateTimeFormatter RESTORE_TIME = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter RESTORE_DATE_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm");
@@ -85,6 +86,7 @@ public final class GalaxyProximityService extends Service {
     private ScanCallback callback;
     private boolean fastScan;
     private boolean scanModePinned;
+    private long scanModePinnedUntilMs;
     private long fastScanUntil;
     private GalaxyConnectedRssi connectedRssi;
     private GalaxyKeyAcl keyAcl;
@@ -448,9 +450,11 @@ public final class GalaxyProximityService extends Service {
         stopActiveScan();
         if (switching) {
             scanModePinned = true;
+            scanModePinnedUntilMs = SystemClock.elapsedRealtime() + PINNED_SCAN_MODE_MS;
             fastScan = previousFast;
         } else {
             scanModePinned = false;
+            scanModePinnedUntilMs = 0L;
         }
         if (GalaxyKeyScanHealthPolicy.requiresHardReset(errorCode)) {
             scanner = null;
@@ -744,11 +748,13 @@ public final class GalaxyProximityService extends Service {
         boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(), engine.observed() != null,
                 lastVehicleActivityAtMs, screenOffSinceMs, lastEvaluatedAt);
-        if (awayIdle || scanRecovery != GalaxyKeyScanHealthPolicy.Action.NONE) {
+        evaluateScanHealth(false, lastEvaluatedAt);
+        if (awayIdle || scanRecovery != GalaxyKeyScanHealthPolicy.Action.NONE
+                || (scanModePinned && lastEvaluatedAt >= scanModePinnedUntilMs)) {
             scanModePinned = false;
+            scanModePinnedUntilMs = 0L;
         }
         boolean desiredFast = scanModePinned ? fastScan : !awayIdle && lastEvaluatedAt < fastScanUntil;
-        evaluateScanHealth(false, lastEvaluatedAt);
         long scanNow = SystemClock.elapsedRealtime();
         if (scanNeedsStart(desiredFast) && nextScanStartAt(scanNow) <= scanNow) {
             startScanMode(desiredFast, scanNow);
