@@ -84,16 +84,18 @@
     <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homePhase === 'ready' }}">
       <text class="watch-model lite-round-model">{{ vehicleName }}</text>
       <image class="lite-round-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
-      <div class="lite-round-summary">
-        <text class="lite-round-total">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-        <div class="lite-round-motion">
-          <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
-          <text class="watch-motion lite-round-motion-text">{{ motion || '状态未知' }}</text>
-        </div>
+      <div class="lite-round-range">
+        <text class="lite-round-range-label">续航</text>
+        <text class="lite-round-total">{{ total }}</text>
+        <text class="lite-round-range-unit">{{ total === '—' ? '' : totalUnit }}</text>
+      </div>
+      <div class="lite-round-motion">
+        <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
+        <text class="watch-motion lite-round-motion-text">{{ motion || '状态未知' }}</text>
       </div>
       <div class="watch-energy-summary lite-round-energy">
-        <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
-          <div class="watch-energy-reading">
+        <div class="watch-energy-item lite-round-energy-item" for="{{ rangeBreakdown }}" tid="id">
+          <div class="watch-energy-reading lite-round-energy-reading">
             <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
             <text class="watch-energy-value">{{ $item.value }}</text>
           </div>
@@ -103,8 +105,8 @@
         </div>
       </div>
       <div class="lite-round-grid">
-        <div class="watch-control-row lite-round-row" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'watch-cell lite-round-tile' + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+        <div class="{{ 'watch-control-row lite-round-row' + (row.tiles.length === 1 ? ' lite-round-row-solo' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+          <div class="{{ 'watch-cell lite-round-tile' + (row.tiles.length === 3 ? ' lite-round-tile-trio' : '') + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
             <image class="{{ 'lite-round-tile-icon' + ($item.isAvailable ? '' : ' muted-icon') }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <text class="{{ 'watch-cell-label lite-round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
             <text class="watch-cell-hint" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
@@ -113,11 +115,13 @@
         <text class="lite-round-empty" if="{{ singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
       </div>
       <div class="lite-round-footer">
-        <div class="lite-round-refresh" @click="refresh">
-          <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? 'dot online' : 'dot' }}"></div>
-          <text class="lite-round-refresh-text">{{ refreshText }}</text>
+        <div class="lite-round-footer-button" @click="refresh">
+          <image class="lite-round-refresh-icon" src="/common/images/refresh.png"></image>
+          <text class="lite-round-footer-text">{{ modeLabel === '已连接' || modeLabel === '演示' ? refreshText : modeLabel }}</text>
         </div>
-        <text class="lite-settings-button lite-round-setting" @click="openSettings">设置</text>
+        <div class="lite-round-footer-button" @click="openSettings">
+          <text class="lite-round-footer-text">设置</text>
+        </div>
       </div>
     </div>
     <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
@@ -150,7 +154,7 @@
                 </div>
               </div>
             </div>
-            <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+            <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc || layoutProfile === 'circle' }}" src="{{ layoutProfile === 'circle' ? displayCarImage : carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
@@ -1540,70 +1544,100 @@ export default createGaragePage({ lite: true })
   font-weight: bold;
 }
 .lite-round-single {
-  padding: 22px 0 16px;
+  padding: 20px 0 20px;
 }
 .lite-round-model {
   width: 160px;
-  height: 24px;
+  height: 22px;
   font-size: 17px;
 }
 .lite-round-car {
-  width: 196px;
-  height: 68px;
-  margin-top: 3px;
+  width: 184px;
+  height: 51px;
+  margin-top: 2px;
   object-fit: contain;
 }
-.lite-round-summary {
-  width: 224px;
-  height: 23px;
+.lite-round-range {
+  height: 30px;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+}
+.lite-round-range-label, .lite-round-range-unit {
+  width: 44px;
+  color: #b7c8db;
+  font-size: 14px;
+  lines: 1;
+}
+.lite-round-range-label {
+  margin-right: 7px;
+  text-align: right;
+}
+.lite-round-range-unit {
+  margin-left: 5px;
 }
 .lite-round-total {
-  width: 112px;
   color: #f4f8ff;
-  font-size: 17px;
+  font-size: 27px;
   font-weight: bold;
   lines: 1;
 }
 .lite-round-motion {
-  width: 108px;
+  width: 184px;
+  height: 18px;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
 }
 .lite-round-motion-text {
-  max-width: 90px;
-  font-size: 14px;
+  max-width: 150px;
+  color: #b7c8db;
+  font-size: 13px;
 }
 .lite-round-energy {
-  height: 33px;
-  margin-top: 0;
+  width: 208px;
+  height: 30px;
+  margin-top: 3px;
   align-items: center;
 }
+.lite-round-energy-item {
+  width: 96px;
+  margin: 0 4px;
+}
+.lite-round-energy-reading {
+  height: 21px;
+  justify-content: center;
+}
 .lite-round-grid {
-  width: 224px;
-  height: 108px;
+  width: 200px;
+  height: 94px;
+  margin-top: 3px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
 .lite-round-row {
-  width: 224px;
-  height: 50px;
+  width: 200px;
+  height: 46px;
   margin-top: 0;
   align-items: center;
+  justify-content: space-between;
+}
+.lite-round-row-solo {
+  justify-content: center;
 }
 .lite-round-tile {
-  width: 70px;
-  height: 46px;
+  width: 96px;
+  height: 44px;
   padding: 1px 3px;
   border-radius: 12px;
 }
+.lite-round-tile-trio {
+  width: 62px;
+}
 .lite-round-tile-icon {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   object-fit: contain;
 }
 .lite-round-tile-label {
@@ -1618,29 +1652,33 @@ export default createGaragePage({ lite: true })
   text-align: center;
 }
 .lite-round-footer {
-  width: 154px;
-  height: 36px;
+  width: 156px;
+  height: 32px;
+  margin-top: 4px;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
 }
-.lite-round-refresh {
-  width: 88px;
-  height: 32px;
+.lite-round-footer-button {
+  width: 72px;
+  height: 30px;
+  border-radius: 10px;
+  background-color: #203139;
   flex-direction: row;
   align-items: center;
   justify-content: center;
 }
-.lite-round-refresh-text {
-  max-width: 74px;
-  color: #cbd9e5;
+.lite-round-refresh-icon {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  object-fit: contain;
+}
+.lite-round-footer-text {
+  max-width: 54px;
+  color: #edf5fc;
   font-size: 13px;
   lines: 1;
   text-overflow: ellipsis;
-}
-.lite-round-setting {
-  width: 56px;
-  height: 32px;
-  font-size: 14px;
 }
 </style>
