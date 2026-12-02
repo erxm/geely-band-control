@@ -12,6 +12,8 @@ fs.rmSync(stageRoot, { recursive: true, force: true })
 fs.mkdirSync(stageSrc, { recursive: true })
 
 fs.copyFileSync(path.join(bandDir, 'package.json'), path.join(stageDir, 'package.json'))
+// Reuse the project's JS compression settings in the isolated Lite build.
+fs.copyFileSync(path.join(bandDir, 'quickapp.config.js'), path.join(stageDir, 'quickapp.config.js'))
 if (fs.existsSync(path.join(bandDir, 'sign'))) {
   fs.cpSync(path.join(bandDir, 'sign'), path.join(stageDir, 'sign'), { recursive: true })
 }
