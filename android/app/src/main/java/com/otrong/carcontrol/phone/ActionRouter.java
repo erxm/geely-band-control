@@ -171,11 +171,11 @@ final class ActionRouter {
                 ? VoiceRoute.LEGACY_MI_HOME_CONTROL : VoiceRoute.REJECTED;
     }
 
-    void onVoiceProposal(VoiceIngress.Accepted accepted) {
+    boolean onVoiceProposal(VoiceIngress.Accepted accepted) {
         VoiceAdapter.Proposal proposal = accepted.proposal();
-        if (!app.voiceEnabled(proposal.source())) return;
+        if (!app.voiceEnabled(proposal.source())) return false;
         VoiceRoute route = classifyVoice(proposal, app.activeBrand().config());
-        if (route == VoiceRoute.REJECTED) return;
+        if (route == VoiceRoute.REJECTED) return false;
         boolean miHome = proposal.source() == ModuleRegistry.Voice.MI_HOME;
         String source = miHome ? "米家" : "小布";
         Log.i(TAG, "event=voice_notification_received id=" + accepted.id() + " source=" + proposal.source()
@@ -190,6 +190,7 @@ final class ActionRouter {
             case LEGACY_MI_HOME_CONTROL -> routeMiHome(accepted.id(), proposal);
             case REJECTED -> { }
         }
+        return true;
     }
 
     private void routeMiHome(String id, VoiceAdapter.Proposal proposal) {
