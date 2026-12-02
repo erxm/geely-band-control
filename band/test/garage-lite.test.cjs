@@ -250,6 +250,55 @@ test('Lite opens the round watch layout and exposes all four mapped controls', (
   }
 })
 
+test('Lite can switch a round watch to a single screen and restores it on reopen', () => {
+  const deviceInfo = { screenWidth: 466, screenHeight: 466, screenShape: 'circle' }
+  const link = startLite({ deviceInfo })
+  const render = () => walk([link.page.template(link.page)])
+  link.hello()
+  link.reply({
+    mapped: ['lock', 'climate', 'find', 'trunk'], available: ['lock', 'climate', 'find', 'trunk'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 320, electricKm: 80, fuelKm: 240 }
+  })
+
+  link.page.openSettings()
+  assert.equal(render().find(node => node.classes.includes('lite-layout-selected')).text, '双页')
+  link.page.changeCircleTwoPage(false)
+  assert.equal(link.stored.get('circle-two-page'), 'off')
+  assert.equal(render().find(node => node.classes.includes('lite-layout-selected')).text, '单页')
+  link.page.closeSettings()
+
+  const screen = render()
+  assert.ok(screen.some(node => node.id === 'circleSingleShell'))
+  assert.ok(screen.every(node => node.id !== 'watchSwiper'))
+  assert.ok(screen.some(node => node.classes.includes('lite-round-total') && node.text.includes('320')))
+  assert.equal(screen.filter(node => node.classes.includes('lite-round-tile-label')).map(node => node.text).join('|'),
+    '解锁|开空调|寻车|后备箱')
+
+  const reopened = startLite({ deviceInfo, stored: Object.fromEntries(link.stored) })
+  assert.equal(reopened.page.useTwoPageShell, false)
+  assert.equal(reopened.page.showRoundSingle, true)
+  reopened.page.changeCircleTwoPage(true)
+  assert.equal(reopened.page.useTwoPageShell, true)
+  assert.equal(reopened.stored.get('circle-two-page'), 'on')
+})
+
+test('Lite falls back to two pages when the round display preference cannot be read', () => {
+  const link = startLite({
+    deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+    native: { '@app-module/system.storage': {
+      get({ key, fail }) { if (key !== 'circle-two-page') fail() },
+      set() {}
+    } }
+  })
+  link.hello()
+  link.reply({ vehicle: { totalKm: 320 } })
+  assert.equal(link.page.homePhase, 'loading')
+  link.advance(3200)
+  assert.equal(link.page.homePhase, 'ready')
+  assert.equal(link.page.useTwoPageShell, true)
+})
+
 test('lite stays on classic dark theme regardless of phone theme updates', () => {
   const link = startLite({ now: new Date(2026, 3, 1, 12, 0).getTime() })
   assert.equal(link.page.hasThemeSurface, false)

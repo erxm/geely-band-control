@@ -448,8 +448,7 @@ export function createGaragePage(options = {}) {
       return this.isCircularProfile() ? this.circleTwoPage : this.rectTwoPage
     },
     canChangeDisplay() {
-      return !LITE && (this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
-        || this.layoutProfile === 'circle' || this.layoutProfile === 'square')
+      return LITE ? this.layoutProfile === 'circle' : this.isCircularProfile() || this.canSyncBandDisplay()
     },
     canEditTheme() {
       return !LITE && this.layoutProfile !== 'capsule'
@@ -575,7 +574,7 @@ export function createGaragePage(options = {}) {
     this.rectTwoPageLoaded = false
     this.rectDisplayTimer = null
     this.startupDisplayTimer = null
-    this.circleDisplayLoading = false
+    this.circleDisplayTimer = null
     this.displayRevision = 0
     this.displayPending = false
     this.deferredDisplay = null
@@ -766,7 +765,7 @@ export function createGaragePage(options = {}) {
       this.watchControlsUi = watchControlsClasses(next, shortRect)
     }
     if (this.layoutProfile === next) {
-      if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) this.loadCircleTwoPageSetting()
+      if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
       else if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) this.loadRectTwoPageSetting()
       if (LITE) this.updateRows()
       return
@@ -775,7 +774,7 @@ export function createGaragePage(options = {}) {
     this.ui = layoutClasses(next)
     this.updateRows()
     this.refreshTheme()
-    if (!LITE && this.isCircularProfile()) this.loadCircleTwoPageSetting()
+    if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
     else if (this.canSyncBandDisplay()) this.loadRectTwoPageSetting()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
@@ -792,7 +791,7 @@ export function createGaragePage(options = {}) {
   updateHomeLayoutReady() {
     if (!this.layoutResolved || (!(this.snapshotChecked && this.carImageChecked) && !this.layoutAssetsExpired)) return
     if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) return
-    if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) return
+    if (this.isCircularProfile() && !this.circleTwoPageLoaded) return
     clearTimeout(this.layoutReadyTimer)
     this.homeLayoutReady = true
     this.scheduleFocusActive()
@@ -1483,12 +1482,12 @@ export function createGaragePage(options = {}) {
   },
 
   loadCircleTwoPageSetting() {
-    if (this.circleTwoPageLoaded || this.circleDisplayLoading) return
-    this.circleDisplayLoading = true
+    if (this.circleTwoPageLoaded || this.circleDisplayTimer !== null) return
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
       this.applyCircleTwoPage(value !== 'off')
     }
+    this.circleDisplayTimer = setTimeout(() => loaded(''), STARTUP_DISPLAY_WAIT_MS)
     try {
       const storage = this.eventStorage || require('@system.storage')
       storage.get({ key: CIRCLE_TWO_PAGE_KEY, success: loaded, fail: () => loaded('') })
@@ -1498,7 +1497,8 @@ export function createGaragePage(options = {}) {
   },
 
   applyCircleTwoPage(enabled) {
-    this.circleDisplayLoading = false
+    clearTimeout(this.circleDisplayTimer)
+    this.circleDisplayTimer = null
     this.circleTwoPageLoaded = true
     if (this.circleTwoPage !== enabled) {
       this.circleTwoPage = enabled
@@ -1514,20 +1514,20 @@ export function createGaragePage(options = {}) {
   },
 
   changeTwoPage(event) {
-    if (LITE || !this.canChangeDisplay) return
-    if (this.isCircularProfile()) {
-      const enabled = event.checked === true
-      if (this.circleTwoPageLoaded && this.circleTwoPage === enabled) return
-      this.applyCircleTwoPage(enabled)
-      try {
-        const storage = this.eventStorage || this.themeStorage || require('@system.storage')
-        storage.set({ key: CIRCLE_TWO_PAGE_KEY, value: enabled ? 'on' : 'off' })
-      } catch (_) {
-        // The setting still applies while this page is open.
-      }
-      return
+    if (!this.canChangeDisplay) return
+    if (this.isCircularProfile()) this.changeCircleTwoPage(event.checked === true)
+    else this.changeRectTwoPage(event)
+  },
+
+  changeCircleTwoPage(enabled) {
+    if (!this.isCircularProfile() || (this.circleTwoPageLoaded && this.circleTwoPage === enabled)) return
+    this.applyCircleTwoPage(enabled)
+    try {
+      const storage = this.eventStorage || this.themeStorage || require('@system.storage')
+      storage.set({ key: CIRCLE_TWO_PAGE_KEY, value: enabled ? 'on' : 'off' })
+    } catch (_) {
+      // The setting still applies while this page is open.
     }
-    this.changeRectTwoPage(event)
   },
 
   applyTwoPage(enabled) {
@@ -1655,6 +1655,7 @@ export function createGaragePage(options = {}) {
     this.focusTimer = null
     clearTimeout(this.layoutReadyTimer)
     clearTimeout(this.rectDisplayTimer)
+    clearTimeout(this.circleDisplayTimer)
     this.stopSession()
     if (this.connection) {
       this.connection.onopen = null
