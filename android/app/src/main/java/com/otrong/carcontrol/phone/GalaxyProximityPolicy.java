@@ -28,6 +28,9 @@ final class GalaxyProximityPolicy {
     static final int NEAR_DBM = GalaxyUnlockProfiles.DEFAULT_DBM;
     static final int FAR_DBM = Tuning.DEFAULT.farDbm();
     static final long SAMPLE_AGE_MS = Tuning.DEFAULT.sampleAgeMs();
+    private static final double APPROACH_TIME_CONSTANT_MS = 350.0;
+    private static final double DEPARTURE_TIME_CONSTANT_MS = 750.0;
+    private static final long RELOCK_RECOVERY_MIN_NEAR_AGE_MS = 3_000L;
 
     enum Visit { WAITING, AWAY, NEAR, LEFT }
     enum Band {
@@ -44,12 +47,16 @@ final class GalaxyProximityPolicy {
     private final ArrayDeque<Sample> samples;
     private long lastSampleAt = -1;
     private long lastNearAt = -1;
+    private long nearEnteredAt = -1;
     private long bandSince;
     private long rearmAfter;
     private int bandCount;
     private Band band = Band.MIDDLE;
     private Visit visit = Visit.WAITING;
     private Proposal pending;
+    private boolean smoothInitialized;
+    private double smoothDbm;
+    private boolean relockRecoveryUsed;
     private static final GalaxyUnlockProfiles.Choice STANDARD = GalaxyUnlockProfiles.fallback(NEAR_DBM);
     private GalaxyUnlockProfiles.Choice sensitivity = STANDARD;
 
@@ -66,6 +73,8 @@ final class GalaxyProximityPolicy {
 
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
+    int smoothedRssi() { return smoothInitialized ? (int) Math.round(smoothDbm) : Integer.MIN_VALUE; }
+
     GalaxyUnlockProfiles.Choice sensitivity() { return sensitivity; }
 
     void receive(int rssi, long at, long now) {
@@ -75,6 +84,7 @@ final class GalaxyProximityPolicy {
     void receive(int rssi, long at, long now, GalaxyUnlockProfiles.Choice nextSensitivity) {
         if (at <= lastSampleAt || at > now || now - at > tuning.sampleAgeMs() || rssi <= -127 || rssi >= 0) return;
         if (lastSampleAt >= 0 && at - lastSampleAt > tuning.sampleAgeMs()) resetEvidence();
+        long prevSampleAt = lastSampleAt;
         lastSampleAt = at;
         while (!samples.isEmpty() && at - samples.getFirst().at() > tuning.filterWindowMs()) samples.removeFirst();
         if (samples.size() == tuning.minSamples()) samples.removeFirst();
@@ -82,12 +92,22 @@ final class GalaxyProximityPolicy {
         int[] values = samples.stream().mapToInt(Sample::rssi).toArray();
         Arrays.sort(values);
         int median = values[values.length / 2];
-        boolean far = rssi <= tuning.farDbm() && median <= tuning.farDbm();
+        if (!smoothInitialized || prevSampleAt < 0) {
+            smoothDbm = rssi;
+            smoothInitialized = true;
+        } else {
+            double tau = median >= smoothDbm ? APPROACH_TIME_CONSTANT_MS : DEPARTURE_TIME_CONSTANT_MS;
+            double alpha = 1.0 - Math.exp(-(at - prevSampleAt) / tau);
+            smoothDbm += alpha * (median - smoothDbm);
+        }
+        int smoothed = (int) Math.round(smoothDbm);
+        boolean far = rssi <= tuning.farDbm() && smoothed <= tuning.farDbm() && median <= tuning.farDbm();
         if (far) sensitivity = nextSensitivity;
         int nearDbm = sensitivity.dbm();
-        Band next = rssi >= nearDbm && median >= nearDbm ? Band.NEAR : far ? Band.FAR : Band.MIDDLE;
+        Band next = rssi >= nearDbm && smoothed >= nearDbm && median >= nearDbm ? Band.NEAR
+                : far ? Band.FAR : Band.MIDDLE;
 
-        if (rssi >= nearDbm) lastNearAt = at;
+        if (rssi >= nearDbm && smoothed >= nearDbm) lastNearAt = at;
         if (next != band) {
             band = next;
             bandCount = 0;
@@ -100,14 +120,17 @@ final class GalaxyProximityPolicy {
         if (band == Band.NEAR && visit != Visit.NEAR && at - bandSince >= tuning.nearDwellMs()) {
             if (visit == Visit.AWAY) pending = new Proposal(ControlDirection.UNLOCK, at);
             visit = Visit.NEAR;
+            nearEnteredAt = at;
         } else if (band == Band.FAR && at - bandSince >= tuning.farDwellMs()) {
             if (visit == Visit.NEAR && lastNearAt >= 0 && at - lastNearAt >= tuning.leaveGuardMs()) {
                 pending = new Proposal(ControlDirection.LOCK, at);
                 rearmAfter = at + tuning.returnDwellMs();
                 visit = Visit.LEFT;
+                relockRecoveryUsed = false;
             } else if ((visit == Visit.WAITING || visit == Visit.LEFT)
                     && at >= rearmAfter && at - bandSince >= tuning.returnDwellMs()) {
                 visit = Visit.AWAY;
+                relockRecoveryUsed = false;
             }
         }
     }
@@ -120,6 +143,17 @@ final class GalaxyProximityPolicy {
 
     void consume() { pending = null; }
 
+    /** Allows at most one re-arm to AWAY when the vehicle is confirmed LOCKED while still in NEAR. */
+    boolean tryRelockRecovery(boolean freshConfirmedLocked, long now) {
+        if (!freshConfirmedLocked || relockRecoveryUsed || visit != Visit.NEAR || pending != null) {
+            return false;
+        }
+        if (nearEnteredAt < 0 || now - nearEnteredAt < RELOCK_RECOVERY_MIN_NEAR_AGE_MS) return false;
+        relockRecoveryUsed = true;
+        visit = Visit.AWAY;
+        return true;
+    }
+
     /** A new source must establish its own dwell. Keep the confirmed visit for the same vehicle. */
     void changeSampleSource() {
         if (pending != null) visit = pending.direction() == ControlDirection.UNLOCK ? Visit.AWAY : Visit.NEAR;
@@ -128,13 +162,17 @@ final class GalaxyProximityPolicy {
 
     private void resetEvidence() {
         lastNearAt = -1;
+        nearEnteredAt = -1;
         visit = Visit.WAITING;
+        relockRecoveryUsed = false;
         clearSampleWindow();
     }
 
     private void clearSampleWindow() {
         samples.clear();
         lastSampleAt = -1;
+        smoothInitialized = false;
+        smoothDbm = 0;
         band = Band.MIDDLE;
         bandCount = 0;
         pending = null;

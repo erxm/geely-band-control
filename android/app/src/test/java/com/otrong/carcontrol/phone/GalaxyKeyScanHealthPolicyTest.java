@@ -1,0 +1,49 @@
+package com.otrong.carcontrol.phone;
+
+import android.bluetooth.le.ScanCallback;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public final class GalaxyKeyScanHealthPolicyTest {
+    @Test public void classifiesHardResetErrorsAndRetryDelays() {
+        assertTrue(GalaxyKeyScanHealthPolicy.requiresHardReset(ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED));
+        assertTrue(GalaxyKeyScanHealthPolicy.requiresHardReset(ScanCallback.SCAN_FAILED_INTERNAL_ERROR));
+        assertTrue(GalaxyKeyScanHealthPolicy.requiresHardReset(ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES));
+        assertFalse(GalaxyKeyScanHealthPolicy.requiresHardReset(ScanCallback.SCAN_FAILED_ALREADY_STARTED));
+        assertFalse(GalaxyKeyScanHealthPolicy.requiresHardReset(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY));
+
+        assertEquals(GalaxyKeyScanHealthPolicy.HARD_RESET_RETRY_MS,
+                GalaxyKeyScanHealthPolicy.retryDelayMs(ScanCallback.SCAN_FAILED_INTERNAL_ERROR));
+        assertEquals(GalaxyKeyScanHealthPolicy.TOO_FREQUENT_RETRY_MS,
+                GalaxyKeyScanHealthPolicy.retryDelayMs(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY));
+        assertEquals(GalaxyKeyScanHealthPolicy.NORMAL_RETRY_MS,
+                GalaxyKeyScanHealthPolicy.retryDelayMs(ScanCallback.SCAN_FAILED_ALREADY_STARTED));
+    }
+
+    @Test public void escalatesBackgroundStaleRestartsThenBacksOffTo180Seconds() {
+        long start = 1_000L;
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, 29_999L, start, 0L, 0L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.RESTART,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, 31_000L, start, 0L, 0L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.HARD_RESET,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, 62_000L, 31_000L, 0L, 31_000L, 1));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, 122_000L, 62_000L, 0L, 62_000L, 2));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.RESTART,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, 242_000L, 62_000L, 0L, 62_000L, 2));
+    }
+
+    @Test public void screenOnHardResetsOnlyWhenScanIsStaleBeyondEightSeconds() {
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, true, true, 17_999L, 10_000L, 0L, 0L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.HARD_RESET,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, true, true, 18_000L, 10_000L, 0L, 0L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, true, true, true, 50_000L, 10_000L, 0L, 0L, 0));
+    }
+}

@@ -82,6 +82,21 @@ final class CarProximityEngine {
 
     int lastRssi() { return lastRssi; }
 
+    int smoothedRssi(ControlDirection direction) {
+        int smoothed = activePolicy(direction).smoothedRssi();
+        return smoothed == Integer.MIN_VALUE ? lastRssi : smoothed;
+    }
+
+    int farDbm() { return tuning.farDbm(); }
+
+    boolean tryRelockRecovery(boolean freshConfirmedLocked, long nowElapsedMs) {
+        if (unlockPolicy.tryRelockRecovery(freshConfirmedLocked, nowElapsedMs)) {
+            recordTransition("UNLOCK:NEAR", "UNLOCK:AWAY", "relock_recovery");
+            return true;
+        }
+        return false;
+    }
+
     void setAclConnected(boolean connected) {
         if (this.aclConnected != connected) {
             recordTransition("ACL_" + this.aclConnected, "ACL_" + connected, "acl_state_changed");

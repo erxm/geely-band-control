@@ -34,6 +34,8 @@ final class GalaxyConnectedRssi {
     private long connectAt;
     private long nextAttemptAt;
     private long requestedAt = -1;
+    private long lastReadAt = -1;
+    private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
     private String status = "尚未尝试连接态采样";
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
@@ -69,6 +71,11 @@ final class GalaxyConnectedRssi {
         this.main = main;
         this.address = address;
         this.samples = samples;
+    }
+
+    void setPollIntervalMs(long intervalMs) {
+        pollIntervalMs = Math.max(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS,
+                Math.min(5_000L, intervalMs));
     }
 
     boolean connected() { return connected; }
@@ -129,9 +136,10 @@ final class GalaxyConnectedRssi {
             if (now - connectAt >= BOND_CHECK_TIMEOUT_MS) retryLater(now, "原车机加密连接未获系统确认");
         } else if (requestedAt >= 0) {
             if (now - requestedAt > READ_TIMEOUT_MS) retryLater(now, "等待 RSSI 回调超时");
-        } else {
+        } else if (lastReadAt < 0 || now - lastReadAt >= pollIntervalMs) {
             try {
                 requestedAt = now;
+                lastReadAt = now;
                 if (!gatt.readRemoteRssi()) retryLater(now, "系统拒绝读取 RSSI");
             } catch (SecurityException | IllegalStateException unavailable) {
                 retryLater(now, "系统拒绝读取 RSSI");
@@ -159,6 +167,7 @@ final class GalaxyConnectedRssi {
         checkingOriginalBond = false;
         bondProbe.encryptionChanged(false);
         requestedAt = -1;
+        lastReadAt = -1;
         if (old != null) {
             try {
                 old.close();

@@ -1,0 +1,60 @@
+package com.otrong.carcontrol.phone;
+
+import android.bluetooth.le.ScanCallback;
+
+/** Evaluates BLE scan health, failure recovery intensity, and screen-on rescan throttling. */
+final class GalaxyKeyScanHealthPolicy {
+    enum Action { NONE, RESTART, HARD_RESET }
+
+    static final long STALE_CALLBACK_MS = 30_000L;
+    static final long IDLE_BACKOFF_STALE_MS = 180_000L;
+    static final long INTERACTIVE_STALE_CALLBACK_MS = 8_000L;
+    static final long RESTART_THROTTLE_MS = 25_000L;
+    static final long INTERACTIVE_FORCE_THROTTLE_MS = 8_000L;
+    static final int HARD_RESET_AFTER_RESTARTS = 2;
+
+    static final long HARD_RESET_RETRY_MS = 3_000L;
+    static final long NORMAL_RETRY_MS = 1_800L;
+    static final long TOO_FREQUENT_RETRY_MS = 6_500L;
+
+    private GalaxyKeyScanHealthPolicy() {}
+
+    static boolean requiresHardReset(int errorCode) {
+        return errorCode == ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED
+                || errorCode == ScanCallback.SCAN_FAILED_INTERNAL_ERROR
+                || errorCode == ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES;
+    }
+
+    static long retryDelayMs(int errorCode) {
+        if (errorCode == ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY) return TOO_FREQUENT_RETRY_MS;
+        return requiresHardReset(errorCode) ? HARD_RESET_RETRY_MS : NORMAL_RETRY_MS;
+    }
+
+    static Action evaluate(boolean scanning, boolean connectedRssiActive,
+                           boolean interactive, boolean forceInteractive,
+                           long nowMs, long scanStartedAtMs,
+                           long lastCallbackAtMs, long lastRestartAtMs,
+                           int consecutiveStaleRestarts) {
+        if (!scanning || connectedRssiActive) return Action.NONE;
+        long lastEvidenceAtMs = Math.max(scanStartedAtMs, lastCallbackAtMs);
+        boolean idleBackedOff = consecutiveStaleRestarts >= HARD_RESET_AFTER_RESTARTS;
+        long staleMs;
+        if (forceInteractive || interactive) {
+            staleMs = INTERACTIVE_STALE_CALLBACK_MS;
+        } else if (idleBackedOff) {
+            staleMs = IDLE_BACKOFF_STALE_MS;
+        } else {
+            staleMs = STALE_CALLBACK_MS;
+        }
+        if (lastEvidenceAtMs <= 0L || nowMs - lastEvidenceAtMs < staleMs) return Action.NONE;
+
+        long throttleMs = forceInteractive
+                ? INTERACTIVE_FORCE_THROTTLE_MS
+                : (idleBackedOff ? IDLE_BACKOFF_STALE_MS : RESTART_THROTTLE_MS);
+        if (lastRestartAtMs > 0L && nowMs - lastRestartAtMs < throttleMs) return Action.NONE;
+
+        if (forceInteractive) return Action.HARD_RESET;
+        return ((consecutiveStaleRestarts + 1) % HARD_RESET_AFTER_RESTARTS) == 0
+                ? Action.HARD_RESET : Action.RESTART;
+    }
+}

@@ -1671,9 +1671,11 @@ public final class MainActivity extends Activity {
             boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
             boolean missingOfficialApp = step == GalaxyKeyStep.CARD && !app.widgets.probe();
             String detail = switch (step) {
-                case CARD -> missingOfficialApp ? "安装并登录银河 App 后可添加小组件。" : "先添加银河官方中号小组件。";
-                case AUTHORIZATION -> "核对卡片车辆后授权。";
-                case KEY -> "检测已连接的钥匙，确认同车后绑定。";
+                case CARD -> missingOfficialApp
+                        ? "首次连接引导（1/3）：安装并登录银河 App 后可添加小组件。\n② 允许车控授权  ③ 绑定蓝牙钥匙"
+                        : "首次连接引导（1/3）：先添加银河官方中号小组件。\n② 允许车控授权  ③ 绑定蓝牙钥匙";
+                case AUTHORIZATION -> "首次连接引导（2/3）：① 官卡已就绪 ✓\n当前：核对卡片车辆并开启允许车控\n③ 绑定蓝牙钥匙";
+                case KEY -> "首次连接引导（3/3）：① 官卡 ✓  ② 授权 ✓\n当前：请确保银河 App 已连上车辆蓝牙钥匙，点下方按钮完成绑定";
                 case READY -> !proximity.hasEnabledAction() ? "开启要使用的自动动作后即可启用监测。"
                         : "监测已暂停".equals(proximity.status()) ? "" : proximity.status();
                 case MONITORING -> proximity.monitoringSummary();
@@ -1848,8 +1850,12 @@ public final class MainActivity extends Activity {
             confirmGalaxyKeyBinding(review, candidate.peer());
             return;
         }
-        AlertDialog.Builder help = dialogs.builder().setTitle("暂无法绑定钥匙")
-                .setMessage(candidate.state().detail)
+        String guide = candidate.state().detail
+                + (candidate.state().canOpenGalaxy()
+                ? "\n\n首次连接建议：\n1. 点「打开银河 App」靠近车辆等待钥匙显示已连接；\n2. 返回本页面后会自动复检并完成身份绑定。"
+                : "");
+        AlertDialog.Builder help = dialogs.builder().setTitle("首次连接引导 · 暂无法绑定钥匙")
+                .setMessage(guide)
                 .setNegativeButton("返回", null)
                 .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
         if (candidate.state().canOpenGalaxy()) {

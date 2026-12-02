@@ -464,24 +464,55 @@ final class ActionRouter {
         }
         if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
         if (check.notice() != null) return dispatchGalaxyKeyNotification(selected, direction, check.notice());
+        lastNotificationLockPostedAt = -1L;
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
+    }
+
+    private long lastNotificationLockPostedAt = -1L;
+
+    long consumeLastNotificationLockPostedAt() {
+        long postedAt = lastNotificationLockPostedAt;
+        lastNotificationLockPostedAt = -1L;
+        return postedAt;
+    }
+
+    DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected) {
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, ControlDirection.LOCK);
+        if (!check.ready()) return new DispatchResult("blocked", check.reason());
+        BrandAdapter.Target target = check.widget();
+        if (target != null && target.direction() != ControlDirection.LOCK) {
+            return new DispatchResult("satisfied", "卡片当前已锁");
+        }
+        if (check.notice() != null) {
+            return dispatchGalaxyKeyNotification(selected, ControlDirection.LOCK, check.notice());
+        }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
     }
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
                                                          GalaxyKeyNotifications.Button button) {
+        long postedAt = app.galaxyKeyNotifications.postedAt();
+        boolean usedBroadcastFallback = false;
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
+            if (direction == ControlDirection.LOCK && GalaxyKeyBridge.sendLockFallbackBroadcast(app)) {
+                usedBroadcastFallback = true;
+            } else {
+                return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
+            }
         } catch (RuntimeException unavailable) {
             return new DispatchResult("unknown", "官方通知交付结果未知，请核对实车");
         }
+        lastNotificationLockPostedAt = direction == ControlDirection.LOCK ? postedAt : -1L;
         Dispatch dispatch = new Dispatch(selected.cardId(), CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
         observeControl(dispatch, CarAction.LOCK.id, true, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
         String action = direction == ControlDirection.UNLOCK ? "解锁" : "上锁";
-        return new DispatchResult("dispatched", "已通过官方通知派发" + action + "，请核对实车锁态");
+        return new DispatchResult("dispatched",
+                usedBroadcastFallback ? "已通过官方通知广播兜底" + action + "，请核对实车锁态"
+                        : "已通过官方通知派发" + action + "，请核对实车锁态");
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {

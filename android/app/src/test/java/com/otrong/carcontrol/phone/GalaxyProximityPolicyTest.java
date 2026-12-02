@@ -5,7 +5,9 @@ import org.junit.Test;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 public final class GalaxyProximityPolicyTest {
     @Test public void signalBandUsesThePolicyAndClearsWithOldSamples() {
@@ -113,6 +115,19 @@ public final class GalaxyProximityPolicyTest {
         assertNull(lock.pending(12_000));
         samples(lock, -90, 13_000, 14_000, 15_000, 16_000, 17_000, 18_000, 19_000);
         assertNull(lock.pending(19_000));
+    }
+
+    @Test public void relockRecoveryAllowsOneExtraUnlockOnlyWithConfirmedLock() {
+        GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
+        samples(policy, -70, 0, 500, 1_000, 2_000, 3_000, 4_000);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, policy.visit());
+        assertFalse(policy.tryRelockRecovery(false, 4_500));
+        assertTrue(policy.tryRelockRecovery(true, 4_500));
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, policy.visit());
+        samples(policy, -68, 5_000, 5_500, 6_000);
+        assertEquals(ControlDirection.UNLOCK, policy.pending(6_000).direction());
+        policy.consume();
+        assertFalse(policy.tryRelockRecovery(true, 10_000));
     }
 
     private static void samples(GalaxyProximityPolicy policy, int rssi, long... times) {
