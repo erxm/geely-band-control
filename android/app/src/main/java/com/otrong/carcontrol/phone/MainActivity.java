@@ -395,7 +395,7 @@ public final class MainActivity extends Activity {
         brandBounds.setMarginStart(dp(6));
         vehicleHeader.addView(homeBrand, brandBounds);
 
-        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true));
+        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
         add(screen, vehicleHeader, 0);
 
         widgetContainer = new FrameLayout(this);
@@ -629,6 +629,7 @@ public final class MainActivity extends Activity {
             item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
             ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
                     () -> chooseHomeFeaturePosition(feature));
+            themeStyles.bind(handle, (view, palette) -> applyButtonBackground(view, palette, false));
             handle.setFocusable(true);
             homeFeatureSettings.bindHandle(item, handle);
             add(homeFeatureSettings, item, 0);
@@ -1683,6 +1684,10 @@ public final class MainActivity extends Activity {
                 new int[]{foreground(MUTED, palette), foreground(INK, palette), foreground(MUTED, palette)})));
         add(card, signal, 3);
 
+        LinearLayout profiles = column();
+        addSettingsRow(profiles, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
+        add(card, profiles, 0);
+
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setSingleLine(true);
@@ -1700,7 +1705,6 @@ public final class MainActivity extends Activity {
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
-        addSettingsRow(switches, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
         Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
@@ -1767,6 +1771,7 @@ public final class MainActivity extends Activity {
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
+            profiles.setVisibility(step == GalaxyKeyStep.UNSUPPORTED ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -2283,6 +2288,10 @@ public final class MainActivity extends Activity {
     }
 
     private ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {
+        return addHeaderIcon(row, icon, label, clicked, false);
+    }
+
+    private ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked, boolean overPhoto) {
         ImageButton button = new ImageButton(this);
         button.setContentDescription(label);
         button.setTooltipText(label);
@@ -2292,7 +2301,8 @@ public final class MainActivity extends Activity {
         button.setStateListAnimator(null);
         button.setElevation(0f);
         themeStyles.bind(button, (view, palette) -> {
-            ((ImageButton) view).setImageTintList(ColorStateList.valueOf(palette == null ? INK : 0xfff3f8fc));
+            int tint = overPhoto && palette != null ? 0xfff3f8fc : foreground(INK, palette);
+            ((ImageButton) view).setImageTintList(ColorStateList.valueOf(tint));
             applyButtonBackground(view, palette, true);
         });
         button.setOnClickListener(view -> clicked.run());
