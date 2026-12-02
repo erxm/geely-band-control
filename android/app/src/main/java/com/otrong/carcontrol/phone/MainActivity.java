@@ -508,7 +508,6 @@ public final class MainActivity extends Activity {
         hapticsRow.addView(hapticsToggle);
         hapticsRow.setOnClickListener(view -> hapticsToggle.toggle());
         add(bandPanel, hapticsRow, 8);
-        add(bandPanel, text("仅在搭配小米手环或手表端「腕上车控」时需要启动通信。", 13, MUTED, false), 8);
         addHomeFeature(HomeFeature.WEARABLE, bandPanel);
 
         LinearLayout logs = panel();
