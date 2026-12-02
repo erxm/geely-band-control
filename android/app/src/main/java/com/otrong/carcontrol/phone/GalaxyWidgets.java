@@ -622,14 +622,26 @@ class GalaxyWidgets implements BrandAdapter {
         return null;
     }
 
-    record PhoneLockCheck(Target target, String reason, boolean needsRefresh) {
-        PhoneLockCheck(Target target, String reason) { this(target, reason, false); }
+    record PhoneLockCheck(Target target, String reason, boolean needsRefresh, long observedAtWallMs, long revision) {
+        PhoneLockCheck(Target target, String reason) { this(target, reason, false, 0L, -1L); }
+        PhoneLockCheck(Target target, String reason, boolean needsRefresh) { this(target, reason, needsRefresh, 0L, -1L); }
+    }
+
+    long primaryRevision() {
+        Card card = primary();
+        return card == null ? -1L : card.view.revision;
     }
 
     String galaxyKeyCardSignature() {
-        if (config != BrandConfig.GALAXY) return "";
+        return galaxyKeyCardSignature(providerIdentity());
+    }
+
+    String galaxyKeyCardSignature(String identity) {
+        if (config != BrandConfig.GALAXY || identity == null) return "";
+        Card card = primary();
+        if (card == null) return "";
         CarImage.Packaged image = carImage();
-        return image == null ? "" : providerVersion() + ":" + image.hash();
+        return image == null || card.carImageRevision != card.view.revision ? "" : identity + ":" + image.hash();
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
@@ -658,7 +670,11 @@ class GalaxyWidgets implements BrandAdapter {
                 || !button.slot().equals(target.slot()) || !button.fingerprint().equals(target.fingerprint())) {
             return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
         }
-        return new PhoneLockCheck(target, "");
+        long refreshWallMs = card.refreshCompletedAt > 0
+                ? now - Math.max(0L, SystemClock.elapsedRealtime() - card.refreshCompletedAt)
+                : 0L;
+        long observedAtWallMs = Math.max(card.latest.updatedAt(), refreshWallMs);
+        return new PhoneLockCheck(target, "", false, observedAtWallMs, card.view.revision);
     }
 
     private boolean hasFreshGalaxyLockReading(Card card, long now) {
@@ -830,10 +846,15 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private String providerVersion() {
+        String identity = providerIdentity();
+        return identity == null ? null
+                : identity + ":" + (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+    }
+
+    String providerIdentity() {
         try {
             var info = context.getPackageManager().getPackageInfo(packageName, 0);
-            return info.getLongVersionCode() + ":" + info.lastUpdateTime + ":"
-                    + (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+            return info.getLongVersionCode() + ":" + info.lastUpdateTime;
         } catch (PackageManager.NameNotFoundException uninstalled) {
             return null;
         }

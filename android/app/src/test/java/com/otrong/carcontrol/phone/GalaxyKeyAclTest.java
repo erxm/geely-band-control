@@ -1,7 +1,10 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
+
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -29,15 +32,26 @@ public final class GalaxyKeyAclTest {
     @Test public void aFreshGattReconnectionRecoversAMissedAclEvent() {
         GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
         acl.observe("bound", false, 1_000);
-        assertFalse(acl.observeGatt(GalaxyKeyAcl.GattState.PRESENT, 2_000));
-        assertFalse(acl.observeGatt(GalaxyKeyAcl.GattState.ABSENT, 3_000));
-        assertFalse(acl.observeGatt(GalaxyKeyAcl.GattState.UNKNOWN, 4_000));
-        assertFalse(acl.observeGatt(GalaxyKeyAcl.GattState.PRESENT, 5_000));
+        assertEquals(GattState.UNKNOWN, acl.observeGatt(GattState.PRESENT, 2_000));
+        assertEquals(GattState.ABSENT, acl.observeGatt(GattState.ABSENT, 3_000));
+        assertEquals(GattState.UNKNOWN, acl.observeGatt(GattState.UNKNOWN, 4_000));
+        assertEquals(GattState.UNKNOWN, acl.observeGatt(GattState.PRESENT, 5_000));
         assertTrue(acl.disconnected());
-        assertFalse(acl.observeGatt(GalaxyKeyAcl.GattState.ABSENT, 6_000));
-        assertTrue(acl.observeGatt(GalaxyKeyAcl.GattState.PRESENT, 7_000));
+        assertEquals(GattState.ABSENT, acl.observeGatt(GattState.ABSENT, 6_000));
+        assertEquals(GattState.PRESENT, acl.observeGatt(GattState.PRESENT, 7_000));
         assertTrue(acl.recentlyConnected(7_100));
         assertFalse(acl.disconnected());
+    }
+
+    @Test public void pollingReportsBoundPresenceWithoutRenewingTheAclGracePeriod() {
+        GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
+        assertEquals(GattState.PRESENT, acl.observeGatt(GattState.PRESENT, 1_000));
+        assertFalse(acl.recentlyConnected(1_000));
+        acl.observe("bound", true, 2_000);
+        assertEquals(GattState.UNKNOWN, acl.observeGatt(GattState.ABSENT, 2_500));
+        assertEquals(GattState.PRESENT, acl.observeGatt(GattState.PRESENT, 14_000));
+        assertEquals(GattState.ABSENT, acl.observeGatt(GattState.ABSENT, 14_001));
+        assertFalse(acl.recentlyConnected(14_001));
     }
 
     @Test public void onlyBoundAddressCanSupplyRecentLinkEvidence() {

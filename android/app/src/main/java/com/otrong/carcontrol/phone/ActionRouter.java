@@ -86,6 +86,7 @@ final class ActionRouter {
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
     private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
     private final List<DispatchHistoryEntry> dispatchHistory = new ArrayList<>();
+    private long nonProximityDispatchSeq;
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -464,18 +465,58 @@ final class ActionRouter {
         }
         if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
         if (check.notice() != null) return dispatchGalaxyKeyNotification(selected, direction, check.notice());
+        lastNotificationLockPostedAt = -1L;
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
+    }
+
+    private long lastNotificationLockPostedAt = -1L;
+
+    long consumeLastNotificationLockPostedAt() {
+        long postedAt = lastNotificationLockPostedAt;
+        lastNotificationLockPostedAt = -1L;
+        return postedAt;
+    }
+
+    DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected, BooleanSupplier stillInRange) {
+        GalaxyProximity proximity = app.loadedCarKey();
+        if (proximity != null && proximity.cardSignatureState(selected) == GalaxyProximity.SignatureState.LOADING) {
+            return new DispatchResult("waiting", "官方卡片加载中，等待恢复车况");
+        }
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, ControlDirection.LOCK);
+        if (check.needsRefresh()) return new DispatchResult("waiting", check.reason());
+        if (!check.ready()) return new DispatchResult("blocked", check.reason());
+        BrandAdapter.Target target = check.widget();
+        if (target != null && target.direction() != ControlDirection.LOCK) {
+            return new DispatchResult("satisfied", "卡片当前已锁");
+        }
+        if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "补锁期限或蓝牙距离证据已失效");
+        if (check.notice() != null) {
+            return dispatchGalaxyKeyNotification(selected, ControlDirection.LOCK, check.notice());
+        }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
     }
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
                                                          GalaxyKeyNotifications.Button button) {
+        long postedAt = app.galaxyKeyNotifications.postedAt();
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
+            GalaxyKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
+            if (refreshed != null && refreshed != button) {
+                postedAt = app.galaxyKeyNotifications.postedAt();
+                try {
+                    if (!refreshed.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
+                } catch (PendingIntent.CanceledException | RuntimeException retryFailed) {
+                    return new DispatchResult("blocked", "官方通知按钮已失效，请核对官方钥匙通知");
+                }
+            } else {
+                return new DispatchResult("blocked", "官方通知按钮已失效，等待下一次有效接近或离开");
+            }
         } catch (RuntimeException unavailable) {
             return new DispatchResult("unknown", "官方通知交付结果未知，请核对实车");
         }
+        lastNotificationLockPostedAt = direction == ControlDirection.LOCK ? postedAt : -1L;
         Dispatch dispatch = new Dispatch(selected.cardId(), CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
         observeControl(dispatch, CarAction.LOCK.id, true, true);
         confirmations.clearWearable();
@@ -491,9 +532,14 @@ final class ActionRouter {
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
+        if (!"PROXIMITY".equals(entry)) nonProximityDispatchSeq++;
         dispatchHistory.add(new DispatchHistoryEntry(System.currentTimeMillis(), entry, action, state,
                 note == null ? "" : note));
         if (dispatchHistory.size() > 20) dispatchHistory.remove(0);
+    }
+
+    long nonProximityDispatchSeq() {
+        return nonProximityDispatchSeq;
     }
 
     List<DispatchHistoryEntry> recentDispatches() {

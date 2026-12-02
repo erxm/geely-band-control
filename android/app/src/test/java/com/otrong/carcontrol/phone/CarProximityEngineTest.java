@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
+
 import org.junit.Test;
 
 import java.time.LocalDateTime;
@@ -80,5 +82,151 @@ public final class CarProximityEngineTest {
         assertEquals(GalaxyProximityPolicy.Visit.WAITING, engine.activePolicy(ControlDirection.LOCK).visit());
         assertFalse(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -62, 24_900, 25_100, "ble_scan"),
                 true, true, () -> profile));
+    }
+
+    @Test public void abandonedFarWakeReleasesOnNextFarConfirmationEvenWhenAclConnectsEarly() {
+        CarProximityEngine engine = new CarProximityEngine();
+        GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        engine.syncSettings(1, 1_000);
+        // First visit: far beacon triggers official wake, never connects or enters near.
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, 2_000, 2_000, "ble_scan"),
+                true, true, () -> profile));
+        engine.markOfficialWakeChosen(2_000L);
+        assertTrue(engine.unlockPathChosenThisApproach());
+
+        // 62s silence, then second arrival: far beacon at 64s, early ACL connect at 66s, 8s far confirmation -> AWAY.
+        long base = 64_000;
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, base, base, "ble_scan"),
+                true, true, () -> profile));
+        for (long at = base + 1_000; at <= base + 9_000; at += 1_000) {
+            if (at == base + 2_000) engine.setAclConnected(true, at);
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertFalse(engine.unlockPathChosenThisApproach());
+
+        // Approaching now generates UNLOCK normally.
+        for (long at = base + 10_000; at <= base + 13_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -68, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(base + 13_000).direction());
+    }
+
+    @Test public void unbrokenAclConnectionKeepsOfficialWakeLockedAcrossSilence() {
+        CarProximityEngine engine = new CarProximityEngine();
+        GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        engine.syncSettings(1, 1_000);
+        // Wake in far field, then connect ACL and stay connected across 62s silence.
+        assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, 2_000, 2_000, "ble_scan"),
+                true, true, () -> profile));
+        engine.markOfficialWakeChosen(2_000L);
+        engine.setAclConnected(true, 2_500);
+
+        long base = 64_000;
+        for (long at = base; at <= base + 9_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -92, at, at, "CONNECTION"),
+                    true, true, () -> profile));
+        }
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        // Must still hold OFFICIAL_WAKE because the link never disconnected.
+        assertTrue(engine.officialWakeChosen());
+        assertTrue(engine.unlockPathChosenThisApproach());
+    }
+
+    @Test public void gattOnlyConnectionKeepsOfficialWakeAcrossMissingSamples() {
+        CarProximityEngine engine = farWake();
+        GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
+        for (long at = 15_000; at <= 70_000; at += 5_000) {
+            engine.observeBoundLink(acl.observeGatt(GattState.PRESENT, at), at);
+        }
+        engine.observeBoundLink(acl.observeGatt(GattState.UNKNOWN, 71_000), 71_000);
+        samples(engine, -92, 72_000, 80_000);
+        samples(engine, -68, 81_000, 85_000);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertTrue(engine.officialWakeChosen());
+    }
+
+    @Test public void reconnectBeforeFirstReturningSampleStillRequiresFreshFarDwell() {
+        CarProximityEngine engine = farWake();
+        engine.setAclConnected(true, 11_000);
+        engine.setAclConnected(false, 12_000);
+        engine.resetRanging(12_000);
+        engine.setAclConnected(true, 71_500);
+        samples(engine, -92, 72_000, 79_000);
+        assertTrue(engine.officialWakeChosen());
+        samples(engine, -92, 80_000, 80_000);
+        assertFalse(engine.unlockPathChosenThisApproach());
+        samples(engine, -68, 81_000, 85_000);
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(85_000).direction());
+    }
+
+    @Test public void briefDisconnectAtTheEndOfLongRadioSilenceKeepsOfficialWake() {
+        CarProximityEngine engine = farWake();
+        engine.setAclConnected(true, 11_000);
+        engine.setAclConnected(false, 70_000);
+        engine.resetRanging(70_000);
+        engine.setAclConnected(true, 71_500);
+        samples(engine, -92, 72_000, 80_000);
+        assertTrue(engine.officialWakeChosen());
+    }
+
+    @Test public void firstConnectionAfterAnUnansweredWakeCanPrecedeTheReturningBeacon() {
+        CarProximityEngine engine = farWake();
+        engine.setAclConnected(true, 71_500);
+        samples(engine, -92, 72_000, 80_000);
+        assertFalse(engine.unlockPathChosenThisApproach());
+    }
+
+    @Test public void delayedRangeSampleCanDisproveSilenceObservedByTheLinkPoll() {
+        CarProximityEngine engine = farWake();
+        engine.observeBoundLink(GattState.ABSENT, 12_000);
+        engine.observeBoundLink(GattState.ABSENT, 40_000);
+        var profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -92, 39_500, 40_500, "ble_scan"),
+                true, true, () -> profile));
+        samples(engine, -92, 40_500, 47_500);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertTrue(engine.officialWakeChosen());
+    }
+
+    @Test public void firstBeaconAfterSleepChecksTheLiveLinkBeforeAbandoningTheWake() {
+        CarProximityEngine engine = farWake();
+        assertFalse(engine.wakeMayBeAbandoned(39_999));
+        assertTrue(engine.wakeMayBeAbandoned(72_000));
+        engine.observeBoundLink(GattState.PRESENT, 72_000);
+        assertFalse(engine.wakeMayBeAbandoned(72_000));
+        samples(engine, -92, 72_000, 80_000);
+        assertTrue(engine.officialWakeChosen());
+    }
+
+    @Test public void confirmedOfflinePollsRearmEvenIfTheNextOnlinePollArrivesBeforeRanging() {
+        CarProximityEngine engine = farWake();
+        engine.observeBoundLink(GattState.PRESENT, 11_000);
+        for (long at = 15_000; at <= 70_000; at += 5_000) {
+            engine.observeBoundLink(GattState.ABSENT, at);
+        }
+        engine.observeBoundLink(GattState.PRESENT, 71_500);
+        assertTrue(engine.officialWakeChosen());
+        samples(engine, -92, 72_000, 80_000);
+        assertFalse(engine.unlockPathChosenThisApproach());
+    }
+
+    private static CarProximityEngine farWake() {
+        CarProximityEngine engine = new CarProximityEngine();
+        engine.syncSettings(1, 1_000);
+        samples(engine, -92, 2_000, 2_000);
+        engine.markOfficialWakeChosen(2_000);
+        samples(engine, -92, 3_000, 10_000);
+        return engine;
+    }
+
+    private static void samples(CarProximityEngine engine, int dbm, long from, long through) {
+        var profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        for (long at = from; at <= through; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("bound", dbm, at, at, "ble_scan"),
+                    true, true, () -> profile));
+        }
     }
 }

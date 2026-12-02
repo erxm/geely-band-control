@@ -39,7 +39,11 @@ final class GalaxyKeyNotifications {
         }
     }
 
-    record KeyNotice(Button unlock, Button lock, boolean ready, String deviceAddress, long postedAt) {
+    record KeyNotice(Button unlock, Button lock, boolean ready, String deviceAddress, long postedAt, Boolean lockState) {
+        KeyNotice(Button unlock, Button lock, boolean ready, String deviceAddress, long postedAt) {
+            this(unlock, lock, ready, deviceAddress, postedAt, null);
+        }
+
         boolean identifies(String address, long now) {
             return ready && !deviceAddress.isEmpty() && deviceAddress.equalsIgnoreCase(address)
                     && postedAt > 0 && now >= postedAt && now - postedAt <= 30_000L;
@@ -100,7 +104,8 @@ final class GalaxyKeyNotifications {
             Object device = notification.extras == null ? null : notification.extras.getParcelable(BluetoothDevice.EXTRA_DEVICE);
             notices.put(posted.getKey(), new KeyNotice(fields.choose(ControlDirection.UNLOCK, actions),
                     fields.choose(ControlDirection.LOCK, actions), ready,
-                    device instanceof BluetoothDevice peer ? peer.getAddress() : "", posted.getPostTime()));
+                    device instanceof BluetoothDevice peer ? peer.getAddress() : "",
+                    posted.getPostTime(), fields.lockState));
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
             // A missing, replaced or incompatible official app cannot supply a control.
         }
@@ -145,6 +150,16 @@ final class GalaxyKeyNotifications {
         return notice == null ? null : notice.button(direction);
     }
 
+    long postedAt() {
+        KeyNotice notice = singleNotice();
+        return notice == null ? 0L : notice.postedAt();
+    }
+
+    Boolean explicitLockState() {
+        KeyNotice notice = singleNotice();
+        return notice == null ? null : notice.lockState();
+    }
+
     private KeyNotice singleNotice() {
         return notices.size() == 1 ? notices.values().iterator().next() : null;
     }
@@ -173,6 +188,7 @@ final class GalaxyKeyNotifications {
         boolean keyNotice;
         boolean ready;
         boolean disconnected;
+        Boolean lockState;
 
         boolean recognized() { return keyNotice && (ready || disconnected); }
 
@@ -182,6 +198,18 @@ final class GalaxyKeyNotifications {
             keyNotice |= text.contains("蓝牙钥匙") || text.contains("手机钥匙");
             ready |= readyText(text);
             disconnected |= text.contains("未连接") || text.contains("已断开") || text.contains("连接中");
+            Boolean parsedLock = parseLockState(text);
+            if (parsedLock != null) lockState = parsedLock;
+        }
+
+        static Boolean parseLockState(String text) {
+            if (text.contains("已上锁") || text.contains("已闭锁") || text.contains("已锁定") || "已锁".equals(text)) {
+                return Boolean.TRUE;
+            }
+            if (text.contains("已解锁") || text.contains("未上锁")) {
+                return Boolean.FALSE;
+            }
+            return null;
         }
 
         void visit(View view) {

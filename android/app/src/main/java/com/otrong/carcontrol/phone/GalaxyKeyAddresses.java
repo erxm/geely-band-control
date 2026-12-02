@@ -2,6 +2,8 @@ package com.otrong.carcontrol.phone;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -14,14 +16,17 @@ final class GalaxyKeyAddresses {
     GalaxyKeyAddresses(String active, String saved) {
         List<String> addresses = new ArrayList<>(LIMIT);
         add(addresses, active);
-        for (String address : saved.split(",")) {
-            if (addresses.size() == LIMIT) break;
-            add(addresses, address);
+        if (saved != null) {
+            for (String address : saved.split(",")) {
+                if (addresses.size() == LIMIT) break;
+                add(addresses, address);
+            }
         }
         confirmed = List.copyOf(addresses);
     }
 
     private static void add(List<String> addresses, String address) {
+        if (address == null) return;
         String normalized = address.toUpperCase(Locale.ROOT);
         if (ADDRESS.matcher(normalized).matches() && !addresses.contains(normalized)) addresses.add(normalized);
     }
