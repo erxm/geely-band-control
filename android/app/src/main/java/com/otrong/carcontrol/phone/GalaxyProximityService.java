@@ -28,6 +28,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
+import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
 import com.otrong.carcontrol.phone.GalaxyProximity.ScanState;
 
 import java.time.Duration;
@@ -185,7 +186,7 @@ public final class GalaxyProximityService extends Service {
         stopRanging();
         if (selected != null && (selected.cardId() != target.cardId()
                 || !selected.cardSignature().equals(target.cardSignature()))) {
-            engine.clearUnlockPath();
+            engine.reset();
         }
         lastVehicleScanResult = null;
         lastVehicleActivityAtMs = 0L;
@@ -199,14 +200,12 @@ public final class GalaxyProximityService extends Service {
         cachedSignatureState = GalaxyProximity.SignatureState.LOADING;
         GalaxyKeyBridge.unbindKeepAlive(this);
         engine.resetRanging(SystemClock.elapsedRealtime());
-        engine.setAclConnected(false);
         selected = target;
         keyAcl = new GalaxyKeyAcl(target.address());
         connectedRssi = new GalaxyConnectedRssi(this, main, target.address(), (rssi, at) -> {
             if (selected != target || proximity.binding() != target || !proximity.current(session)) return;
             if (keyAcl.disconnected() && connectedRssi.recoveredOriginalBond()) {
                 keyAcl.observe(target.address(), true, at);
-                engine.setAclConnected(true);
             }
             if (allowsConnectedRssi()) recordSample(SampleSource.CONNECTION, rssi, at);
         });
@@ -346,11 +345,12 @@ public final class GalaxyProximityService extends Service {
         boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
         if (!connected && !BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction())) return;
         try {
-            if (!keyAcl.observe(device.getAddress(), connected, SystemClock.elapsedRealtime())) return;
-            engine.setAclConnected(connected);
+            long now = SystemClock.elapsedRealtime();
+            if (!keyAcl.observe(device.getAddress(), connected, now)) return;
+            engine.setAclConnected(connected, now);
             if (!connected) {
                 connectedRssi.stop();
-                engine.resetRanging(SystemClock.elapsedRealtime());
+                engine.resetRanging(now);
                 sampleSource = null;
                 lastConnectedSampleAtMs = 0L;
             }
@@ -534,8 +534,16 @@ public final class GalaxyProximityService extends Service {
         long now = SystemClock.elapsedRealtime();
         var sample = new CarTransport.Sample(selected.address(), rssi, at, now, source.name());
         if (!engine.acceptsSample(sample)) return;
-        if (source == SampleSource.BROADCAST) lastAcceptedBroadcastAtMs = at;
-        else lastConnectedSampleAtMs = at;
+        if (source == SampleSource.BROADCAST) {
+            lastAcceptedBroadcastAtMs = at;
+            // After sleep the first beacon can arrive before the next connection-list poll.
+            if (engine.wakeMayBeAbandoned(at) && hasLiveKeyLink()) {
+                engine.observeBoundLink(GattState.PRESENT, at);
+            }
+        } else {
+            lastConnectedSampleAtMs = at;
+            engine.observeBoundLink(GattState.PRESENT, at);
+        }
         if (source == SampleSource.BROADCAST && sampleSource == SampleSource.CONNECTION && sampleFresh(now)
                 && connectedRssi.connected() && allowsConnectedRssi()) return;
         boolean firstSample = !sampleFresh(now);
@@ -736,11 +744,11 @@ public final class GalaxyProximityService extends Service {
                 selectRangingTarget(proximity.binding());
                 syncSettings();
             }
-            if (!connectedRssi.checkingOriginalBond() && keyAcl.observeGatt(check.boundLink(), lastEvaluatedAt)) {
-                engine.setAclConnected(true);
+            if (!connectedRssi.checkingOriginalBond()) {
+                engine.observeBoundLink(keyAcl.observeGatt(check.boundLink(), lastEvaluatedAt), lastEvaluatedAt);
             }
             if (connectedRssi.checkingOriginalBond() && check.candidateForBondCheck().isEmpty()
-                    && check.boundLink() != GalaxyKeyAcl.GattState.PRESENT) connectedRssi.stop();
+                    && check.boundLink() != GattState.PRESENT) connectedRssi.stop();
             connectedRssi.observeRotationCandidate(check.candidateForBondCheck());
             waitingLink = check.detail();
             nextWaitingLinkCheckAt = lastEvaluatedAt + (check.checkingName() ? GalaxyProximity.NAME_RECHECK_MS : 5_000L);

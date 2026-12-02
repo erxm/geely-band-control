@@ -19,13 +19,19 @@ final class GalaxyKeyAcl {
         return true;
     }
 
-    /** A cached online entry just after disconnection is insufficient. Wait for a new GATT edge. */
-    boolean observeGatt(GattState state, long now) {
-        if (!disconnected) return false;
-        if (state == GattState.ABSENT) observedAbsent = true;
-        if (state == GattState.UNKNOWN) observedAbsent = false;
-        if (state != GattState.PRESENT || !observedAbsent) return false;
-        return observe(address, true, now);
+    /** Returns the bound-link evidence this snapshot can contribute to the current visit. */
+    GattState observeGatt(GattState state, long now) {
+        if (disconnected) {
+            if (state != GattState.PRESENT) {
+                observedAbsent = state == GattState.ABSENT;
+                return state;
+            }
+            // A cached online entry just after an explicit disconnect cannot restore the link.
+            if (!observedAbsent) return GattState.UNKNOWN;
+            observe(address, true, now);
+        }
+        if (state == GattState.ABSENT && recentlyConnected(now)) return GattState.UNKNOWN;
+        return state;
     }
 
     boolean recentlyConnected(long now) {

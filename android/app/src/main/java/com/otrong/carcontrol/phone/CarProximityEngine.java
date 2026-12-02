@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
+
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,12 +33,12 @@ final class CarProximityEngine {
     private enum UnlockPath { NONE, OFFICIAL_WAKE, REGULAR_UNLOCK }
 
     private String waitingReason = "";
-    private boolean aclConnected;
+    private GattState boundLink = GattState.UNKNOWN;
     private UnlockPath unlockPath = UnlockPath.NONE;
     private boolean unlockPathReachedNear;
-    private boolean abandonedWakeAwaitingFar;
-    private boolean wakeDisconnectedBeforeFar;
-    private long unlockPathSampleAtMs = -1L;
+    private long wakeRearmAfterMs = -1L;
+    // Starts at wake acceptance and advances on range samples or loss of the bound link.
+    private long lastWakeActivityAtMs = -1L;
     private boolean departureFarRun;
 
     CarProximityEngine() {
@@ -109,18 +111,16 @@ final class CarProximityEngine {
     void markOfficialWakeChosen(long nowElapsedMs) {
         unlockPath = UnlockPath.OFFICIAL_WAKE;
         unlockPathReachedNear = sampleFresh(nowElapsedMs) && unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR;
-        abandonedWakeAwaitingFar = false;
-        wakeDisconnectedBeforeFar = !aclConnected;
-        unlockPathSampleAtMs = nowElapsedMs;
+        wakeRearmAfterMs = -1L;
+        lastWakeActivityAtMs = nowElapsedMs;
         recordTransition("WAKE", "CHOSEN", "official_wake_accepted");
     }
 
-    void clearUnlockPath() {
+    private void clearUnlockPath() {
         unlockPath = UnlockPath.NONE;
         unlockPathReachedNear = false;
-        abandonedWakeAwaitingFar = false;
-        wakeDisconnectedBeforeFar = false;
-        unlockPathSampleAtMs = -1L;
+        wakeRearmAfterMs = -1L;
+        lastWakeActivityAtMs = -1L;
     }
 
     boolean officialWakeChosen() {
@@ -157,17 +157,26 @@ final class CarProximityEngine {
         return false;
     }
 
-    void setAclConnected(boolean connected) {
-        if (!connected) {
-            wakeDisconnectedBeforeFar = true;
-        } else if (!abandonedWakeAwaitingFar) {
-            // An unbroken link keeps the original wake active; only prior disconnect/silence can abandon it.
-            wakeDisconnectedBeforeFar = false;
+    void setAclConnected(boolean connected, long at) {
+        // A connection event timestamps the end of the wait, even before the next range sample.
+        if (connected) observeWakeSilence(at);
+        observeBoundLink(connected ? GattState.PRESENT : GattState.ABSENT, at);
+    }
+
+    void observeBoundLink(GattState state, long at) {
+        if (state == GattState.UNKNOWN) return;
+        if (state == GattState.ABSENT) {
+            if (boundLink == GattState.PRESENT && officialWakeChosen()) {
+                // Radio silence while the link was up does not count towards an abandoned wake.
+                lastWakeActivityAtMs = Math.max(lastWakeActivityAtMs, at);
+            } else {
+                observeWakeSilence(at);
+            }
         }
-        if (this.aclConnected != connected) {
-            recordTransition("ACL_" + this.aclConnected, "ACL_" + connected, "acl_state_changed");
+        if (state != boundLink) {
+            recordTransition("LINK_" + boundLink, "LINK_" + state, "bound_link_changed");
+            boundLink = state;
         }
-        this.aclConnected = connected;
     }
 
     long revision() {
@@ -226,19 +235,25 @@ final class CarProximityEngine {
         return true;
     }
 
+    boolean wakeMayBeAbandoned(long at) {
+        return officialWakeChosen() && !unlockPathReachedNear && boundLink != GattState.PRESENT
+                && wakeRearmAfterMs < 0L && at - lastWakeActivityAtMs >= ABANDONED_WAKE_SILENCE_MS;
+    }
+
+    private void observeWakeSilence(long at) {
+        if (wakeMayBeAbandoned(at)) wakeRearmAfterMs = lastWakeActivityAtMs + ABANDONED_WAKE_SILENCE_MS;
+    }
+
     private void observeUnlockPath(long at, GalaxyProximityPolicy.Visit previousVisit) {
         if (unlockPath == UnlockPath.NONE) return;
-        boolean hasSampleBefore = unlockPathSampleAtMs >= 0L;
-        if (unlockPath == UnlockPath.OFFICIAL_WAKE && !unlockPathReachedNear
-                && wakeDisconnectedBeforeFar
-                && hasSampleBefore && at - unlockPathSampleAtMs >= ABANDONED_WAKE_SILENCE_MS) {
-            abandonedWakeAwaitingFar = true;
-        }
-        unlockPathSampleAtMs = Math.max(unlockPathSampleAtMs, at);
+        // A sample received after a link check can have been taken before the silence threshold.
+        if (at < wakeRearmAfterMs) wakeRearmAfterMs = -1L;
+        observeWakeSilence(at);
+        lastWakeActivityAtMs = Math.max(lastWakeActivityAtMs, at);
         GalaxyProximityPolicy.Visit visit = unlockPolicy.visit();
         if (visit == GalaxyProximityPolicy.Visit.NEAR) unlockPathReachedNear = true;
         // The first far reading may still belong to the approach that already chose a path.
-        if ((unlockPathReachedNear || abandonedWakeAwaitingFar)
+        if ((unlockPathReachedNear || wakeRearmAfterMs >= 0L)
                 && previousVisit != visit && visit == GalaxyProximityPolicy.Visit.AWAY) {
             clearUnlockPath();
         }
@@ -315,7 +330,7 @@ final class CarProximityEngine {
         resetDistanceEvidence();
         observed = null;
         clearRefreshState();
-        aclConnected = false;
+        boundLink = GattState.UNKNOWN;
         clearUnlockPath();
         departureFarRun = false;
         transitions.clear();
