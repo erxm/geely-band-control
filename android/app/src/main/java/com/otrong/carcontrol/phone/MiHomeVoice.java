@@ -111,7 +111,8 @@ final class MiHomeVoice implements VoiceAdapter {
         return match;
     }
 
-    static LynkConfirmation toggle(Command command) {
+    static LynkConfirmation toggle(String namespace, Command command) {
+        if (!BrandConfig.LYNKCO.namespace.equals(namespace)) return null;
         return switch (command) {
             case WINDOW_TOGGLE -> LynkConfirmation.WINDOW_TOGGLE;
             case LOCK_TOGGLE -> LynkConfirmation.LOCK_TOGGLE;
@@ -131,7 +132,7 @@ final class MiHomeVoice implements VoiceAdapter {
         if (match == null) return null;
         Command command = match.command();
         return new Proposal(ModuleRegistry.Voice.MI_HOME, brand.namespace, command == Command.TEST ? Kind.TEST : Kind.CONTROL,
-                action(brand.namespace, command), command.requiredDirection, toggle(command), command.label, match.field(),
+                action(brand.namespace, command), command.requiredDirection, toggle(brand.namespace, command), command.label, match.field(),
                 notice.postedAt());
     }
 }

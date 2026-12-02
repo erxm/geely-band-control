@@ -29,17 +29,18 @@ public final class MiHomeVoiceTest {
     @Test public void lynkListsSupportedCommands() {
         assertEquals(9, MiHomeVoice.commands("LYNKCO_V1").length);
         for (MiHomeVoice.Command command : MiHomeVoice.commands("LYNKCO_V1")) {
-            assertEquals(command, MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null).command());
-            assertNull(MiHomeVoice.action("LYNKCO_V1", command));
-        }
-        MiHomeVoice voice = new MiHomeVoice();
-        for (String code : new String[]{"LYNKCO_V1:FIND", "LYNKCO_V1:ENGINE", "LYNKCO_V1:SUNROOF",
-                "LYNKCO_V1:HEAT", "LYNKCO_V1:COOL"}) {
-            VoiceAdapter.Proposal proposal = voice.parse(BrandConfig.LYNKCO,
-                    new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, code, 60_000, code, null, null));
+            String code = "LYNKCO_V1:" + command.name();
+            assertEquals(command, MiHomeVoice.match("LYNKCO_V1", code, null, null).command());
+            VoiceAdapter.Proposal proposal = proposal(BrandConfig.LYNKCO, code);
             assertNotNull(proposal);
-            assertEquals(VoiceAdapter.Kind.CONTROL, proposal.kind());
-            assertNotNull(proposal.toggle());
+            assertNull(code, proposal.action());
+            if (command == TEST) {
+                assertEquals(VoiceAdapter.Kind.TEST, proposal.kind());
+                assertNull(code, proposal.toggle());
+            } else {
+                assertEquals(VoiceAdapter.Kind.CONTROL, proposal.kind());
+                assertEquals(code, LynkConfirmation.valueOf(command.name()), proposal.toggle());
+            }
         }
         for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{LOCK, UNLOCK, WINDOW_OPEN, WINDOW_VENT, MiHomeVoice.Command.WINDOW_CLOSE}) {
             assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
@@ -52,6 +53,25 @@ public final class MiHomeVoiceTest {
         assertTrue(MiHomeVoice.isSource("com.xiaomi.smarthome"));
         assertFalse(MiHomeVoice.isSource("com.xiaomi.smarthome.other"));
         assertFalse(MiHomeVoice.isSource("米家"));
+    }
+
+    @Test public void everySupportedNonLynkCommandUsesItsOwnBrandAction() {
+        for (BrandConfig brand : java.util.List.of(BrandConfig.GALAXY, BrandConfig.GEELY, BrandConfig.ZEEKR)) {
+            for (MiHomeVoice.Command command : MiHomeVoice.commands(brand.namespace)) {
+                String code = brand.namespace + ":" + command.name();
+                VoiceAdapter.Proposal proposal = proposal(brand, code);
+                assertNotNull(code, proposal);
+                assertEquals(code, command.action, proposal.action());
+                assertNull(code, proposal.toggle());
+                assertEquals(code, command == TEST ? ActionRouter.VoiceRoute.TEST
+                        : ActionRouter.VoiceRoute.LEGACY_MI_HOME_CONTROL, ActionRouter.classifyVoice(proposal, brand));
+            }
+        }
+    }
+
+    private static VoiceAdapter.Proposal proposal(BrandConfig brand, String code) {
+        return new MiHomeVoice().parse(brand,
+                new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, code, 60_000, code, null, null));
     }
 
     @Test public void recognizesExactCodesAndRejectsConflictingFields() {
@@ -94,6 +114,8 @@ public final class MiHomeVoiceTest {
                 new VoiceAdapter.Notice(MiHomeVoice.PACKAGE, "legacy", now, legacyFind, null, null),
                 (source, brand) -> true, now, 0);
         assertEquals("GALAXY_V1", accepted.proposal().namespace());
+        assertEquals(CarAction.FIND, accepted.proposal().action());
+        assertNull(accepted.proposal().toggle());
         assertNull(receive(ingress, "new-code", now + 1, now + 1, 1, FIND));
     }
 
