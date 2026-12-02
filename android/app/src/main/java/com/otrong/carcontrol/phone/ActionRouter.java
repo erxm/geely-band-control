@@ -262,7 +262,7 @@ final class ActionRouter {
     boolean hasVoiceCommand(CarAction action, BrandAdapter.Target target) {
         for (MiHomeVoice.Command command : MiHomeVoice.commands(app.brand.namespace)) {
             if (command == MiHomeVoice.Command.TEST) continue;
-            LynkConfirmation toggle = MiHomeVoice.toggle(command);
+            LynkConfirmation toggle = MiHomeVoice.toggle(app.brand.namespace, command);
             if (toggle == null ? action == MiHomeVoice.action(app.brand.namespace, command) : matchesLynkToggle(target, toggle)) {
                 return true;
             }
