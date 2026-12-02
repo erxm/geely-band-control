@@ -629,7 +629,7 @@ public final class MainActivity extends Activity {
             item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
             ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
                     () -> chooseHomeFeaturePosition(feature));
-            themeStyles.bind(handle, (view, palette) -> applyButtonBackground(view, palette, false));
+            themeStyles.bind(handle, (view, palette) -> view.setBackground(null));
             handle.setFocusable(true);
             homeFeatureSettings.bindHandle(item, handle);
             add(homeFeatureSettings, item, 0);
@@ -1771,7 +1771,7 @@ public final class MainActivity extends Activity {
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
-            profiles.setVisibility(step == GalaxyKeyStep.UNSUPPORTED ? View.GONE : View.VISIBLE);
+            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
