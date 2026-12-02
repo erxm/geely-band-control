@@ -74,7 +74,6 @@ import java.util.Locale;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -120,15 +119,12 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private record HomeFeatureRow(View view, ImageButton up, ImageButton down) {}
-
     private GarageApp app;
     private SharedPreferences homeDisplay;
     private List<HomeFeature> homeFeatureOrder;
     private LinearLayout homeFeatures;
-    private LinearLayout homeFeatureSettings;
+    private ReorderableRows homeFeatureSettings;
     private final Map<HomeFeature, View> homeFeaturePanels = new EnumMap<>(HomeFeature.class);
-    private final Map<HomeFeature, HomeFeatureRow> homeFeatureRows = new EnumMap<>(HomeFeature.class);
     private int pendingBind = NO_WIDGET;
     private WidgetPreview preview;
     private FrameLayout widgetContainer;
@@ -608,10 +604,12 @@ public final class MainActivity extends Activity {
         launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
 
         LinearLayout homeDisplayGroup = addSettingsGroup(fields, "首页功能展示", 12);
-        homeFeatureSettings = column();
-        add(homeDisplayGroup, homeFeatureSettings, 4);
+        add(homeDisplayGroup, text("按住右侧把手拖动排序", 13, MUTED, false), 4);
+        homeFeatureSettings = new ReorderableRows(this, scroll, this::moveHomeFeature);
+        add(homeDisplayGroup, homeFeatureSettings, 6);
         for (HomeFeature feature : homeFeatureOrder) {
             LinearLayout item = row();
+            bindSurface(item, PANEL, 10);
             CheckBox option = new CheckBox(this);
             option.setText(feature.label);
             option.setTextSize(15);
@@ -629,15 +627,12 @@ public final class MainActivity extends Activity {
                 updateHomeFeature(feature);
             });
             item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
-            ImageButton up = addHeaderIcon(item, R.drawable.ic_chevron_down, "上移" + feature.label,
-                    () -> moveHomeFeature(feature, -1));
-            up.setRotation(180f);
-            ImageButton down = addHeaderIcon(item, R.drawable.ic_chevron_down, "下移" + feature.label,
-                    () -> moveHomeFeature(feature, 1));
-            homeFeatureRows.put(feature, new HomeFeatureRow(item, up, down));
+            ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
+                    () -> chooseHomeFeaturePosition(feature));
+            handle.setFocusable(true);
+            homeFeatureSettings.bindHandle(item, handle);
             add(homeFeatureSettings, item, 0);
         }
-        updateHomeFeatureMoveButtons();
 
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
         add(background, buildHideFromRecentsSetting(), 8);
@@ -665,29 +660,31 @@ public final class MainActivity extends Activity {
         return order;
     }
 
-    private void moveHomeFeature(HomeFeature feature, int offset) {
-        int index = homeFeatureOrder.indexOf(feature);
-        int target = index + offset;
-        if (target < 0 || target >= homeFeatureOrder.size()) return;
-        Collections.swap(homeFeatureOrder, index, target);
+    private void chooseHomeFeaturePosition(HomeFeature feature) {
+        String[] positions = new String[homeFeatureOrder.size()];
+        for (int i = 0; i < positions.length; i++) positions[i] = "第 " + (i + 1) + " 位";
+        int from = homeFeatureOrder.indexOf(feature);
+        dialogs.builder().setTitle("调整" + feature.label + "顺序")
+                .setSingleChoiceItems(positions, from, (dialog, to) -> {
+                    moveHomeFeature(from, to);
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void moveHomeFeature(int from, int to) {
+        if (from == to) return;
+        View row = homeFeatureSettings.getChildAt(from);
+        homeFeatureSettings.removeViewAt(from);
+        homeFeatureSettings.addView(row, to);
+        homeFeatureOrder.add(to, homeFeatureOrder.remove(from));
         List<String> keys = new ArrayList<>();
         for (HomeFeature item : homeFeatureOrder) {
             keys.add(item.key);
             homeFeatures.bringChildToFront(homeFeaturePanels.get(item));
-            homeFeatureSettings.bringChildToFront(homeFeatureRows.get(item).view());
         }
         homeDisplay.edit().putString(HOME_FEATURE_ORDER, String.join(",", keys)).apply();
-        updateHomeFeatureMoveButtons();
-    }
-
-    private void updateHomeFeatureMoveButtons() {
-        for (int i = 0; i < homeFeatureOrder.size(); i++) {
-            HomeFeatureRow item = homeFeatureRows.get(homeFeatureOrder.get(i));
-            item.up().setEnabled(i > 0);
-            item.down().setEnabled(i + 1 < homeFeatureOrder.size());
-            item.up().setAlpha(i > 0 ? 1f : 0.35f);
-            item.down().setAlpha(i + 1 < homeFeatureOrder.size() ? 1f : 0.35f);
-        }
     }
 
     private void addHomeFeature(HomeFeature feature, View card) {
@@ -1703,15 +1700,7 @@ public final class MainActivity extends Activity {
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
-        View divider = new View(this);
-        themeStyles.bind(divider, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-        Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
-        View wakeDivider = new View(this);
-        themeStyles.bind(wakeDivider, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(wakeDivider, new LinearLayout.LayoutParams(-1, dp(1)));
+        addSettingsRow(switches, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
         Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
@@ -1720,17 +1709,18 @@ public final class MainActivity extends Activity {
         });
         wakeRow.addView(wakeOfficial, new LinearLayout.LayoutParams(-2, dp(48)));
         add(switches, wakeRow, 0);
+        View divider = new View(this);
+        themeStyles.bind(divider, (view, palette) -> view.setBackgroundColor(
+                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
+        switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+        Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
         add(card, switches, 10);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
         Button next = button("", () -> runGalaxyKeyAction(proximity));
         add(card, next, 10);
-        LinearLayout tools = row();
-        Button profiles = button("解锁方案", () -> showUnlockProfiles(proximity), true);
         Button settings = button("钥匙设置", () -> showGalaxyKeySettings(proximity), true);
-        tools.addView(profiles, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(settings, new LinearLayout.LayoutParams(0, -2, 1));
-        add(card, tools, 4);
+        add(card, settings, 4);
 
         galaxyKeyStatusObserver = () -> {
             GalaxyKeyStep step = galaxyKeyStep(proximity);
@@ -1776,18 +1766,16 @@ public final class MainActivity extends Activity {
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
-            tools.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
+            settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
                 switchesBounds.topMargin = switchesTopMargin;
                 switches.setLayoutParams(switchesBounds);
             }
-            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
             boolean showWake = bound && proximity.enabled(ControlDirection.UNLOCK);
-            wakeDivider.setVisibility(showWake ? View.VISIBLE : View.GONE);
             wakeRow.setVisibility(showWake ? View.VISIBLE : View.GONE);
             wakeOfficial.setChecked(proximity.allowsOfficialWake());
         };
