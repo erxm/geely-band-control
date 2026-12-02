@@ -574,6 +574,7 @@ public final class GarageApp extends Application {
 
     void disarm() {
         actions.revoke();
+        if (brand == BrandConfig.LYNKCO) lynkKey.clearWidget();
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             revokeCarKey();
             return;

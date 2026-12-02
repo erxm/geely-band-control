@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import android.bluetooth.le.ScanResult;
 import android.content.Context;
 
 import java.util.List;
@@ -14,6 +15,7 @@ interface CarTransport {
     record Sample(String address, int rssi, long atElapsedMs, long nowElapsedMs, String source) {}
 
     interface Listener {
+        default void onAdvertisement(ScanResult result, Sample sample) {}
         void onSample(Sample sample);
 
         void onAclStateChanged(String address, boolean connected);

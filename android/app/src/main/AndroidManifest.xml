@@ -79,7 +79,7 @@
         <service android:name=".BandService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <service android:name=".LynkKeyService" android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
         <service android:name=".GalaxyProximityService" android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
         <service

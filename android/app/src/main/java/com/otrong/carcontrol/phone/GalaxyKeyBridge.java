@@ -71,23 +71,11 @@ final class GalaxyKeyBridge {
     static boolean wakeOfficialService(Context context, ScanResult scanResult) {
         if (context == null || scanResult == null) return false;
         bindKeepAlive(context);
-        String pkg = BrandConfig.GALAXY.packageName;
-        boolean started = startMiuiService(context, pkg, ACTION_MIUI_GALAXY, scanResult);
+        ComponentName service = new ComponentName(BrandConfig.GALAXY.packageName, MIUI_SERVICE_CLASS);
+        boolean started = MiuiKeyService.start(context, service, ACTION_MIUI_GALAXY, scanResult);
         if (!started) {
-            started = startMiuiService(context, pkg, ACTION_MIUI_CONSUMER, scanResult);
+            started = MiuiKeyService.start(context, service, ACTION_MIUI_CONSUMER, scanResult);
         }
         return started;
-    }
-
-    private static boolean startMiuiService(Context context, String pkg, String action, ScanResult scanResult) {
-        try {
-            Intent intent = new Intent(action);
-            intent.setComponent(new ComponentName(pkg, MIUI_SERVICE_CLASS));
-            intent.putExtra("setCarId", "");
-            intent.putExtra("ScanResult", scanResult);
-            return context.startService(intent) != null;
-        } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
-            return false;
-        }
     }
 }

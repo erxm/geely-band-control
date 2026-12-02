@@ -26,10 +26,16 @@ final class WidgetTree {
     static final String LOCKED = "locked";
     static final String UNLOCKED = "unlocked";
     record Button(View view, String slot, String fingerprint, Rect bounds, String label, String role,
-                  WidgetIcons.Match match, LynkWidgetIcons.Kind lynkIcon, View iconView) {
+                  WidgetIcons.Match match, LynkWidgetIcons.Kind lynkIcon, View iconView,
+                  LynkWidgetIcons.LockAppearance lynkLockAppearance) {
         Button(View view, String slot, String fingerprint, Rect bounds, String label, String role,
                WidgetIcons.Match match, LynkWidgetIcons.Kind lynkIcon) {
             this(view, slot, fingerprint, bounds, label, role, match, lynkIcon, null);
+        }
+
+        Button(View view, String slot, String fingerprint, Rect bounds, String label, String role,
+               WidgetIcons.Match match, LynkWidgetIcons.Kind lynkIcon, View iconView) {
+            this(view, slot, fingerprint, bounds, label, role, match, lynkIcon, iconView, LynkWidgetIcons.LockAppearance.UNKNOWN);
         }
     }
     record OfficialConfirmation(View accept, View cancel, String title) {}
@@ -261,7 +267,7 @@ final class WidgetTree {
                 if (result == LynkScanResult.SCANNED) {
                     String identity = version + "|" + name + "|" + clickNode + "|" + label;
                     button = new Button(click, name, fingerprint(pixels, identity), bounds(root, click), label, "",
-                            null, evidence.kind(), image);
+                            null, evidence.kind(), image, evidence.lockAppearance());
                 }
             } catch (RuntimeException unsupportedDrawable) {
                 if (result == LynkScanResult.SCANNED) result = LynkScanResult.RENDER_FAILED;
