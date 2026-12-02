@@ -25,17 +25,9 @@ import java.util.Set;
 
 /** Tracks current official key notifications only. All calls run on the main thread. */
 final class OfficialKeyNotifications {
-    private final BrandConfig brand;
-    private final String packageName;
+    private static final String PACKAGE = BrandConfig.GALAXY.packageName;
     private final Map<String, KeyNotice> notices = new LinkedHashMap<>();
     private final Set<String> officialPosts = new LinkedHashSet<>();
-
-    OfficialKeyNotifications(BrandConfig brand) {
-        this.brand = brand;
-        packageName = brand.packageName;
-    }
-
-    record Revision(String key, long postedAt) {}
 
     record Button(PendingIntent intent, View view) {
         boolean send() throws PendingIntent.CanceledException {
@@ -80,15 +72,14 @@ final class OfficialKeyNotifications {
 
     @SuppressWarnings("deprecation")
     void update(Context context, StatusBarNotification posted) {
-        if (!packageName.equals(posted.getPackageName())) return;
+        if (!PACKAGE.equals(posted.getPackageName())) return;
         remove(posted.getKey());
         if (!Process.myUserHandle().equals(posted.getUser())
-                || Build.VERSION.SDK_INT >= 29 && !packageName.equals(posted.getOpPkg())) return;
+                || Build.VERSION.SDK_INT >= 29 && !PACKAGE.equals(posted.getOpPkg())) return;
         try {
-            int uid = context.getPackageManager().getPackageUid(packageName, 0);
+            int uid = context.getPackageManager().getPackageUid(PACKAGE, 0);
             if (posted.getUid() != uid) return;
             Notification notification = posted.getNotification();
-            if (brand == BrandConfig.LYNKCO && (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
             officialPosts.add(posted.getKey());
             NoticeFields fields = readFields(context, notification.extras, notification.bigContentView);
             if (!fields.recognized() || fields.views.isEmpty()) {
@@ -104,7 +95,7 @@ final class OfficialKeyNotifications {
             if (notification.actions != null) {
                 for (Notification.Action action : notification.actions) {
                     if (action == null || action.actionIntent == null || action.actionIntent.getCreatorUid() != uid
-                            || !packageName.equals(action.actionIntent.getCreatorPackage())) continue;
+                            || !PACKAGE.equals(action.actionIntent.getCreatorPackage())) continue;
                     add(actions, direction(action.title), new Button(action.actionIntent, null));
                 }
             }
@@ -121,14 +112,14 @@ final class OfficialKeyNotifications {
     }
 
     private NoticeFields readFields(Context context, Bundle extras, RemoteViews remote) {
-        NoticeFields fields = new NoticeFields(brand == BrandConfig.LYNKCO);
+        NoticeFields fields = new NoticeFields();
         if (extras != null) {
             for (String key : List.of(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
                     Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT)) {
                 fields.observeText(extras.getCharSequence(key));
             }
         }
-        if (remote != null && packageName.equals(remote.getPackage())) {
+        if (remote != null && PACKAGE.equals(remote.getPackage())) {
             try {
                 fields.visit(remote.apply(context, new FrameLayout(context)));
             } catch (RuntimeException incompatibleView) {
@@ -150,8 +141,7 @@ final class OfficialKeyNotifications {
 
     String status() {
         if (notices.isEmpty()) {
-            String name = brand == BrandConfig.GALAXY ? "银河" : brand.name;
-            return officialPosts.isEmpty() ? "未读到" + name + "通知" : "读到" + name + "通知，未识别钥匙状态";
+            return officialPosts.isEmpty() ? "未读到银河通知" : "读到银河通知，未识别钥匙状态";
         }
         if (notices.size() != 1) return "存在多条钥匙通知";
         return ready() ? "钥匙已就绪" : "钥匙通知未就绪";
@@ -160,17 +150,6 @@ final class OfficialKeyNotifications {
     Button button(ControlDirection direction) {
         KeyNotice notice = singleNotice();
         return notice == null ? null : notice.button(direction);
-    }
-
-    Revision readyRevision() {
-        KeyNotice notice = singleNotice();
-        if (notice == null || !notice.ready()) return null;
-        return new Revision(notices.keySet().iterator().next(), notice.postedAt());
-    }
-
-    String readyDeviceAddress() {
-        KeyNotice notice = singleNotice();
-        return notice != null && notice.ready() ? notice.deviceAddress() : "";
     }
 
     long postedAt() {
@@ -206,19 +185,12 @@ final class OfficialKeyNotifications {
         if (direction != null) slots.computeIfAbsent(direction, ignored -> new ArrayList<>()).add(button);
     }
 
-    static boolean lynkKeyReadyText(String text) {
-        return "手机钥匙已连接".equals(text) || "蓝牙钥匙已连接".equals(text);
-    }
-
     private static final class NoticeFields {
-        final boolean lynk;
         final EnumMap<ControlDirection, List<Button>> views = new EnumMap<>(ControlDirection.class);
         boolean keyNotice;
         boolean ready;
         boolean disconnected;
         Boolean lockState;
-
-        NoticeFields(boolean lynk) { this.lynk = lynk; }
 
         boolean recognized() { return keyNotice && (ready || disconnected); }
 
@@ -226,7 +198,7 @@ final class OfficialKeyNotifications {
             if (value == null) return;
             String text = value.toString().replaceAll("\\s+", "");
             keyNotice |= text.contains("蓝牙钥匙") || text.contains("手机钥匙");
-            ready |= lynk ? lynkKeyReadyText(text) : readyText(text);
+            ready |= readyText(text);
             disconnected |= text.contains("未连接") || text.contains("已断开") || text.contains("连接中");
             Boolean parsedLock = parseLockState(text);
             if (parsedLock != null) lockState = parsedLock;
@@ -254,7 +226,7 @@ final class OfficialKeyNotifications {
             }
             switch (id) {
                 case "notif_tv_status_conn" -> { keyNotice = true; ready = true; }
-                case "notif_layout_lock_unlock" -> { keyNotice = true; ready |= !lynk; }
+                case "notif_layout_lock_unlock" -> { keyNotice = true; ready = true; }
                 case "notif_tv_status_disconn", "notif_tv_status_no" -> { keyNotice = true; disconnected = true; }
                 case "notif_tv_lock", "notif_tv_unlock" -> keyNotice = true;
                 default -> { }
@@ -262,8 +234,7 @@ final class OfficialKeyNotifications {
             if (view instanceof TextView text) {
                 observeText(text.getText());
                 if (view.isEnabled() && view.hasOnClickListeners()) {
-                    ControlDirection direction = lynk && !"notif_tv_lock".equals(id) && !"notif_tv_unlock".equals(id)
-                            ? null : viewDirection(id, text.getText());
+                    ControlDirection direction = viewDirection(id, text.getText());
                     add(views, direction, new Button(null, view));
                 }
             }
@@ -275,7 +246,6 @@ final class OfficialKeyNotifications {
         Button choose(ControlDirection direction, Map<ControlDirection, List<Button>> actions) {
             List<Button> standard = actions.getOrDefault(direction, List.of());
             if (standard.size() == 1) return standard.get(0);
-            if (lynk && !standard.isEmpty()) return null;
             List<Button> rendered = views.getOrDefault(direction, List.of());
             return rendered.size() == 1 ? rendered.get(0) : null;
         }

@@ -36,6 +36,18 @@ public final class LynkWidgetAutomaticLockTest {
                 LynkWidgets.automaticLockReading(ControlDirection.LOCK, "车辆已解锁", UNLOCKED));
     }
 
+    @Test public void readbackMustBeNewerAndFromTheSameCardSlotAndDirection() {
+        var target = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 4, 9L, "lock", "updated",
+                "车锁", "", null, LynkWidgetIcons.Kind.LOCK, 0);
+        var check = new LynkWidgets.LockCheck(null, target, ControlDirection.UNLOCK, true, 1001, false, "");
+        assertEquals(true, check.confirms(4, "lock", 8L, 1000L, ControlDirection.LOCK));
+        assertEquals(false, check.confirms(5, "lock", 8L, 1000L, ControlDirection.LOCK));
+        assertEquals(false, check.confirms(4, "other", 8L, 1000L, ControlDirection.LOCK));
+        assertEquals(false, check.confirms(4, "lock", 9L, 1000L, ControlDirection.LOCK));
+        assertEquals(false, check.confirms(4, "lock", 8L, 1001L, ControlDirection.LOCK));
+        assertEquals(false, check.confirms(4, "lock", 8L, 1000L, ControlDirection.UNLOCK));
+    }
+
     @Test public void disagreementBetweenIconTextOrOwnerMarkSuppressesActionAndState() {
         var noEvidence = new LynkWidgets.LockReading(null, null);
         assertEquals(noEvidence, LynkWidgets.automaticLockReading(null, "上锁车门", LOCKED));

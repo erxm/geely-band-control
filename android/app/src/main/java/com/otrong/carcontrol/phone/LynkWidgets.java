@@ -18,9 +18,13 @@ final class LynkWidgets extends GalaxyWidgets {
                      long observedAt, boolean needsRefresh, String reason) {
         LockCheck(String reason, boolean needsRefresh) { this(null, null, null, null, 0L, needsRefresh, reason); }
 
-        GalaxyKeyLockDeliveryPolicy.LockEvidence evidence() {
-            return locked == null ? GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN
-                    : new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, locked, observedAt);
+        boolean newerThan(long priorRevision, long sentAt) {
+            return target != null && target.revision() > priorRevision && observedAt > sentAt;
+        }
+
+        boolean confirms(int cardId, String slot, long priorRevision, long sentAt, ControlDirection expected) {
+            return newerThan(priorRevision, sentAt) && target.cardId() == cardId && target.slot().equals(slot)
+                    && locked != null && locked == (expected == ControlDirection.LOCK);
         }
     }
 
@@ -64,7 +68,7 @@ final class LynkWidgets extends GalaxyWidgets {
 
     LockCheck checkAutomaticLock(long now) {
         Card card = primary();
-        if (card == null) return new LockCheck("请先关联领克官方小组件", false);
+        if (card == null) return new LockCheck("请先在首页绑定领克官方小组件", false);
         long observedAt = read().updatedAt();
         if (!hasValidReading(card.id) || observedAt <= 0 || observedAt > now || now - observedAt > LOCK_READING_MAX_AGE_MS) {
             return new LockCheck("等待领克小组件返回新车况", true);

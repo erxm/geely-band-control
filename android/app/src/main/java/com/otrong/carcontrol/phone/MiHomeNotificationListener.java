@@ -13,7 +13,6 @@ import android.util.Log;
 public class MiHomeNotificationListener extends NotificationListenerService {
     private static MiHomeNotificationListener bound;
     private boolean readingGalaxyKey;
-    private boolean readingLynkKey;
 
     static boolean hasAccess(Context context) {
         return context.getSystemService(NotificationManager.class)
@@ -28,7 +27,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         }
         if (current != null) {
             current.syncGalaxyKey();
-            current.syncLynkKey();
         } else if (hasAccess(app)) {
             requestRebind(new ComponentName(app, com.garage.bandcontrol.MiHomeNotificationListener.class));
         }
@@ -42,7 +40,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         }
         app().setVoiceListenerConnected(true);
         syncGalaxyKey();
-        syncLynkKey();
     }
 
     private void syncGalaxyKey() {
@@ -51,18 +48,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         readingGalaxyKey = needed;
         if (needed) refreshGalaxyKeyNotifications();
         else app().galaxyKeyNotifications.clear();
-    }
-
-    private void syncLynkKey() {
-        boolean needed = app().usesLynkKeyNotifications();
-        if (readingLynkKey == needed) return;
-        readingLynkKey = needed;
-        if (needed) {
-            refreshLynkKeyNotifications();
-            app().changed();
-        } else {
-            app().lynkKeyNotifications.clear();
-        }
     }
 
     private void unbindWhenIdle() {
@@ -74,12 +59,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         MiHomeNotificationListener current = bound;
         if (current == null || !current.readingGalaxyKey || !current.app().usesGalaxyKeyNotifications()) return;
         current.refreshKeyNotifications(current.app().galaxyKeyNotifications);
-    }
-
-    static void refreshLynkKeyNotifications() {
-        MiHomeNotificationListener current = bound;
-        if (current == null || !current.readingLynkKey || !current.app().usesLynkKeyNotifications()) return;
-        current.refreshKeyNotifications(current.app().lynkKeyNotifications);
     }
 
     private void refreshKeyNotifications(OfficialKeyNotifications notices) {
@@ -107,9 +86,7 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         if (bound != this) return;
         bound = null;
         readingGalaxyKey = false;
-        readingLynkKey = false;
         app().galaxyKeyNotifications.clear();
-        app().lynkKeyNotifications.clear();
         app().setVoiceListenerConnected(false);
     }
 
@@ -119,14 +96,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         String source = posted.getPackageName();
         if (BrandConfig.GALAXY.packageName.equals(source)) {
             if (readingGalaxyKey && app.usesGalaxyKeyNotifications()) app.galaxyKeyNotifications.update(this, posted);
-            return;
-        }
-        if (BrandConfig.LYNKCO.packageName.equals(source)) {
-            if (readingLynkKey && app.usesLynkKeyNotifications()) {
-                app.lynkKeyNotifications.update(this, posted);
-                app.lynkKey.noticeChanged();
-                app.changed();
-            }
             return;
         }
         if (!app.listensForVoice(source)) return;
@@ -161,10 +130,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         String source = removed.getPackageName();
         if (readingGalaxyKey && BrandConfig.GALAXY.packageName.equals(source)) {
             app().galaxyKeyNotifications.remove(removed.getKey());
-        } else if (readingLynkKey && BrandConfig.LYNKCO.packageName.equals(source)) {
-            app().lynkKeyNotifications.remove(removed.getKey());
-            app().lynkKey.noticeChanged();
-            app().changed();
         }
     }
 

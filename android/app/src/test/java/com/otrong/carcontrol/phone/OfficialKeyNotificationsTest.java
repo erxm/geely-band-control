@@ -30,14 +30,6 @@ public final class OfficialKeyNotificationsTest {
         assertFalse(OfficialKeyNotifications.readyText("正在连接"));
     }
 
-    @Test public void lynkReadinessRequiresAKeySpecificStatus() {
-        assertTrue(OfficialKeyNotifications.lynkKeyReadyText("手机钥匙已连接"));
-        assertTrue(OfficialKeyNotifications.lynkKeyReadyText("蓝牙钥匙已连接"));
-        assertFalse(OfficialKeyNotifications.lynkKeyReadyText("车辆已连接"));
-        assertFalse(OfficialKeyNotifications.lynkKeyReadyText("手机钥匙未连接"));
-        assertFalse(OfficialKeyNotifications.lynkKeyReadyText("请确认手机钥匙已连接"));
-    }
-
     @Test public void usesOnlyTheRequestedDirectionOnAReadyNotice() {
         var unlock = new OfficialKeyNotifications.Button(null, null);
         var lock = new OfficialKeyNotifications.Button(null, null);
