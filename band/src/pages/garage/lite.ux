@@ -5,7 +5,7 @@
       <text class="startup-button" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
       <text class="startup-button" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
     </div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !showRoundSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -81,6 +81,45 @@
         <text class="lite-settings-button lite-settings-home" @click="openSettings">设置</text>
       </div>
     </scroll>
+    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homePhase === 'ready' }}">
+      <text class="watch-model lite-round-model">{{ vehicleName }}</text>
+      <image class="lite-round-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
+      <div class="lite-round-summary">
+        <text class="lite-round-total">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+        <div class="lite-round-motion">
+          <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
+          <text class="watch-motion lite-round-motion-text">{{ motion || '状态未知' }}</text>
+        </div>
+      </div>
+      <div class="watch-energy-summary lite-round-energy">
+        <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
+          <div class="watch-energy-reading">
+            <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+            <text class="watch-energy-value">{{ $item.value }}</text>
+          </div>
+          <div class="watch-energy-track" if="{{ $item.percent !== null }}">
+            <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" style="width: {{ $item.percent }}%"></div>
+          </div>
+        </div>
+      </div>
+      <div class="lite-round-grid">
+        <div class="watch-control-row lite-round-row" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+          <div class="{{ 'watch-cell lite-round-tile' + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+            <image class="{{ 'lite-round-tile-icon' + ($item.isAvailable ? '' : ' muted-icon') }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+            <text class="{{ 'watch-cell-label lite-round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+            <text class="watch-cell-hint" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+          </div>
+        </div>
+        <text class="lite-round-empty" if="{{ singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
+      </div>
+      <div class="lite-round-footer">
+        <div class="lite-round-refresh" @click="refresh">
+          <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? 'dot online' : 'dot' }}"></div>
+          <text class="lite-round-refresh-text">{{ refreshText }}</text>
+        </div>
+        <text class="lite-settings-button lite-round-setting" @click="openSettings">设置</text>
+      </div>
+    </div>
     <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' + (layoutProfile === 'circle' ? ' lite-mileage-circle' : '') }}">
@@ -183,6 +222,10 @@
     <div id="settingsScroll" class="lite-settings-screen" if="{{ settingsOpen && !confirmTitle }}">
       <text class="lite-settings-title">设置</text>
       <text class="lite-settings-version">{{ appVersionText }}</text>
+      <div class="lite-layout-options" if="{{ canChangeDisplay }}">
+        <text class="{{ 'lite-settings-button' + (twoPageChecked ? '' : ' lite-layout-selected') }}" @click="changeCircleTwoPage(false)">单页</text>
+        <text class="{{ 'lite-settings-button' + (twoPageChecked ? ' lite-layout-selected' : '') }}" @click="changeCircleTwoPage(true)">双页</text>
+      </div>
       <text class="lite-settings-button" @click="closeSettings">返回</text>
     </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
@@ -1484,5 +1527,120 @@ export default createGaragePage({ lite: true })
 .lite-settings-home {
   margin-top: 10px;
   margin-left: 114px;
+}
+.lite-layout-options {
+  width: 164px;
+  margin-bottom: 12px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+.lite-layout-selected {
+  background-color: #9ee9ce;
+  color: #172a26;
+  font-weight: bold;
+}
+.lite-round-single {
+  padding: 22px 0 16px;
+}
+.lite-round-model {
+  width: 160px;
+  height: 24px;
+  font-size: 17px;
+}
+.lite-round-car {
+  width: 196px;
+  height: 68px;
+  margin-top: 3px;
+  object-fit: contain;
+}
+.lite-round-summary {
+  width: 224px;
+  height: 23px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.lite-round-total {
+  width: 112px;
+  color: #f4f8ff;
+  font-size: 17px;
+  font-weight: bold;
+  lines: 1;
+}
+.lite-round-motion {
+  width: 108px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+}
+.lite-round-motion-text {
+  max-width: 90px;
+  font-size: 14px;
+}
+.lite-round-energy {
+  height: 33px;
+  margin-top: 0;
+  align-items: center;
+}
+.lite-round-grid {
+  width: 224px;
+  height: 108px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.lite-round-row {
+  width: 224px;
+  height: 50px;
+  margin-top: 0;
+  align-items: center;
+}
+.lite-round-tile {
+  width: 70px;
+  height: 46px;
+  padding: 1px 3px;
+  border-radius: 12px;
+}
+.lite-round-tile-icon {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.lite-round-tile-label {
+  font-size: 13px;
+  line-height: 14px;
+  margin-top: 0;
+}
+.lite-round-empty {
+  width: 206px;
+  color: #a9bcbf;
+  font-size: 15px;
+  text-align: center;
+}
+.lite-round-footer {
+  width: 154px;
+  height: 36px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.lite-round-refresh {
+  width: 88px;
+  height: 32px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.lite-round-refresh-text {
+  max-width: 74px;
+  color: #cbd9e5;
+  font-size: 13px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.lite-round-setting {
+  width: 56px;
+  height: 32px;
+  font-size: 14px;
 }
 </style>
