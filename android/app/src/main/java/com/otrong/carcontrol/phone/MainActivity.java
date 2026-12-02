@@ -1683,10 +1683,6 @@ public final class MainActivity extends Activity {
                 new int[]{foreground(MUTED, palette), foreground(INK, palette), foreground(MUTED, palette)})));
         add(card, signal, 3);
 
-        LinearLayout profiles = column();
-        addSettingsRow(profiles, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
-        add(card, profiles, 0);
-
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setSingleLine(true);
@@ -1703,6 +1699,7 @@ public final class MainActivity extends Activity {
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
+        addSettingsRow(switches, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -1770,7 +1767,6 @@ public final class MainActivity extends Activity {
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
-            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {

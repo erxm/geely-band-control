@@ -758,7 +758,7 @@ export function createGaragePage(options = {}) {
   applyLayoutProfile(profile, watchHomeSize, shortRect = false) {
     const nextSize = watchHomeSize || 'standard'
     const resolved = profile || INITIAL_LAYOUT
-    const next = LITE ? (resolved === 'capsule' ? 'capsule' : 'rect') : resolved
+    const next = LITE && resolved === 'square' ? 'rect' : resolved
     if (this.watchHomeSize !== nextSize || this.layoutProfile !== next || this.shortRect !== shortRect) {
       this.shortRect = shortRect
       this.watchHomeSize = nextSize
