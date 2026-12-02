@@ -96,6 +96,7 @@ public final class MainActivity extends Activity {
     private static final long GALAXY_KEY_RECHECK_DELAY_MS = 800;
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
+    private static final String HOME_FEATURE_ORDER = "order";
     private static final String GALAXY_KEY_INFO_COLLAPSED = "galaxyKeyInfoCollapsed";
     private static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -120,6 +121,9 @@ public final class MainActivity extends Activity {
 
     private GarageApp app;
     private SharedPreferences homeDisplay;
+    private List<HomeFeature> homeFeatureOrder;
+    private LinearLayout homeFeatures;
+    private ReorderableRows homeFeatureSettings;
     private final Map<HomeFeature, View> homeFeaturePanels = new EnumMap<>(HomeFeature.class);
     private int pendingBind = NO_WIDGET;
     private WidgetPreview preview;
@@ -192,6 +196,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         app = (GarageApp) getApplication();
         homeDisplay = getSharedPreferences("home_display", MODE_PRIVATE);
+        homeFeatureOrder = readHomeFeatureOrder();
         if (state != null) pendingBind = state.getInt(BIND_ID, NO_WIDGET);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -390,7 +395,7 @@ public final class MainActivity extends Activity {
         brandBounds.setMarginStart(dp(6));
         vehicleHeader.addView(homeBrand, brandBounds);
 
-        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true));
+        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
         add(screen, vehicleHeader, 0);
 
         widgetContainer = new FrameLayout(this);
@@ -444,8 +449,10 @@ public final class MainActivity extends Activity {
         add(controlPanel, phoneConfirmation, 8);
         add(screen, controlPanel, 14);
 
+        homeFeatures = column();
+        add(screen, homeFeatures, 0);
         galaxyKeyPanel = buildGalaxyKeyPanel();
-        addHomeFeature(screen, HomeFeature.BLUETOOTH_KEY, galaxyKeyPanel);
+        addHomeFeature(HomeFeature.BLUETOOTH_KEY, galaxyKeyPanel);
 
         LinearLayout voicePanel = panel();
         LinearLayout voiceHeader = row();
@@ -469,7 +476,7 @@ public final class MainActivity extends Activity {
         add(voicePanel, oppoTrial, 10);
         oppoConfirmation = button("查看小布确认请求", () -> showOppoConfirmation(null));
         add(voicePanel, oppoConfirmation, 8);
-        addHomeFeature(screen, HomeFeature.VOICE, voicePanel);
+        addHomeFeature(HomeFeature.VOICE, voicePanel);
 
         LinearLayout bandPanel = panel();
         add(bandPanel, text("穿戴设备", 18, INK, true), 0);
@@ -485,6 +492,8 @@ public final class MainActivity extends Activity {
         add(bandPanel, buildWearableThemePreview(), 8);
         bandDisplayButton = button("手环布局", this::chooseBandDisplay);
         add(bandPanel, bandDisplayButton, 8);
+        autoExitButton = button("息屏自动退出", this::chooseAutoExitSeconds);
+        add(bandPanel, autoExitButton, 8);
         LinearLayout hapticsRow = row();
         hapticsRow.setPadding(dp(13), dp(10), dp(12), dp(10));
         bindSurface(hapticsRow, CONTROL, 12);
@@ -499,22 +508,19 @@ public final class MainActivity extends Activity {
         hapticsRow.addView(hapticsToggle);
         hapticsRow.setOnClickListener(view -> hapticsToggle.toggle());
         add(bandPanel, hapticsRow, 8);
-        autoExitButton = button("息屏自动退出", this::chooseAutoExitSeconds);
-        add(bandPanel, autoExitButton, 8);
-        add(bandPanel, text("仅在搭配小米手环或手表端「腕上车控」时需要启动通信。", 13, MUTED, false), 8);
-        addHomeFeature(screen, HomeFeature.WEARABLE, bandPanel);
+        addHomeFeature(HomeFeature.WEARABLE, bandPanel);
 
         LinearLayout logs = panel();
         LinearLayout logHeader = row();
         logHeader.addView(text("运行日志", 17, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView copyLogs = text("复制", 13, MINT, false);
-        copyLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
-        copyLogs.setOnClickListener(view -> copyDiagnostics());
-        logHeader.addView(copyLogs);
         TextView exportLogs = text("导出", 13, MINT, false);
         exportLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
         exportLogs.setOnClickListener(view -> exportDiagnosticsFile());
         logHeader.addView(exportLogs);
+        TextView copyLogs = text("复制", 13, MINT, false);
+        copyLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
+        copyLogs.setOnClickListener(view -> copyDiagnostics());
+        logHeader.addView(copyLogs);
         TextView clear = text("清空", 13, MINT, false);
         clear.setPadding(dp(12), dp(10), 0, dp(10));
         clear.setOnClickListener(view -> app.clearUiEvents());
@@ -551,7 +557,8 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams logBounds = new LinearLayout.LayoutParams(-1, dp(LOG_VIEW_HEIGHT_DP));
         logBounds.topMargin = dp(6);
         logs.addView(logScroll, logBounds);
-        addHomeFeature(screen, HomeFeature.LOGS, logs);
+        addHomeFeature(HomeFeature.LOGS, logs);
+        for (HomeFeature feature : homeFeatureOrder) add(homeFeatures, homeFeaturePanels.get(feature), 12);
 
         return homeRoot;
     }
@@ -596,7 +603,12 @@ public final class MainActivity extends Activity {
         launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
 
         LinearLayout homeDisplayGroup = addSettingsGroup(fields, "首页功能展示", 12);
-        for (HomeFeature feature : HomeFeature.values()) {
+        add(homeDisplayGroup, text("按住右侧把手拖动排序", 13, MUTED, false), 4);
+        homeFeatureSettings = new ReorderableRows(this, scroll, this::moveHomeFeature);
+        add(homeDisplayGroup, homeFeatureSettings, 6);
+        for (HomeFeature feature : homeFeatureOrder) {
+            LinearLayout item = row();
+            bindSurface(item, PANEL, 10);
             CheckBox option = new CheckBox(this);
             option.setText(feature.label);
             option.setTextSize(15);
@@ -613,7 +625,13 @@ public final class MainActivity extends Activity {
                 homeDisplay.edit().putBoolean(feature.key, checked).apply();
                 updateHomeFeature(feature);
             });
-            add(homeDisplayGroup, option, 0);
+            item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
+            ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
+                    () -> chooseHomeFeaturePosition(feature));
+            themeStyles.bind(handle, (view, palette) -> view.setBackground(null));
+            handle.setFocusable(true);
+            homeFeatureSettings.bindHandle(item, handle);
+            add(homeFeatureSettings, item, 0);
         }
 
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
@@ -627,10 +645,51 @@ public final class MainActivity extends Activity {
         return homeDisplay.getBoolean(feature.key, true);
     }
 
-    private void addHomeFeature(LinearLayout parent, HomeFeature feature, View card) {
+    private List<HomeFeature> readHomeFeatureOrder() {
+        List<HomeFeature> order = new ArrayList<>();
+        HomeFeature[] defaults = HomeFeature.values();
+        List<String> keys = Arrays.asList(homeDisplay.getString(HOME_FEATURE_ORDER, "").split(","));
+        for (String key : keys) {
+            for (HomeFeature feature : defaults) {
+                if (feature.key.equals(key) && !order.contains(feature)) order.add(feature);
+            }
+        }
+        for (HomeFeature feature : defaults) {
+            if (!order.contains(feature)) order.add(feature);
+        }
+        return order;
+    }
+
+    private void chooseHomeFeaturePosition(HomeFeature feature) {
+        String[] positions = new String[homeFeatureOrder.size()];
+        for (int i = 0; i < positions.length; i++) positions[i] = "第 " + (i + 1) + " 位";
+        int from = homeFeatureOrder.indexOf(feature);
+        dialogs.builder().setTitle("调整" + feature.label + "顺序")
+                .setSingleChoiceItems(positions, from, (dialog, to) -> {
+                    moveHomeFeature(from, to);
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void moveHomeFeature(int from, int to) {
+        if (from == to) return;
+        View row = homeFeatureSettings.getChildAt(from);
+        homeFeatureSettings.removeViewAt(from);
+        homeFeatureSettings.addView(row, to);
+        homeFeatureOrder.add(to, homeFeatureOrder.remove(from));
+        List<String> keys = new ArrayList<>();
+        for (HomeFeature item : homeFeatureOrder) {
+            keys.add(item.key);
+            homeFeatures.bringChildToFront(homeFeaturePanels.get(item));
+        }
+        homeDisplay.edit().putString(HOME_FEATURE_ORDER, String.join(",", keys)).apply();
+    }
+
+    private void addHomeFeature(HomeFeature feature, View card) {
         homeFeaturePanels.put(feature, card);
         updateHomeFeature(feature);
-        add(parent, card, 12);
     }
 
     private void updateHomeFeature(HomeFeature feature) {
@@ -1015,17 +1074,9 @@ public final class MainActivity extends Activity {
                     .append(remaining > 0 ? " · 等待 TEST" : " · 本次测试超时");
             if (remaining > 0) voiceStatus.postDelayed(refreshVoiceTest, remaining);
         }
-        SimpleDateFormat format = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault());
-        var test = app.miHomeVoiceStatus.lastTest(app.brand);
-        status.append("\n最近 TEST · ");
-        if (test == null) {
-            status.append("尚未收到");
-        } else {
-            status.append(format.format(new Date(test.time())));
-            if (!test.detail().isEmpty()) status.append(" · 测试入口「").append(test.detail()).append("」");
-        }
         var control = app.miHomeVoiceStatus.lastControl(app.brand);
         if (control != null) {
+            SimpleDateFormat format = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault());
             status.append("\n最近车控 · ").append(format.format(new Date(control.time())))
                     .append(" · ").append(control.detail());
         }
@@ -1632,6 +1683,10 @@ public final class MainActivity extends Activity {
                 new int[]{foreground(MUTED, palette), foreground(INK, palette), foreground(MUTED, palette)})));
         add(card, signal, 3);
 
+        LinearLayout profiles = column();
+        addSettingsRow(profiles, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
+        add(card, profiles, 0);
+
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setSingleLine(true);
@@ -1649,15 +1704,6 @@ public final class MainActivity extends Activity {
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
-        View divider = new View(this);
-        themeStyles.bind(divider, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-        Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
-        View wakeDivider = new View(this);
-        themeStyles.bind(wakeDivider, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(wakeDivider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
         Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
@@ -1666,32 +1712,28 @@ public final class MainActivity extends Activity {
         });
         wakeRow.addView(wakeOfficial, new LinearLayout.LayoutParams(-2, dp(48)));
         add(switches, wakeRow, 0);
+        View divider = new View(this);
+        themeStyles.bind(divider, (view, palette) -> view.setBackgroundColor(
+                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
+        switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+        Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
         add(card, switches, 10);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
         Button next = button("", () -> runGalaxyKeyAction(proximity));
         add(card, next, 10);
-        LinearLayout tools = row();
-        Button profiles = button("解锁方案", () -> showUnlockProfiles(proximity), true);
         Button settings = button("钥匙设置", () -> showGalaxyKeySettings(proximity), true);
-        tools.addView(profiles, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(settings, new LinearLayout.LayoutParams(0, -2, 1));
-        add(card, tools, 4);
+        add(card, settings, 4);
 
         galaxyKeyStatusObserver = () -> {
             GalaxyKeyStep step = galaxyKeyStep(proximity);
             boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
             boolean missingOfficialApp = step == GalaxyKeyStep.CARD && !app.widgets.probe();
             String detail = switch (step) {
-                case CARD -> missingOfficialApp
-                        ? "首次连接引导（1/3）：安装并登录银河 App 后可添加小组件。\n② 允许车控授权  ③ 绑定蓝牙钥匙"
-                        : "首次连接引导（1/3）：先添加银河官方中号小组件。\n② 允许车控授权  ③ 绑定蓝牙钥匙";
-                case AUTHORIZATION -> "首次连接引导（2/3）：① 官卡已就绪 ✓\n当前：核对卡片车辆并开启允许车控\n③ 绑定蓝牙钥匙";
-                case KEY -> "首次连接引导（3/3）：① 官卡 ✓  ② 授权 ✓\n当前：请确保银河 App 已连上车辆蓝牙钥匙，点下方按钮完成绑定";
+                case CARD, AUTHORIZATION, KEY, INACTIVE -> "";
                 case READY -> !proximity.hasEnabledAction() ? "开启要使用的自动动作后即可启用监测。"
                         : "监测已暂停".equals(proximity.status()) ? "" : proximity.status();
                 case MONITORING -> proximity.monitoringSummary();
-                case INACTIVE -> "";
                 case UNSUPPORTED -> "自动监测需要 Android 12 或更新版本。";
             };
             card.setVisibility(showsHomeFeature(HomeFeature.BLUETOOTH_KEY) && step != GalaxyKeyStep.INACTIVE
@@ -1727,18 +1769,17 @@ public final class MainActivity extends Activity {
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
-            tools.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
+            settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
+            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
                 switchesBounds.topMargin = switchesTopMargin;
                 switches.setLayoutParams(switchesBounds);
             }
-            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             unlock.setChecked(proximity.enabled(ControlDirection.UNLOCK));
             lock.setChecked(proximity.enabled(ControlDirection.LOCK));
             boolean showWake = bound && proximity.enabled(ControlDirection.UNLOCK);
-            wakeDivider.setVisibility(showWake ? View.VISIBLE : View.GONE);
             wakeRow.setVisibility(showWake ? View.VISIBLE : View.GONE);
             wakeOfficial.setChecked(proximity.allowsOfficialWake());
         };
@@ -1753,7 +1794,7 @@ public final class MainActivity extends Activity {
         if (app.loadedCarKey() != proximity) return;
         GalaxyKeyStep step = galaxyKeyStep(proximity);
         boolean bound = step == GalaxyKeyStep.READY || step == GalaxyKeyStep.MONITORING;
-        AlertDialog settings = dialogs.builder().setTitle("钥匙设置")
+        AlertDialog.Builder builder = dialogs.builder()
                 .setSingleChoiceItems(new String[]{"官方小组件", "优先官方通知"}, proximity.prefersNotification() ? 1 : 0,
                         (dialog, index) -> {
                             if (app.loadedCarKey() != proximity) return;
@@ -1761,12 +1802,31 @@ public final class MainActivity extends Activity {
                             updateGalaxyNotificationAccess((AlertDialog) dialog, proximity);
                         })
                 .setNeutralButton("通知授权", (dialog, which) -> openNotificationAccess())
-                .setPositiveButton(bound ? "核对车机" : "解锁方案", (dialog, which) -> {
-                    dialog.dismiss();
-                    if (bound) chooseGalaxyProximityKey(proximity);
-                    else showUnlockProfiles(proximity);
-                })
-                .setNegativeButton("关闭", null).show();
+                .setNegativeButton("关闭", null);
+        LinearLayout header = null;
+        if (bound) {
+            builder.setTitle("钥匙设置")
+                    .setPositiveButton("核对车机", (dialog, which) -> {
+                        dialog.dismiss();
+                        chooseGalaxyProximityKey(proximity);
+                    });
+        } else {
+            header = row();
+            header.setPaddingRelative(dp(24), dp(12), dp(14), dp(4));
+            TextView title = text("钥匙设置", 22, INK, true);
+            title.setAccessibilityHeading(true);
+            header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            builder.setCustomTitle(header);
+        }
+        AlertDialog settings = builder.show();
+        if (header != null) {
+            Button profiles = button("解锁方案", () -> {
+                settings.dismiss();
+                showUnlockProfiles(proximity);
+            }, true);
+            themeStyles.bind(profiles, (view, palette) -> ((Button) view).setTextColor(foreground(MINT, palette)));
+            header.addView(profiles, new LinearLayout.LayoutParams(-2, -2));
+        }
         updateGalaxyNotificationAccess(settings, proximity);
     }
 
@@ -1866,12 +1926,8 @@ public final class MainActivity extends Activity {
             confirmGalaxyKeyBinding(review, candidate.peer());
             return;
         }
-        String guide = candidate.state().detail
-                + (candidate.state().canOpenGalaxy()
-                ? "\n\n首次连接建议：\n1. 点「打开银河 App」靠近车辆等待钥匙显示已连接；\n2. 返回本页面后会自动复检并完成身份绑定。"
-                : "");
-        AlertDialog.Builder help = dialogs.builder().setTitle("首次连接引导 · 暂无法绑定钥匙")
-                .setMessage(guide)
+        AlertDialog.Builder help = dialogs.builder().setTitle("暂无法绑定钥匙")
+                .setMessage(candidate.state().detail)
                 .setNegativeButton("返回", null)
                 .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
         if (candidate.state().canOpenGalaxy()) {
@@ -2250,6 +2306,10 @@ public final class MainActivity extends Activity {
     }
 
     private ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {
+        return addHeaderIcon(row, icon, label, clicked, false);
+    }
+
+    private ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked, boolean overPhoto) {
         ImageButton button = new ImageButton(this);
         button.setContentDescription(label);
         button.setTooltipText(label);
@@ -2259,7 +2319,8 @@ public final class MainActivity extends Activity {
         button.setStateListAnimator(null);
         button.setElevation(0f);
         themeStyles.bind(button, (view, palette) -> {
-            ((ImageButton) view).setImageTintList(ColorStateList.valueOf(palette == null ? INK : 0xfff3f8fc));
+            int tint = overPhoto && palette != null ? 0xfff3f8fc : foreground(INK, palette);
+            ((ImageButton) view).setImageTintList(ColorStateList.valueOf(tint));
             applyButtonBackground(view, palette, true);
         });
         button.setOnClickListener(view -> clicked.run());
