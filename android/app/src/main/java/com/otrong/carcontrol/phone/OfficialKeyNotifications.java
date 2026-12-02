@@ -168,6 +168,11 @@ final class OfficialKeyNotifications {
         return new Revision(notices.keySet().iterator().next(), notice.postedAt());
     }
 
+    String readyDeviceAddress() {
+        KeyNotice notice = singleNotice();
+        return notice != null && notice.ready() ? notice.deviceAddress() : "";
+    }
+
     long postedAt() {
         KeyNotice notice = singleNotice();
         return notice == null ? 0L : notice.postedAt();

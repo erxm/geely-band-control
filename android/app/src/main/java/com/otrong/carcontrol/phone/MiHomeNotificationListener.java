@@ -123,6 +123,7 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         if (BrandConfig.LYNKCO.packageName.equals(source)) {
             if (readingLynkKey && app.usesLynkKeyNotifications()) {
                 app.lynkKeyNotifications.update(this, posted);
+                app.lynkKey.noticeChanged();
                 app.changed();
             }
             return;
@@ -145,6 +146,7 @@ public class MiHomeNotificationListener extends NotificationListenerService {
             app().galaxyKeyNotifications.remove(removed.getKey());
         } else if (readingLynkKey && BrandConfig.LYNKCO.packageName.equals(source)) {
             app().lynkKeyNotifications.remove(removed.getKey());
+            app().lynkKey.noticeChanged();
             app().changed();
         }
     }

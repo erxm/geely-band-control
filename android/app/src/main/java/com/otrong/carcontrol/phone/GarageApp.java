@@ -57,6 +57,7 @@ public final class GarageApp extends Application {
     ActionRouter actions;
     MiHomeVoiceStatus miHomeVoiceStatus;
     private GalaxyProximity carKey;
+    LynkKeyAutomation lynkKey;
     private SharedPreferences prefs;
     private ModuleSettings modules;
     private Runnable observer;
@@ -89,6 +90,7 @@ public final class GarageApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        lynkKey = new LynkKeyAutomation(this, prefs);
         modules = new ModuleSettings(prefs);
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
@@ -177,6 +179,7 @@ public final class GarageApp extends Application {
         }
         if (brand == selected) return;
 
+        lynkKey.stop();
         disarm();
         carKey = null;
         voiceIngress.stop();
@@ -419,7 +422,9 @@ public final class GarageApp extends Application {
         return carKey != null && carKey.running() && carKey.hasEnabledAction() && carKey.prefersNotification();
     }
 
-    boolean usesLynkKeyNotifications() { return brand == BrandConfig.LYNKCO && lynkKeyPanelActive; }
+    boolean usesLynkKeyNotifications() {
+        return brand == BrandConfig.LYNKCO && (lynkKeyPanelActive || lynkKey != null && lynkKey.run() != null);
+    }
 
     void setLynkKeyPanelActive(boolean active) {
         if (lynkKeyPanelActive == active) return;

@@ -77,6 +77,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
@@ -162,6 +163,15 @@ public final class MainActivity extends Activity {
     private Button lynkKeyUnlock;
     private Button lynkKeyLock;
     private AlertDialog lynkKeyConfirmation;
+    private LinearLayout lynkAutomationControls;
+    private TextView lynkAutomationStatus;
+    private Button lynkBindVehicle;
+    private Button lynkMonitor;
+    private Switch lynkAutoUnlock;
+    private Switch lynkAutoLock;
+    private Set<String> lynkLearningPeers;
+    private long lynkLearningUntil;
+    private boolean updatingLynkAutomation;
     private Runnable galaxyKeyStatusObserver;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
@@ -1665,18 +1675,7 @@ public final class MainActivity extends Activity {
         add(card, lynkKeyStatus, 6);
         lynkKeyAccess = button("授予通知使用权", this::openNotificationAccess);
         add(card, lynkKeyAccess, 8);
-        add(card, button("打开领克 App", () -> {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(BrandConfig.LYNKCO.packageName);
-            if (launch != null) {
-                try {
-                    startActivity(launch);
-                    return;
-                } catch (ActivityNotFoundException | SecurityException unavailable) {
-                    // The app may have changed since lookup.
-                }
-            }
-            toast("请安装并打开中国版领克 App");
-        }), 8);
+        add(card, button("打开领克 App", this::openLynkApp), 8);
 
         LinearLayout buttons = row();
         lynkKeyUnlock = button("解锁", () -> confirmLynkKeyAction(ControlDirection.UNLOCK, "解锁"));
@@ -1690,7 +1689,147 @@ public final class MainActivity extends Activity {
         lynkKeyResult.setVisibility(View.GONE);
         lynkKeyResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(card, lynkKeyResult, 6);
+
+        lynkAutomationControls = column();
+        lynkAutomationStatus = text("", 13, MUTED, false);
+        add(lynkAutomationControls, lynkAutomationStatus, 0);
+        lynkBindVehicle = button("识别本车", this::learnLynkVehicle);
+        add(lynkAutomationControls, lynkBindVehicle, 8);
+        lynkAutoUnlock = styledSwitch("靠近解锁");
+        lynkAutoLock = styledSwitch("离开闭锁");
+        lynkAutoUnlock.setOnCheckedChangeListener((view, checked) -> saveLynkAutomation());
+        lynkAutoLock.setOnCheckedChangeListener((view, checked) -> saveLynkAutomation());
+        add(lynkAutomationControls, lynkAutoUnlock, 4);
+        add(lynkAutomationControls, lynkAutoLock, 0);
+        lynkMonitor = button("启动息屏监测", this::toggleLynkMonitoring);
+        add(lynkAutomationControls, lynkMonitor, 6);
+        add(card, lynkAutomationControls, 14);
         return card;
+    }
+
+    private void openLynkApp() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(BrandConfig.LYNKCO.packageName);
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                return;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // The app may have changed since lookup.
+            }
+        }
+        toast("请安装并打开中国版领克 App");
+    }
+
+    private void saveLynkAutomation() {
+        if (!updatingLynkAutomation) app.lynkKey.configure(lynkAutoUnlock.isChecked(), lynkAutoLock.isChecked());
+    }
+
+    private void updateLynkAutomation() {
+        var key = app.lynkKey;
+        lynkAutomationControls.setVisibility(key.supported() ? View.VISIBLE : View.GONE);
+        if (!key.supported()) return;
+        if (SystemClock.elapsedRealtime() > lynkLearningUntil) lynkLearningPeers = null;
+        boolean learning = lynkLearningPeers != null;
+        boolean bound = !key.address().isEmpty();
+        boolean running = key.run() != null;
+        lynkBindVehicle.setText(learning ? "完成本车识别" : bound ? "重新识别本车" : "识别本车");
+        lynkBindVehicle.setEnabled(!running);
+        updatingLynkAutomation = true;
+        lynkAutoUnlock.setChecked(key.unlock());
+        lynkAutoLock.setChecked(key.lock());
+        updatingLynkAutomation = false;
+        lynkAutoUnlock.setEnabled(bound && !running);
+        lynkAutoLock.setEnabled(bound && !running);
+        lynkMonitor.setText(running ? "停止息屏监测" : "启动息屏监测");
+        lynkMonitor.setEnabled(running || bound && (key.unlock() || key.lock()));
+        String status = learning ? "请在领克 App 连接手机钥匙，返回后点「完成本车识别」。"
+                : !key.status().isEmpty() ? key.status() : bound ? "已绑定本车，等待开启息屏监测"
+                : "绑定本车后，可试用靠近解锁和离开闭锁。";
+        if (bound && !running && !learning) {
+            String address = key.address();
+            status += " · 设备尾号 " + address.substring(address.length() - 5);
+        }
+        if (!status.contentEquals(lynkAutomationStatus.getText())) lynkAutomationStatus.setText(status);
+    }
+
+    private void learnLynkVehicle() {
+        if (app.brand != BrandConfig.LYNKCO || !resumed || !app.lynkKey.supported()) return;
+        if (!MiHomeNotificationListener.hasAccess(this)) {
+            openNotificationAccess();
+            return;
+        }
+        if (!hasGalaxyProximityPermissions(this::learnLynkVehicle)) return;
+        if (!app.voiceListenerConnected()) {
+            toast("请等待通知监听连接后重试");
+            return;
+        }
+        MiHomeNotificationListener.refreshLynkKeyNotifications();
+        var notices = app.lynkKeyNotifications;
+        Set<String> connected = BleCarTransport.connectedAddresses(this);
+        String address = notices.readyDeviceAddress();
+        if (notices.ready() && !address.isEmpty() && connected.contains(address)) {
+            confirmLynkVehicle(address);
+            return;
+        }
+        if (lynkLearningPeers != null && SystemClock.elapsedRealtime() <= lynkLearningUntil) {
+            if (!notices.ready()) {
+                toast("请先在领克 App 连上手机钥匙");
+                return;
+            }
+            String learned = LynkKeyLink.newPeer(lynkLearningPeers, connected);
+            if (learned != null && (address.isEmpty() || learned.equalsIgnoreCase(address))) {
+                confirmLynkVehicle(learned);
+                return;
+            }
+            lynkLearningPeers = null;
+            updateLynkAutomation();
+            toast("本次连接无法唯一匹配本车，请断开手机钥匙后重新识别");
+            return;
+        }
+        if (notices.ready()) {
+            dialogs.builder().setTitle("开始识别本车")
+                    .setMessage("请在领克 App 暂时断开手机钥匙，保持蓝牙开启，回来再点「识别本车」。")
+                    .setNegativeButton("取消", null).setPositiveButton("打开领克 App", (dialog, which) -> openLynkApp()).show();
+            return;
+        }
+        lynkLearningPeers = Set.copyOf(connected);
+        lynkLearningUntil = SystemClock.elapsedRealtime() + 120_000L;
+        updateLynkAutomation();
+        dialogs.builder().setTitle("现在连接本车")
+                .setMessage("请连接领克手机钥匙，并在两分钟内返回完成识别。期间请保持其他蓝牙设备的连接状态。")
+                .setNegativeButton("稍后", null).setPositiveButton("打开领克 App", (dialog, which) -> openLynkApp()).show();
+    }
+
+    private void confirmLynkVehicle(String address) {
+        var revision = app.lynkKeyNotifications.readyRevision();
+        dialogs.builder().setTitle("确认绑定本车")
+                .setMessage("请确认领克 App 当前只连接你的测试车。检测到的设备尾号为 " + address.substring(address.length() - 5)
+                        + "。重新绑定后需要再次开启自动动作。")
+                .setNegativeButton("取消", null).setPositiveButton("绑定", (dialog, which) -> {
+                    MiHomeNotificationListener.refreshLynkKeyNotifications();
+                    if (revision == null || !revision.equals(app.lynkKeyNotifications.readyRevision())
+                            || !BleCarTransport.connectedAddresses(this).contains(address)) {
+                        toast("连接已变化，请重新识别本车");
+                        return;
+                    }
+                    lynkLearningPeers = null;
+                    app.lynkKey.bind(address);
+                }).show();
+    }
+
+    private void toggleLynkMonitoring() {
+        if (app.lynkKey.run() != null) {
+            app.lynkKey.stop();
+            return;
+        }
+        if (!hasGalaxyProximityPermissions(this::toggleLynkMonitoring)) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, VOICE_NOTIFICATIONS_REQUEST);
+            toast("允许通知以后，再点「启动息屏监测」");
+            return;
+        }
+        String message = app.lynkKey.start();
+        if (!message.isEmpty()) toast(message);
     }
 
     private void updateLynkKeyPanel() {
@@ -1699,6 +1838,7 @@ public final class MainActivity extends Activity {
         boolean active = visible && resumed && (settingsPage == null || settingsPage.getVisibility() != View.VISIBLE);
         app.setLynkKeyPanelActive(active);
         if (!visible) return;
+        updateLynkAutomation();
 
         boolean access = MiHomeNotificationListener.hasAccess(this);
         boolean listening = active && access && app.voiceListenerConnected();

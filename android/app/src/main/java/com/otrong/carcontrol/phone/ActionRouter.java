@@ -14,6 +14,8 @@ import android.util.Log;
 
 import com.otrong.carcontrol.phone.MiHomeVoiceStatus.ControlStage;
 
+import java.util.function.BooleanSupplier;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -429,6 +431,17 @@ final class ActionRouter {
         if (!app.usesLynkKeyNotifications() || !app.phoneVisible() || keyguard == null || keyguard.isKeyguardLocked()) {
             return "请解锁手机并打开领克蓝牙钥匙卡片";
         }
+        return dispatchLynkKeyButton(direction, reviewed, null);
+    }
+
+    String executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
+                               BooleanSupplier verifyVehicle) {
+        if (!app.lynkKey.current(run) || !run.enabled(direction)) return "自动动作已停止";
+        return dispatchLynkKeyButton(direction, null, verifyVehicle);
+    }
+
+    private String dispatchLynkKeyButton(ControlDirection direction, OfficialKeyNotifications.Revision reviewed,
+                                         BooleanSupplier verifyVehicle) {
         if (!app.voiceListenerConnected() || !MiHomeNotificationListener.hasAccess(app)) return "请授予通知使用权";
         long now = SystemClock.elapsedRealtime();
         if (now < nextLynkKeyActionAt) return "操作过快，请先核对实车锁态";
@@ -438,8 +451,17 @@ final class ActionRouter {
         MiHomeNotificationListener.refreshLynkKeyNotifications();
         OfficialKeyNotifications notices = app.lynkKeyNotifications;
         OfficialKeyNotifications.Button button = notices.button(direction);
-        if (reviewed == null || !reviewed.equals(notices.readyRevision()) || button == null) {
-            return "领克钥匙通知已变化，请重新核对车辆";
+        if (verifyVehicle == null) {
+            if (reviewed == null || !reviewed.equals(notices.readyRevision()) || button == null) {
+                return "领克钥匙通知已变化，请重新核对车辆";
+            }
+            app.lynkKey.manualAction();
+        } else {
+            if (button == null || !verifyVehicle.getAsBoolean()) return "领克钥匙连接或同车证据已变化";
+            Boolean locked = notices.explicitLockState();
+            if (locked != null && locked == (direction == ControlDirection.LOCK)) {
+                return locked ? "官方通知显示已闭锁" : "官方通知显示已解锁";
+            }
         }
         nextLynkKeyActionAt = now + 2_000L;
         try {
