@@ -314,7 +314,7 @@ final class ActionRouter {
         reportMiHomeResult(pending.title(), result);
     }
 
-    private static boolean matchesLynkToggle(BrandAdapter.Target target, LynkConfirmation toggle) {
+    static boolean matchesLynkToggle(BrandAdapter.Target target, LynkConfirmation toggle) {
         return switch (toggle) {
             case WINDOW_TOGGLE -> target.isLynkWindow();
             case LOCK_TOGGLE -> target.isLynkLock();

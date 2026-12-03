@@ -1,0 +1,93 @@
+package com.otrong.carcontrol.phone;
+
+import android.appwidget.AppWidgetManager;
+
+import org.junit.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+public final class MiHomeCommandListTest {
+    private static final int CARD = 17;
+
+    @Test public void rereadReplacesConfigurationAndSeparatesLockDirectionFromPresence() {
+        BrandConfig brand = BrandConfig.GALAXY;
+        String first = brand.slots.get(0);
+        var before = MiHomeCommandList.read(brand, CARD, true, Set.of(first),
+                Map.of(CarAction.LOCK, control(brand, CARD, first, ControlDirection.UNLOCK, null)));
+        assertEquals(List.of("车锁"), before.functions());
+        assertEquals("已配置", status(before, "GALAXY_V1:UNLOCK"));
+        assertEquals("已配置 · 当前方向不可用", status(before, "GALAXY_V1:LOCK"));
+        assertEquals("未配置", status(before, "GALAXY_V1:FIND"));
+
+        var after = MiHomeCommandList.read(brand, CARD, true, Set.of(first),
+                Map.of(CarAction.FIND, control(brand, CARD, first, null, null)));
+        assertEquals(List.of("寻车"), after.functions());
+        assertEquals("未配置", status(after, "GALAXY_V1:UNLOCK"));
+        assertEquals("已配置", status(after, "GALAXY_V1:FIND"));
+    }
+
+    @Test public void unreadableAndPartialCardsDoNotAssertAbsence() {
+        BrandConfig brand = BrandConfig.GEELY;
+        String first = brand.slots.get(0);
+        String second = brand.slots.get(1);
+        var live = Map.of(CarAction.LOCK, control(brand, CARD, first, null, null),
+                CarAction.CLIMATE, new BrandAdapter.Control(null, "加载中"));
+        var partial = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second), live);
+        assertEquals(MiHomeCommandList.CardState.PARTIAL, partial.state());
+        assertEquals("已配置 · 当前方向待确认", status(partial, "GEELY_V1:LOCK"));
+        assertEquals("配置待确认", status(partial, "GEELY_V1:CLIMATE"));
+
+        var unreadable = MiHomeCommandList.read(brand, CARD, false, Set.of(first), live);
+        assertEquals(MiHomeCommandList.CardState.UNREADABLE, unreadable.state());
+        assertTrue(unreadable.functions().isEmpty());
+        assertEquals("配置待确认", status(unreadable, "GEELY_V1:LOCK"));
+        var unbound = MiHomeCommandList.read(brand, AppWidgetManager.INVALID_APPWIDGET_ID, false, Set.of(), Map.of());
+        assertEquals("未绑定小组件", status(unbound, "GEELY_V1:LOCK"));
+        assertEquals("仅测试通知接收", status(unbound, "GEELY_V1:TEST"));
+    }
+
+    @Test public void lynkReadsCategoryInsteadOfSlotAndFlagsDuplicateRoutes() {
+        BrandConfig brand = BrandConfig.LYNKCO;
+        String first = brand.slots.get(0);
+        String second = brand.slots.get(1);
+        var live = Map.of(CarAction.LYNK_UNLOCK, control(brand, CARD, first, null, LynkWidgetIcons.Kind.FIND),
+                CarAction.LYNK_WINDOW, control(brand, CARD, second, null, LynkWidgetIcons.Kind.FIND));
+        var state = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second), live);
+        assertEquals(List.of("寻车"), state.functions());
+        assertEquals("已配置 · 有多个同类按钮", status(state, "LYNKCO_V1:FIND"));
+        assertEquals("未配置", status(state, "LYNKCO_V1:LOCK_TOGGLE"));
+    }
+
+    @Test public void switchesNamespaceAndExcludesTargetsFromAnotherBrandOrCard() {
+        BrandConfig brand = BrandConfig.GEELY;
+        String first = brand.slots.get(0);
+        String second = brand.slots.get(1);
+        var stale = Map.of(CarAction.LOCK, control(BrandConfig.GALAXY, CARD, first, null, null),
+                CarAction.FIND, control(brand, CARD + 1, second, null, null));
+        var geely = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second), stale);
+        assertTrue(geely.functions().isEmpty());
+        assertTrue(geely.rows().stream().allMatch(row -> row.code().startsWith("GEELY_V1:")));
+
+        String zeekrSlot = BrandConfig.ZEEKR.slots.get(0);
+        var zeekr = MiHomeCommandList.read(BrandConfig.ZEEKR, CARD, true, Set.of(zeekrSlot),
+                Map.of(CarAction.FIND, control(BrandConfig.ZEEKR, CARD, zeekrSlot, null, null)));
+        assertEquals(List.of("寻车"), zeekr.functions());
+        assertEquals(List.of("ZEEKR_V1:TEST"), zeekr.rows().stream().map(MiHomeCommandList.Row::code).toList());
+        assertEquals("仅测试通知接收", status(zeekr, "ZEEKR_V1:TEST"));
+    }
+
+    private static BrandAdapter.Control control(BrandConfig brand, int cardId, String slot,
+                                                ControlDirection direction, LynkWidgetIcons.Kind icon) {
+        return new BrandAdapter.Control(new BrandAdapter.Target(brand.brand, cardId, 1, slot, "", "", "",
+                direction, icon, 0), "");
+    }
+
+    private static String status(MiHomeCommandList.Snapshot snapshot, String code) {
+        return snapshot.rows().stream().filter(row -> row.code().equals(code)).findFirst().orElseThrow().status();
+    }
+}

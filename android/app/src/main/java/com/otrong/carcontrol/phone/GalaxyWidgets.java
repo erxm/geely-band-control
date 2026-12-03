@@ -422,6 +422,20 @@ class GalaxyWidgets implements BrandAdapter {
         return cards.get(card.id) == card && config.normalLayout.equals(card.view.layout);
     }
 
+    boolean canReadControlConfiguration(Card card) {
+        return hasNormalLayout(card) && !showsSetup(card) && !showsUnavailable(card)
+                && (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE || card.validReading)
+                && providerVersion() != null && !tree.loading(card.view) && !tree.confirmationVisible(card.view);
+    }
+
+    Set<String> visibleControlSlots(Card card) {
+        Set<String> slots = new HashSet<>();
+        for (String slot : config.slots) {
+            if (tree.slotVisible(card.view, slot)) slots.add(slot);
+        }
+        return slots;
+    }
+
     private void recordReading(Card card) {
         if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
             card.latest = VehicleStatus.EMPTY;
