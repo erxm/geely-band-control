@@ -1,9 +1,6 @@
 <template>
   <stack class="page">
-    <div class="home-layout-pending" if="{{ !homeLayoutReady }}">
-      <text class="home-layout-pending-text">正在载入车况…</text>
-    </div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !useTwoPageShell }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -75,7 +72,7 @@
         </div>
       </div>
     </scroll>
-    <stack class="watch-shell watch-shell-classic" if="{{ homeLayoutReady && useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="watch-home-top">
