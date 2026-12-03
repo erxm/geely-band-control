@@ -16,6 +16,9 @@ final class CarProximityEngine {
     private static final long ABANDONED_WAKE_SILENCE_MS = 30_000L;
 
     record TransitionEntry(long timeMs, String fromState, String toState, String detail) {}
+    private record FarEvidence(long atMs, GalaxyUnlockProfiles.Choice profile, boolean awaitingNewAddressSample) {
+        boolean freshAt(long now, long maxAgeMs) { return now >= atMs && now - atMs <= maxAgeMs; }
+    }
 
     private final GalaxyProximityPolicy.Tuning tuning;
     private final List<TransitionEntry> transitions = new ArrayList<>();
@@ -40,6 +43,7 @@ final class CarProximityEngine {
     // Starts at wake acceptance and advances on range samples or loss of the bound link.
     private long lastWakeActivityAtMs = -1L;
     private boolean departureFarRun;
+    private FarEvidence addressChangeFar;
 
     CarProximityEngine() {
         this(GalaxyProximityPolicy.Tuning.DEFAULT);
@@ -55,6 +59,7 @@ final class CarProximityEngine {
         if (revision == nextRevision) return;
         revision = nextRevision;
         acceptAfterElapsedMs = nowElapsedMs;
+        addressChangeFar = null;
         resetDistanceEvidence();
         recordTransition("ANY", "WAITING", "sync_revision=" + nextRevision);
     }
@@ -64,6 +69,7 @@ final class CarProximityEngine {
         unlockSelectionRevision = nextRevision;
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         upcoming = null;
+        addressChangeFar = null;
     }
 
     long unlockSelectionRevision() { return unlockSelectionRevision; }
@@ -79,8 +85,30 @@ final class CarProximityEngine {
         acceptAfterElapsedMs = nowElapsedMs;
         resetDistanceEvidence();
         upcoming = null;
+        addressChangeFar = null;
         observed = null;
         clearRefreshState();
+    }
+
+    void resetRangingAfterDisconnect(long now) {
+        FarEvidence confirmedFar = recentFarForAddressChange(now);
+        resetRanging(now);
+        addressChangeFar = confirmedFar;
+    }
+
+    void resetRangingForAddressChange(long nextRevision, long now) {
+        FarEvidence confirmedFar = recentFarForAddressChange(now);
+        syncSettings(nextRevision, now);
+        resetRanging(now);
+        if (confirmedFar != null) {
+            addressChangeFar = new FarEvidence(confirmedFar.atMs(), confirmedFar.profile(), true);
+        }
+    }
+
+    private FarEvidence recentFarForAddressChange(long now) {
+        FarEvidence far = addressChangeFar;
+        return far != null && !far.awaitingNewAddressSample() && !unlockPathChosenThisApproach()
+                && far.freshAt(now, tuning.requestAgeMs()) ? far : null;
     }
 
     void changeSampleSource() {
@@ -195,6 +223,7 @@ final class CarProximityEngine {
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
         if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
+        if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) addressChangeFar = null;
         upcoming = next;
     }
 
@@ -213,6 +242,11 @@ final class CarProximityEngine {
         if (lastSampleAtMs >= 0 && at - lastSampleAtMs > tuning.sampleAgeMs()) {
             departureFarRun = false;
         }
+        if (unlockEnabled) {
+            restoreFarAfterAddressChange(now, profileChooser);
+        } else {
+            addressChangeFar = null;
+        }
         GalaxyProximityPolicy.Visit prevLockVisit = lockPolicy.visit();
         GalaxyProximityPolicy.Visit prevUnlockVisit = unlockPolicy.visit();
         int rssi = sample.rssi();
@@ -224,6 +258,11 @@ final class CarProximityEngine {
             if (upcoming != null) {
                 unlockPolicy.receive(rssi, at, now, upcoming);
                 observeUnlockPath(at, prevUnlockVisit);
+                if (unlockPolicy.sustainedFarAt(now) && !unlockPathChosenThisApproach()) {
+                    addressChangeFar = new FarEvidence(at, unlockPolicy.sensitivity(), false);
+                } else if (unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR) {
+                    addressChangeFar = null;
+                }
             }
         }
         if (lockPolicy.visit() != prevLockVisit) {
@@ -238,6 +277,16 @@ final class CarProximityEngine {
         lastSampleAtMs = at;
         lastRssi = rssi;
         return true;
+    }
+
+    private void restoreFarAfterAddressChange(long now, Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
+        FarEvidence far = addressChangeFar;
+        if (far == null || !far.awaitingNewAddressSample()) return;
+        addressChangeFar = null;
+        if (unlockPathChosenThisApproach() || !far.freshAt(now, tuning.requestAgeMs())
+                || !far.profile().equals(profileChooser.get())) return;
+        armUnlockFromConfirmedFar(far.profile());
+        recordTransition("UNLOCK:WAITING", "UNLOCK:AWAY", "same_vehicle_address_change");
     }
 
     boolean wakeMayBeAbandoned(long at) {
@@ -332,6 +381,7 @@ final class CarProximityEngine {
         revision = -1;
         unlockSelectionRevision = -1;
         upcoming = null;
+        addressChangeFar = null;
         resetDistanceEvidence();
         observed = null;
         clearRefreshState();

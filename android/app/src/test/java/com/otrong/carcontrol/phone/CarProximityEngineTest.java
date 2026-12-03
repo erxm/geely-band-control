@@ -60,6 +60,89 @@ public final class CarProximityEngineTest {
         assertFalse(pack.supportsProximity(CarAction.FIND, null));
     }
 
+    @Test public void verifiedAddressChangeAfterDisconnectRequiresFreshStableNearSamples() {
+        CarProximityEngine engine = confirmedFar();
+        engine.setAclConnected(false, 11_000);
+        engine.resetRangingAfterDisconnect(11_000);
+        engine.resetRangingForAddressChange(2, 14_000);
+        // The service starts a fresh sample window for the new connection.
+        engine.resetDistanceEvidence();
+
+        var profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        assertFalse(engine.recordSample(new CarTransport.Sample("previous", -62, 13_999, 14_000, "ble_scan"),
+                true, true, () -> profile));
+        samples(engine, -62, 14_000, 15_000);
+        assertNull(engine.nextProposal(15_000));
+        samples(engine, -62, 16_000, 16_000);
+        var unlock = engine.nextProposal(16_000);
+        assertNotNull(unlock);
+        assertEquals(ControlDirection.UNLOCK, unlock.direction());
+        assertTrue(engine.isProposalValid(ControlDirection.UNLOCK, 2, 16_000, unlock, LocalDateTime.now()));
+
+        engine.consumeProposal(ControlDirection.UNLOCK);
+        engine.markUnlocked();
+        engine.resetRangingForAddressChange(3, 16_500);
+        samples(engine, -62, 17_000, 19_000);
+        assertNull(engine.nextProposal(19_000));
+    }
+
+    @Test public void verifiedAddressChangeCanBridgeAnExpiredSampleWindow() {
+        CarProximityEngine engine = confirmedFar();
+        assertFalse(engine.sampleFresh(14_000));
+        assertNull(engine.nextProposal(14_000));
+        engine.resetRangingForAddressChange(2, 14_000);
+        samples(engine, -62, 14_000, 16_000);
+        var unlock = engine.nextProposal(16_000);
+        assertNotNull(unlock);
+        assertEquals(ControlDirection.UNLOCK, unlock.direction());
+    }
+
+    @Test public void addressChangeCannotCarryFarEvidencePastItsDeadline() {
+        CarProximityEngine engine = confirmedFar();
+        engine.resetRangingForAddressChange(2, 14_000);
+        samples(engine, -62, 23_000, 25_000);
+        assertNull(engine.nextProposal(25_000));
+    }
+
+    @Test public void anotherAddressChangeRequiresItsOwnFarDwell() {
+        CarProximityEngine engine = confirmedFar();
+        engine.resetRangingForAddressChange(2, 11_000);
+        samples(engine, -90, 11_000, 12_000);
+        engine.resetRangingForAddressChange(3, 13_000);
+        samples(engine, -62, 13_000, 15_000);
+        assertNull(engine.nextProposal(15_000));
+    }
+
+    @Test public void changingUnlockSelectionInvalidatesCarriedFarEvidence() {
+        CarProximityEngine engine = confirmedFar();
+        engine.resetRangingForAddressChange(2, 11_000);
+        engine.syncUnlockSelection(2);
+        samples(engine, -62, 11_000, 13_000);
+        assertNull(engine.nextProposal(13_000));
+    }
+
+    @Test public void officialWakeRetainsTheUnlockOpportunityAcrossAddressChange() {
+        CarProximityEngine engine = confirmedFar();
+        engine.resetRangingForAddressChange(2, 11_000);
+        engine.markOfficialWakeChosen(11_000);
+        samples(engine, -62, 11_000, 13_000);
+        assertTrue(engine.officialWakeChosen());
+        assertNull(engine.nextProposal(13_000));
+    }
+
+    @Test public void ordinaryRangingResetStillRequiresFreshFarDwell() {
+        CarProximityEngine engine = confirmedFar();
+        engine.resetRangingAfterDisconnect(11_000);
+        samples(engine, -62, 12_000, 14_000);
+        assertNull(engine.nextProposal(14_000));
+
+        engine = confirmedFar();
+        engine.resetRanging(11_000);
+        engine.resetRangingForAddressChange(2, 12_000);
+        samples(engine, -62, 12_000, 14_000);
+        assertNull(engine.nextProposal(14_000));
+    }
+
     @Test public void losingUnlockProfileCancelsUnlockWithoutResettingLockRanging() {
         CarProximityEngine engine = new CarProximityEngine();
         GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
@@ -219,6 +302,15 @@ public final class CarProximityEngineTest {
         samples(engine, -92, 2_000, 2_000);
         engine.markOfficialWakeChosen(2_000);
         samples(engine, -92, 3_000, 10_000);
+        return engine;
+    }
+
+    private static CarProximityEngine confirmedFar() {
+        CarProximityEngine engine = new CarProximityEngine();
+        engine.syncSettings(1, 1_000);
+        engine.syncUnlockSelection(1);
+        samples(engine, -90, 1_000, 10_000);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
         return engine;
     }
 
