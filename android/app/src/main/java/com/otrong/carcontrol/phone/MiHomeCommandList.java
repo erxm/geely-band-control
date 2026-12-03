@@ -1,0 +1,85 @@
+package com.otrong.carcontrol.phone;
+
+import android.appwidget.AppWidgetManager;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Configuration shown on the copy page, derived from the current official card. */
+final class MiHomeCommandList {
+    enum CardState { UNBOUND, UNREADABLE, PARTIAL, READABLE }
+
+    record Row(String label, String status, String code) {
+        @Override public String toString() { return label + " · " + status + "\n" + code; }
+    }
+    record Snapshot(CardState state, List<String> functions, List<Row> rows) {}
+
+    static Snapshot read(BrandConfig brand, int cardId, boolean readable, Set<String> visibleSlots,
+                         Map<CarAction, BrandAdapter.Control> controls) {
+        Map<CarAction, BrandAdapter.Target> targets = new LinkedHashMap<>();
+        Set<String> resolvedSlots = new LinkedHashSet<>();
+        Set<String> functions = new LinkedHashSet<>();
+        if (readable) {
+            controls.forEach((action, control) -> {
+                BrandAdapter.Target target = control.target();
+                if (target == null || target.brand() != brand.brand || target.cardId() != cardId
+                        || !visibleSlots.contains(target.slot())) return;
+                String label = brand == BrandConfig.LYNKCO ? target.lynkCategory() : action.label;
+                if (label.isEmpty()) return;
+                targets.put(action, target);
+                resolvedSlots.add(target.slot());
+                functions.add("锁".equals(label) ? "车锁" : label);
+            });
+        }
+        CardState state;
+        if (cardId == AppWidgetManager.INVALID_APPWIDGET_ID) state = CardState.UNBOUND;
+        else if (!readable) state = CardState.UNREADABLE;
+        else if (resolvedSlots.containsAll(visibleSlots)) state = CardState.READABLE;
+        else state = CardState.PARTIAL;
+
+        List<Row> rows = new ArrayList<>();
+        for (MiHomeVoice.Command command : MiHomeVoice.commands(brand.namespace)) {
+            rows.add(new Row(label(brand, command), status(brand, command, targets, state),
+                    brand.namespace + ":" + command.name()));
+        }
+        return new Snapshot(state, List.copyOf(functions), List.copyOf(rows));
+    }
+
+    private static String status(BrandConfig brand, MiHomeVoice.Command command,
+                                 Map<CarAction, BrandAdapter.Target> targets, CardState state) {
+        if (command == MiHomeVoice.Command.TEST) return "仅测试通知接收";
+        LynkConfirmation toggle = MiHomeVoice.toggle(brand.namespace, command);
+        String missing = switch (state) {
+            case READABLE -> "未配置";
+            case UNBOUND -> "未绑定小组件";
+            case PARTIAL, UNREADABLE -> "配置待确认";
+        };
+        if (toggle != null) {
+            long matches = targets.values().stream().filter(target -> ActionRouter.matchesLynkToggle(target, toggle)).count();
+            if (matches > 1) return "已配置 · 有多个同类按钮";
+            return matches == 1 ? "已配置" : missing;
+        }
+        BrandAdapter.Target target = targets.get(MiHomeVoice.action(brand.namespace, command));
+        if (target == null) return missing;
+        if (command.directionBlock(target.direction()).isEmpty()) return "已配置";
+        return target.direction() == null ? "已配置 · 当前方向待确认" : "已配置 · 当前方向不可用";
+    }
+
+    private static String label(BrandConfig brand, MiHomeVoice.Command command) {
+        if (brand != BrandConfig.LYNKCO) return command.label;
+        return switch (command) {
+            case LOCK_TOGGLE -> "切换车锁（免标记，可上锁或解锁）";
+            case WINDOW_TOGGLE -> "切换车窗（免标记，可开窗或关窗）";
+            case TRUNK_TOGGLE -> "切换后备箱（免标记，可打开或关闭）";
+            case FIND -> "寻车（无状态直达）";
+            case ENGINE -> "发动机（远程启停）";
+            case HEAT -> "快速升温";
+            case COOL -> "快速降温";
+            default -> command.label;
+        };
+    }
+}

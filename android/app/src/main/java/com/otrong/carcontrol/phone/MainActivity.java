@@ -51,6 +51,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -77,6 +78,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
@@ -157,7 +159,11 @@ public final class MainActivity extends Activity {
     private TextView voiceNotificationWarning;
     private Button voiceNotificationAccess;
     private Button voiceSetup;
+    private MiHomeCopyPage miHomeCopyPage;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
+
+    private record MiHomeCopyPage(BrandConfig brand, AlertDialog dialog, TextView summary,
+                                  List<MiHomeCommandList.Row> rows, ArrayAdapter<MiHomeCommandList.Row> adapter) {}
     private final Runnable checkVoiceListener = this::updateMiHomeVoiceStatus;
     private long voiceListenerConnectDeadline;
     private LinearLayout keyPanel;
@@ -314,6 +320,9 @@ public final class MainActivity extends Activity {
         updateSettingsSummary();
         applyRecentTaskVisibility(app.hideFromRecents());
         updateVoiceControls();
+        if (miHomeCopyPage != null) {
+            updateMiHomeCopyPage(app.widgets.primary(), app.widgets.resolve());
+        }
         OppoVoiceShortcut.sync(this, app.oppoEnabled());
         Intent entry = getIntent();
         if (entry != null && SHOW_OPPO_CONFIRMATION.equals(entry.getAction())) {
@@ -1049,6 +1058,7 @@ public final class MainActivity extends Activity {
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null ? View.GONE : View.VISIBLE);
         if (card == null) {
+            updateMiHomeCopyPage(null, Map.of());
             phoneConfirmation.setVisibility(View.GONE);
             boolean hasProvider = app.widgets != null && app.widgets.probe();
             setupStatus.setText(app.needsBrandSelection() ? "请先选择车辆品牌"
@@ -1057,7 +1067,9 @@ public final class MainActivity extends Activity {
             addWidget.setEnabled(hasProvider && pendingBind == NO_WIDGET);
             return;
         }
-        updateBandControls(app.widgets.resolve());
+        Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
+        updateMiHomeCopyPage(card, controls);
+        updateBandControls(controls);
         if (app.widgets.showsUnavailable(card)) {
             mappingStatus.setText("当前车辆不支持远程控制");
         } else if (app.brand.recognizedIconsOnly() && app.widgets.showsSetup(card)) {
@@ -1321,32 +1333,80 @@ public final class MainActivity extends Activity {
     }
 
     private void showVoiceCommands() {
-        String namespace = app.brand.namespace;
-        MiHomeVoice.Command[] commands = MiHomeVoice.commands(namespace);
-        String[] choices = new String[commands.length];
-        String[] codes = new String[commands.length];
-        for (int index = 0; index < commands.length; index++) {
-            MiHomeVoice.Command command = commands[index];
-            String label = "LYNKCO_V1".equals(namespace) ? switch (command) {
-                case TEST -> command.label;
-                case LOCK_TOGGLE -> "切换车锁（免标记，可上锁或解锁）";
-                case WINDOW_TOGGLE -> "切换车窗（免标记，可开窗或关窗）";
-                case TRUNK_TOGGLE -> "切换后备箱（免标记，可打开或关闭）";
-                case FIND -> "寻车（无状态直达）";
-                case ENGINE -> "发动机（远程启停）";
-                case SUNROOF -> "天窗";
-                case HEAT -> "快速升温";
-                case COOL -> "快速降温";
-                default -> command.label;
-            } : command.label;
-            codes[index] = namespace + ":" + command.name();
-            choices[index] = label + "\n" + codes[index];
+        BrandConfig brand = app.brand;
+        AlertDialog.Builder builder = dialogs.builder();
+        ListView list = new ListView(builder.getContext());
+        LinearLayout header = column();
+        header.setPadding(dp(24), dp(8), dp(24), dp(12));
+        add(header, text("米家语音仅支持当前官方小组件已配置的功能。"
+                + "请在" + brand.appName + " App 的小组件配置中添加功能，返回后点「刷新配置」。",
+                15, INK, false), 0);
+        TextView summary = text("", 15, MUTED, false);
+        add(header, summary, 10);
+        if (brand == BrandConfig.ZEEKR) {
+            add(header, text("极氪当前仅提供 TEST 通知接收测试，车控功能暂无米家指令码。",
+                    15, MUTED, false), 8);
         }
-        dialogs.builder()
-                .setTitle("指令码")
-                .setItems(choices, (dialog, index) -> showMiHomeSetupGuide(codes[index]))
-                .setNegativeButton("返回", (dialog, which) -> showVoiceSetup())
+        list.addHeaderView(header, null, false);
+        List<MiHomeCommandList.Row> rows = new ArrayList<>();
+        ArrayAdapter<MiHomeCommandList.Row> adapter =
+                new ArrayAdapter<>(builder.getContext(), android.R.layout.simple_list_item_1, rows);
+        list.setAdapter(adapter);
+        AlertDialog dialog = builder
+                .setTitle(brand.name + " · 复制米家指令码")
+                .setView(list)
+                .setNegativeButton("返回", (ignored, which) -> showVoiceSetup())
+                .setPositiveButton("刷新配置", null)
                 .show();
+        MiHomeCopyPage page = new MiHomeCopyPage(brand, dialog, summary, rows, adapter);
+        miHomeCopyPage = page;
+        dialog.setOnDismissListener(ignored -> {
+            if (miHomeCopyPage == page) miHomeCopyPage = null;
+        });
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (brand != app.brand
+                    || !(parent.getItemAtPosition(position) instanceof MiHomeCommandList.Row command)) return;
+            dialog.dismiss();
+            showMiHomeSetupGuide(command.code());
+        });
+        updateMiHomeCopyPage(app.widgets.primary(), app.widgets.resolve());
+        Button refresh = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        refresh.setOnClickListener(view -> {
+            if (miHomeCopyPage != page || brand != app.brand) return;
+            refresh.setEnabled(false);
+            app.actions.refresh((state, note) -> {
+                if (miHomeCopyPage != page || brand != app.brand) return;
+                updateMiHomeCopyPage(app.widgets.primary(), app.widgets.resolve());
+                refresh.setEnabled(true);
+                if (!"refreshed".equals(state)) toast(note);
+            });
+        });
+    }
+
+    private void updateMiHomeCopyPage(GalaxyWidgets.Card card, Map<CarAction, BrandAdapter.Control> controls) {
+        MiHomeCopyPage page = miHomeCopyPage;
+        if (page == null) return;
+        if (page.brand() != app.brand) {
+            page.dialog().dismiss();
+            return;
+        }
+        boolean readable = card != null && app.widgets.canReadControlConfiguration(card);
+        Set<String> slots = readable ? app.widgets.visibleControlSlots(card) : Set.of();
+        MiHomeCommandList.Snapshot snapshot = MiHomeCommandList.read(
+                app.brand, card == null ? NO_WIDGET : card.id, readable, slots, controls);
+        String functions = String.join("、", snapshot.functions());
+        String summary = switch (snapshot.state()) {
+            case UNBOUND -> "尚未绑定" + app.brand.name + "官方小组件。";
+            case UNREADABLE -> "暂时无法读取当前小组件配置，请刷新后重试。";
+            case PARTIAL -> functions.isEmpty() ? "当前小组件的功能暂时无法识别，请在官方 App 核对。"
+                    : "已识别的功能：" + functions + "\n部分按钮暂时无法识别，请在官方 App 核对。";
+            case READABLE -> functions.isEmpty() ? "当前小组件未配置车控功能。" : "已配置的功能：" + functions;
+        };
+        if (!summary.contentEquals(page.summary().getText())) page.summary().setText(summary);
+        if (snapshot.rows().equals(page.rows())) return;
+        page.rows().clear();
+        page.rows().addAll(snapshot.rows());
+        page.adapter().notifyDataSetChanged();
     }
 
     private void showMiHomeSetupGuide(String code) {
