@@ -46,6 +46,7 @@ public final class LynkKeyService extends Service {
     private PowerManager.WakeLock rangingWake;
     private String lastAction = "";
     private boolean sameVehicle;
+    private String waitingReason = "";
     private boolean manualOverride;
     private long manualDispatchSeq;
 
@@ -89,7 +90,9 @@ public final class LynkKeyService extends Service {
         manualDispatchSeq = app.actions.nonProximityDispatchSeq();
         lastAction = "";
         updateLocation();
-        connectedRssi = new GalaxyConnectedRssi(this, main, run.address(), this::record);
+        connectedRssi = new GalaxyConnectedRssi(this, main, selected.address(), (rssi, at) -> {
+            if (app.lynkKey.current(selected) && run == selected) record(rssi, at);
+        });
         PowerManager power = getSystemService(PowerManager.class);
         if (power != null) {
             rangingWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketCar:LynkKeyRanging");
@@ -182,9 +185,21 @@ public final class LynkKeyService extends Service {
     @SuppressLint("MissingPermission")
     private void advance() {
         long now = SystemClock.elapsedRealtime();
-        boolean verified = app.lynkKey.matchesWidget() && boundPeerConnected();
+        var snapshot = CarKeyConnections.read(this);
+        var match = app.lynkKey.checkAddress(snapshot, now);
+        waitingReason = match == LynkKeyLink.Match.CHECKING_NAME ? "正在复核同名车机的连接"
+                : app.lynkKey.candidate(snapshot).state().lynkHint();
+        if (match == LynkKeyLink.Match.RESTORED) {
+            // Discard pending proposals, callbacks and distance samples from the previous address.
+            if (startMonitoring(app.lynkKey.run())) main.post(tick);
+            return;
+        }
+        boolean verified = match == LynkKeyLink.Match.BOUND;
         if (sameVehicle && !verified) loseConnection(now);
-        if (!sameVehicle && verified) keepAwakeForRanging();
+        if (!sameVehicle && verified) {
+            app.lynkKey.verifyCurrentOfficialPeer();
+            keepAwakeForRanging();
+        }
         sameVehicle = verified;
         engine.observeBoundLink(verified ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
         updateLocation();
@@ -196,7 +211,7 @@ public final class LynkKeyService extends Service {
     }
 
     private boolean boundPeerConnected() {
-        return BleCarTransport.bondedLe(this, run.address()) && transport.isConnected(this, run.address());
+        return transport.isConnected(this, run.address());
     }
 
     private void loseConnection(long now) {
@@ -220,13 +235,15 @@ public final class LynkKeyService extends Service {
         engine.observeProposal(proposal);
         if (proposal != null) evaluateProposal(proposal, now);
         String status;
-        if (sameVehicle && engine.sampleFresh(now) && displayPolicy.signalBand() != null) {
+        if (sameVehicle && !app.lynkKey.verifiedAddress(run.address())) {
+            status = "同名车机已恢复测距。要在新地址自动控锁，请停止监测后点「核对本车」";
+        } else if (sameVehicle && engine.sampleFresh(now) && displayPolicy.signalBand() != null) {
             status = "已核对本车 · " + displayPolicy.signalBand().label;
         } else if (sameVehicle) {
             status = "已核对本车，等待连接态距离信号";
         } else {
             status = app.lynkKey.cardState() == LynkKeyAutomation.CardState.LOADING
-                    ? "等待顶部小组件加载车辆信息" : "息屏监测中，等待已配对的本车连接";
+                    ? "等待顶部小组件加载车辆信息" : (waitingReason.isEmpty() ? "息屏监测中，等待本车钥匙连接" : waitingReason);
         }
         if (run.unlock()) {
             var choice = profiles.choose(location.current(), LocalDateTime.now());
@@ -242,7 +259,7 @@ public final class LynkKeyService extends Service {
             engine.consumeProposal(direction);
             return;
         }
-        if (!sameVehicle) return;
+        if (!sameVehicle || !app.lynkKey.verifiedAddress(run.address())) return;
         String action = direction == ControlDirection.UNLOCK ? "靠近解锁" : "离开闭锁";
         if (vehicleDriving()) {
             engine.consumeProposal(direction);
@@ -274,7 +291,7 @@ public final class LynkKeyService extends Service {
         return app.lynkKey.current(run) && run.enabled(direction) && !manualOverride
                 && sameVehicle && engine.sampleFresh(now) && !vehicleDriving()
                 && (direction == ControlDirection.LOCK || unlockChoiceStillMatches())
-                && boundPeerConnected() && app.lynkKey.matchesWidget();
+                && app.lynkKey.connectedForControl(run);
     }
 
     private boolean vehicleDriving() {

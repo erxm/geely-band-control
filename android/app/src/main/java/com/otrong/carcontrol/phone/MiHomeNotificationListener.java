@@ -61,6 +61,15 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         current.refreshKeyNotifications(current.app().galaxyKeyNotifications);
     }
 
+    /** Optional identity evidence from an already enabled listener. Does not dispatch notification actions. */
+    static boolean identifiesCurrentLynkPeer(String address) {
+        MiHomeNotificationListener listener = bound;
+        if (listener == null || !listener.app().voiceListenerConnected() || listener.app().brand != BrandConfig.LYNKCO) return false;
+        var notices = new OfficialKeyNotifications(BrandConfig.LYNKCO.packageName);
+        listener.refreshKeyNotifications(notices);
+        return notices.identifies(address, System.currentTimeMillis());
+    }
+
     private void refreshKeyNotifications(OfficialKeyNotifications notices) {
         try {
             StatusBarNotification[] active = getActiveNotifications();
@@ -94,6 +103,10 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         if (bound != this) return;
         GarageApp app = app();
         String source = posted.getPackageName();
+        if (BrandConfig.LYNKCO.packageName.equals(source) && app.brand == BrandConfig.LYNKCO) {
+            app.lynkKey.verifyCurrentOfficialPeer();
+            return;
+        }
         if (BrandConfig.GALAXY.packageName.equals(source)) {
             if (readingGalaxyKey && app.usesGalaxyKeyNotifications()) app.galaxyKeyNotifications.update(this, posted);
             return;

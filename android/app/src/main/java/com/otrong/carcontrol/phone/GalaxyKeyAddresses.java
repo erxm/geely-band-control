@@ -2,8 +2,6 @@ package com.otrong.carcontrol.phone;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -31,9 +29,11 @@ final class GalaxyKeyAddresses {
         if (ADDRESS.matcher(normalized).matches() && !addresses.contains(normalized)) addresses.add(normalized);
     }
 
+    boolean contains(String address) { return confirmed.contains(address); }
+
     boolean canRestore(GalaxyKeyPeer live, String savedName, boolean officialConfirmsAddress) {
         if (GalaxyKeyPeer.namesConflict(savedName, live.name())) return false;
-        return confirmed.contains(live.address()) || officialConfirmsAddress && live.hasVehicleSuffix()
+        return contains(live.address()) || officialConfirmsAddress && live.hasVehicleSuffix()
                 && live.name().equalsIgnoreCase(savedName);
     }
 

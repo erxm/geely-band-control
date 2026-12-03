@@ -340,6 +340,7 @@ public final class GarageApp extends Application {
                 validReading,
                 isArmed(),
                 widgets == null ? java.util.Map.of() : widgets.resolve());
+        if (brand == BrandConfig.LYNKCO) snapshot += lynkKey.diagnostic();
         GalaxyProximity key = loadedCarKey();
         return WearDiagnostics.formatSanitizedDiagnosticBundle(
                 BuildConfig.VERSION_NAME,

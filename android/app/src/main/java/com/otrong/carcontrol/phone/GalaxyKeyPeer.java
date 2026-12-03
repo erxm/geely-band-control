@@ -8,10 +8,40 @@ import java.util.regex.Pattern;
 
 /** A system-reported GATT peer. Only recognizable LE car peers are candidates for a new binding. */
 record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
-    private static final Pattern VEHICLE_NAME = Pattern.compile("Geely_?Auto|GeelyVehicle[A-Z0-9]{2,3}",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern SPECIFIC_NAME = Pattern.compile("GeelyVehicle[A-Z0-9]{2,3}", Pattern.CASE_INSENSITIVE);
-    private static final Pattern FULL_NAME = Pattern.compile("GeelyVehicle[A-Z0-9]{3}", Pattern.CASE_INSENSITIVE);
+    enum Names {
+        GALAXY("Geely_?Auto|GeelyVehicle[A-Z0-9]{2,3}", "GeelyVehicle[A-Z0-9]{2,3}", "GeelyVehicle[A-Z0-9]{3}"),
+        LYNK("Lynk&Co[0-9]{3}", "Lynk&Co[0-9]{3}", "Lynk&Co[0-9]{3}");
+
+        private final Pattern vehicle;
+        private final Pattern specific;
+        private final Pattern full;
+
+        Names(String vehicle, String specific, String full) {
+            this.vehicle = Pattern.compile(vehicle, Pattern.CASE_INSENSITIVE);
+            this.specific = Pattern.compile(specific, Pattern.CASE_INSENSITIVE);
+            this.full = Pattern.compile(full, Pattern.CASE_INSENSITIVE);
+        }
+
+        boolean fullMatch(String saved, GalaxyKeyPeer peer) {
+            return peer.lowEnergy && peer.name.equalsIgnoreCase(saved) && full.matcher(peer.name).matches();
+        }
+
+        boolean conflicts(String saved, String observed) {
+            return saved != null && observed != null && !saved.equalsIgnoreCase(observed)
+                    && specific.matcher(saved).matches() && specific.matcher(observed).matches();
+        }
+
+        List<GalaxyKeyPeer> candidates(List<GalaxyKeyPeer> connected) {
+            Map<String, GalaxyKeyPeer> matches = new LinkedHashMap<>();
+            for (var peer : connected) {
+                if (!peer.lowEnergy || !vehicle.matcher(peer.name).matches()) continue;
+                var previous = matches.putIfAbsent(peer.address, peer);
+                if (previous != null && conflicts(previous.name, peer.name)) return List.of(previous, peer);
+                if (previous != null && specific.matcher(peer.name).matches()) matches.put(peer.address, peer);
+            }
+            return List.copyOf(matches.values());
+        }
+    }
 
     GalaxyKeyPeer {
         address = address.toUpperCase(Locale.ROOT);
@@ -19,27 +49,14 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
     }
 
     static List<GalaxyKeyPeer> vehicleCandidates(List<GalaxyKeyPeer> connected) {
-        Map<String, GalaxyKeyPeer> vehicles = new LinkedHashMap<>();
-        for (GalaxyKeyPeer peer : connected) {
-            if (peer.lowEnergy() && VEHICLE_NAME.matcher(peer.name()).matches()) {
-                GalaxyKeyPeer previous = vehicles.putIfAbsent(peer.address(), peer);
-                if (previous != null && namesConflict(previous.name(), peer.name())) return List.of(previous, peer);
-                if (previous != null && peer.hasVehicleSuffix()) vehicles.put(peer.address(), peer);
-            }
-        }
-        return List.copyOf(vehicles.values());
+        return Names.GALAXY.candidates(connected);
     }
 
-    boolean hasVehicleSuffix() { return SPECIFIC_NAME.matcher(name).matches(); }
+    boolean hasVehicleSuffix() { return Names.GALAXY.specific.matcher(name).matches(); }
 
-    boolean matchesFullVehicleName(String savedName) {
-        return lowEnergy && name.equalsIgnoreCase(savedName) && FULL_NAME.matcher(name).matches();
-    }
+    boolean matchesFullVehicleName(String savedName) { return Names.GALAXY.fullMatch(savedName, this); }
 
-    static boolean namesConflict(String saved, String observed) {
-        return observed != null && !observed.isEmpty() && !saved.equalsIgnoreCase(observed)
-                && SPECIFIC_NAME.matcher(saved).matches() && SPECIFIC_NAME.matcher(observed).matches();
-    }
+    static boolean namesConflict(String saved, String observed) { return Names.GALAXY.conflicts(saved, observed); }
 
     String label() {
         return name + " · 尾号 " + address.substring(address.length() - 5);

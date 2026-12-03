@@ -807,7 +807,7 @@ public final class GalaxyProximityService extends Service {
                     && check.boundLink() != GattState.PRESENT) connectedRssi.stop();
             connectedRssi.observeRotationCandidate(check.candidateForBondCheck());
             waitingLink = check.detail();
-            nextWaitingLinkCheckAt = lastEvaluatedAt + (check.checkingName() ? GalaxyProximity.NAME_RECHECK_MS : 5_000L);
+            nextWaitingLinkCheckAt = lastEvaluatedAt + (check.checkingName() ? KeyAddressObservation.RECHECK_MS : 5_000L);
         }
         boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(), engine.observed() != null,

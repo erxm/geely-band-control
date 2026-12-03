@@ -1,53 +1,51 @@
 package com.otrong.carcontrol.phone;
 
-import java.util.HashSet;
 import java.util.Set;
-import java.util.function.Predicate;
+import java.util.function.BooleanSupplier;
 
-/** Enrolls one bonded LE device across two owner-initiated connections with ranging stopped. */
+/** Classifies one real connection snapshot against the owner's current vehicle binding. */
 final class LynkKeyLink {
-    enum Step { CONNECT, DISCONNECT, RECONNECT, CONFIRM, INVALID }
-    static final long WINDOW_MS = 120_000L;
+    enum Match { OFFLINE, BOUND, CHECKING_NAME, RESTORED }
 
-    private Set<String> baseline;
-    private String candidate = "";
-    private Step step = Step.CONNECT;
-    private long deadline;
+    private KeyAddressObservation observation;
 
-    LynkKeyLink(Set<String> before, long now) {
-        baseline = Set.copyOf(before);
-        deadline = now + WINDOW_MS;
+    void clear() { observation = null; }
+
+    Match observe(CarKeyConnections snapshot, GalaxyKeyPeer current, GalaxyKeyAddresses reviewed,
+                  BooleanSupplier previousStillOnline, long now) {
+        var previous = observation;
+        clear();
+        var candidate = snapshot.candidate(GalaxyKeyPeer.Names.LYNK);
+        if (snapshot.state() != CarKeyConnections.State.READY
+                || candidate.state() == CarKeyConnections.State.MULTIPLE_VEHICLES) return Match.OFFLINE;
+        var peer = candidate.peer();
+        if (snapshot.includes(current.address())) {
+            if (peer != null && (!current.address().equals(peer.address())
+                    || GalaxyKeyPeer.Names.LYNK.conflicts(current.name(), peer.name()))) return Match.OFFLINE;
+            return Match.BOUND;
+        }
+        if (peer == null || GalaxyKeyPeer.Names.LYNK.conflicts(current.name(), peer.name())
+                || previousStillOnline.getAsBoolean()) return Match.OFFLINE;
+        if (reviewed.contains(peer.address())) return Match.RESTORED;
+        if (!GalaxyKeyPeer.Names.LYNK.fullMatch(current.name(), peer)) return Match.OFFLINE;
+        observation = KeyAddressObservation.sample(previous, peer.address(), now);
+        return observation.stable(now) ? Match.RESTORED : Match.CHECKING_NAME;
     }
 
-    Step step() { return step; }
-    String candidate() { return candidate; }
-    boolean expired(long now) { return now >= deadline; }
-
-    Step observe(Set<String> connected, Predicate<String> bonded, long now) {
-        if (expired(now) || connected == null || step == Step.INVALID) return step = Step.INVALID;
-        if (step == Step.DISCONNECT) {
-            if (!connected.contains(candidate)) {
-                baseline = Set.copyOf(connected);
-                step = Step.RECONNECT;
-                deadline = now + WINDOW_MS;
-            }
-            return step;
-        }
-        var added = new HashSet<>(connected);
-        added.removeAll(baseline);
-        if (added.isEmpty() && step != Step.CONFIRM) return step;
-        if (added.size() != 1) return step = Step.INVALID;
-        String peer = added.iterator().next();
-        if (!bonded.test(peer) || !candidate.isEmpty() && !candidate.equals(peer)) return step = Step.INVALID;
-        if (step == Step.CONNECT) {
-            candidate = peer;
-            deadline = now + WINDOW_MS;
-            return step = Step.DISCONNECT;
-        }
-        return step = Step.CONFIRM;
+    static boolean officialPeerMatches(CarKeyConnections snapshot, String active, String name) {
+        var peer = snapshot.candidate(GalaxyKeyPeer.Names.LYNK).peer();
+        return peer != null && active.equals(peer.address()) && GalaxyKeyPeer.Names.LYNK.fullMatch(name, peer);
     }
 
-    // Older versions also saved automatically recovered aliases in this set without their provenance.
+    static boolean canControl(CarKeyConnections snapshot, String address, String name, GalaxyKeyAddresses reviewed) {
+        if (!reviewed.contains(address) || !snapshot.includes(address)) return false;
+        var candidate = snapshot.candidate(GalaxyKeyPeer.Names.LYNK);
+        if (candidate.state() == CarKeyConnections.State.MULTIPLE_VEHICLES) return false;
+        var peer = candidate.peer();
+        return peer == null || address.equals(peer.address()) && !GalaxyKeyPeer.Names.LYNK.conflicts(name, peer.name());
+    }
+
+    // Before 0.5.32 an address set could include aliases with no owner review.
     static boolean hasReviewedAddress(String active, Set<String> history) {
         return !active.isEmpty() && history.size() == 1 && history.contains(active);
     }
