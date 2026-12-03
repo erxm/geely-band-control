@@ -1,7 +1,6 @@
 package com.otrong.carcontrol.phone;
 
 import android.Manifest;
-import android.bluetooth.BluetoothAdapter;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
@@ -1758,26 +1757,26 @@ public final class MainActivity extends Activity {
             lynkAutomationStatus.setText("自动控锁需要支持低功耗蓝牙的 Android 12 或更高版本手机");
             return;
         }
-        boolean bound = !key.address().isEmpty();
+        boolean bound = key.addressReviewed();
         boolean running = key.run() != null;
         lynkBindVehicle.setText(bound ? "核对本车" : "识别本车");
         lynkBindVehicle.setEnabled(!running);
         updatingLynkAutomation = true;
-        lynkAutoUnlock.setChecked(key.unlock());
-        lynkAutoLock.setChecked(key.lock());
+        lynkAutoUnlock.setChecked(bound && key.unlock());
+        lynkAutoLock.setChecked(bound && key.lock());
         updatingLynkAutomation = false;
         lynkAutoUnlock.setEnabled(bound && !running);
         lynkAutoLock.setEnabled(bound && !running);
         var card = key.cardState();
         lynkMonitor.setText(running ? "停止息屏监测" : "启动息屏监测");
-        lynkMonitor.setEnabled(running || key.addressReviewed()
+        lynkMonitor.setEnabled(running || bound
                 && card == LynkKeyAutomation.CardState.READY && (key.unlock() || key.lock()));
         String status;
-        if (!bound) status = "识别本车后，可通过首页顶部小组件自动控锁。";
-        else if (!key.addressReviewed()) status = "请重新识别本车以核对旧版保存的设备";
+        if (!bound && !key.address().isEmpty()) status = "请在领克 App 连接钥匙后重新识别本车";
+        else if (!bound) status = "识别本车后，可通过首页顶部小组件自动控锁。";
         else if (!running && card != LynkKeyAutomation.CardState.READY) status = card.hint;
         else status = key.status().isEmpty() ? "已核对本车，等待开启息屏监测" : key.status();
-        if (bound && !running && BluetoothAdapter.checkBluetoothAddress(key.address())) {
+        if (bound && !running) {
             String address = key.address();
             status += " · 设备尾号 " + address.substring(address.length() - 5);
         }
@@ -1828,7 +1827,7 @@ public final class MainActivity extends Activity {
         if (!currentLynkReview(review)) return;
         var key = app.lynkKey;
         var snapshot = CarKeyConnections.read(this);
-        var candidate = key.candidateForReview(snapshot);
+        var candidate = key.candidate(snapshot);
         var peer = candidate.peer();
         if (peer == null) {
             var help = dialogs.builder().setTitle("识别本车").setMessage(candidate.state().lynkHint())
@@ -1863,7 +1862,7 @@ public final class MainActivity extends Activity {
             }
         }
         boolean sameCard = key.matchesWidget();
-        boolean keep = sameCard && !key.nameConflicts(peer) && !review.previous().isEmpty() && (review.previous().equals(peer.address())
+        boolean keep = sameCard && key.matchesReviewedName(peer) && (review.previous().equals(peer.address())
                 || !snapshot.includes(review.previous()));
         var confirm = dialogs.builder().setTitle("确认本车")
                 .setMessage(peer.label() + "\n请核对首页顶部的领克小组件属于这辆车。")

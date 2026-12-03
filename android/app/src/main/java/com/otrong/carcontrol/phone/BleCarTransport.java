@@ -150,23 +150,6 @@ final class BleCarTransport implements CarTransport {
     boolean aclConnected() { return aclConnected; }
 
     @SuppressLint("MissingPermission")
-    private static BluetoothDevice bondedLeDevice(Context context, String address) {
-        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
-        BluetoothAdapter bluetooth = manager == null ? null : manager.getAdapter();
-        if (bluetooth == null || !BluetoothAdapter.checkBluetoothAddress(address)) return null;
-        try {
-            BluetoothDevice device = bluetooth.getRemoteDevice(address);
-            int type = device.getType();
-            return device.getBondState() == BluetoothDevice.BOND_BONDED
-                    && (type == BluetoothDevice.DEVICE_TYPE_LE || type == BluetoothDevice.DEVICE_TYPE_DUAL) ? device : null;
-        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
-            return null;
-        }
-    }
-
-    static boolean bondedLe(Context context, String address) { return bondedLeDevice(context, address) != null; }
-
-    @SuppressLint("MissingPermission")
     @Override public void stop(Context context) {
         if (aclReceiver != null) {
             try {
