@@ -64,14 +64,14 @@ public final class GalaxyUnlockPreScanTest {
 
     @Test public void longestRangeRequiresItsOwnFarBandBeforeTheWindow() {
         GalaxyUnlockPreScan scan = new GalaxyUnlockPreScan();
-        var profile = GalaxyUnlockProfiles.fallback(-85);
+        var profile = GalaxyUnlockProfiles.fallback(-90);
         scan.start(WINDOW);
-        collect(scan, -13_000, -4_000, -88);
-        collect(scan, -3_500, -500, -93);
+        collect(scan, -13_000, -4_000, -94);
+        collect(scan, -3_500, -500, -98);
         assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
 
         scan.start(WINDOW);
-        collect(scan, -10_000, -500, -90);
+        collect(scan, -10_000, -500, -95);
         assertEquals(profile, scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
     }
 

@@ -226,7 +226,7 @@ public final class LynkKeyService extends Service {
         var lockChoice = chooseLockProfile(engine, time, choice);
         engine.selectLockProfile(lockChoice);
         var sample = new CarTransport.Sample(run.address(), rssi, at, now, CONNECTION);
-        if (engine.recordSample(sample, lockChoice != null, choice != null, () -> choice)) {
+        if (engine.recordSample(sample, lockChoice != null, choice != null, true, () -> choice)) {
             if (broadcast.state() != GalaxyProximity.ScanState.CONNECTED) {
                 broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
                 broadcastDistance.resetRanging(now);
@@ -454,7 +454,7 @@ public final class LynkKeyService extends Service {
             reportAction(action, new ActionRouter.DispatchResult("blocked", "车辆显示行驶中，已跳过"));
             return;
         }
-        var result = app.actions.executeLynkAutoLock(run, direction,
+        var result = app.actions.executeLynkAutoLock(run, direction, proposal.approachFallback(),
                 () -> eligible(direction) && engine.isProposalValid(direction, run.id(), SystemClock.elapsedRealtime(),
                         proposal, LocalDateTime.now()));
         if ("waiting".equals(result.state())) return;

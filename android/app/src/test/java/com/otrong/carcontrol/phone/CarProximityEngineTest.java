@@ -336,6 +336,76 @@ public final class CarProximityEngineTest {
         assertFalse(engine.unlockPathChosenThisApproach());
     }
 
+    @Test public void connectedApproachOffersOnlyOneFallbackBeforeFarDwell() {
+        var engine = new CarProximityEngine();
+        var profile = GalaxyUnlockProfiles.fallback(-90);
+        approachSamples(engine, profile, true, -96, -96, -96, -93, -72, -72, -72, -72);
+        var proposal = engine.nextProposal(8_000);
+        assertNotNull(proposal);
+        assertEquals(ControlDirection.UNLOCK, proposal.direction());
+        assertTrue(proposal.approachFallback());
+        assertTrue(engine.recentTransitions().stream().anyMatch(t -> t.detail().contains("approach_fallback")));
+        engine.consumeProposal(ControlDirection.UNLOCK);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -72, 9_000, 9_000, "connection"),
+                true, true, true, () -> profile));
+        assertNull(engine.nextProposal(9_000));
+    }
+
+    @Test public void firstNearReadingOrInstantSignalJumpCannotOfferFallback() {
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        var nextToCar = new CarProximityEngine();
+        approachSamples(nextToCar, profile, true, -72, -72, -72, -72);
+        assertNull(nextToCar.nextProposal(4_000));
+
+        var jumped = new CarProximityEngine();
+        approachSamples(jumped, profile, true, -92, -92, -92, -72, -72, -72, -72);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, jumped.activePolicy(ControlDirection.UNLOCK).visit());
+        assertNull(jumped.nextProposal(7_000));
+    }
+
+    @Test public void passiveRangingCannotOfferTheConnectedApproachFallback() {
+        var engine = new CarProximityEngine();
+        approachSamples(engine, GalaxyUnlockProfiles.fallback(-85), false, -92, -92, -92, -88, -72, -72, -72, -72);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertNull(engine.nextProposal(8_000));
+    }
+
+    @Test public void gapInConnectedSamplesCannotOfferAnApproachFallback() {
+        var engine = new CarProximityEngine();
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        approachSamples(engine, profile, true, -92, -92, -92);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -88, 7_000, 7_000, "connection"),
+                true, true, true, () -> profile));
+        for (long at = 8_000; at <= 12_000; at += 1_000) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("bound", -72, at, at, "connection"),
+                    true, true, true, () -> profile));
+        }
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertNull(engine.nextProposal(12_000));
+    }
+
+    @Test public void sourceChangeCannotKeepOrPromoteAnApproachFallback() {
+        var engine = new CarProximityEngine();
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        approachSamples(engine, profile, true, -92, -92, -92, -88, -72, -72, -72, -72);
+        assertNotNull(engine.nextProposal(8_000));
+        engine.changeSampleSource();
+        assertEquals(GalaxyProximityPolicy.Visit.WAITING, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        samples(engine, profile, -72, 9_000, 12_000);
+        assertNull(engine.nextProposal(12_000));
+    }
+
+    private static void approachSamples(CarProximityEngine engine, GalaxyUnlockProfiles.Choice profile,
+                                        boolean connection, int... readings) {
+        String source = connection ? "connection" : "ble_scan";
+        long at = 1_000;
+        for (int rssi : readings) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("bound", rssi, at, at, source),
+                    true, true, connection, () -> profile));
+            at += 1_000;
+        }
+    }
+
     private static CarProximityEngine farWake() {
         CarProximityEngine engine = new CarProximityEngine();
         engine.syncSettings(1, 1_000);

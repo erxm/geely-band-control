@@ -146,8 +146,8 @@ final class LynkWidgetIcons {
             List<LockRaster> lockRasters = new ArrayList<>();
             add(resources, icons, lockRasters, Kind.CLOSED_LOCK, "ic_ck_js_off", "ic_ck_js_off2", "ic_ck_js_offs", "ic_ck_js_off3");
             add(resources, icons, lockRasters, Kind.OPEN_LOCK, "ic_ck_js_on", "ic_ck_js_on2", "ic_ck_js_ons", "ic_ck_js_on3");
-            add(resources, icons, Kind.CLOSED_LOCK, "ic_kjck_js_off");
-            add(resources, icons, Kind.OPEN_LOCK, "ic_kjck_js_on");
+            add(resources, icons, lockRasters, Kind.CLOSED_LOCK, "ic_kjck_js_off");
+            add(resources, icons, lockRasters, Kind.OPEN_LOCK, "ic_kjck_js_on");
             add(resources, icons, Kind.WINDOW, "ic_ck_cc_off", "ic_ck_cc_off2", "ic_ck_cc_offs",
                     "ic_ck_cc_on", "ic_ck_cc_on2", "ic_ck_cc_ons", "ic_kjck_ccqk_off", "ic_kjck_ccqk_on");
             add(resources, icons, Kind.TRUNK, "ic_ck_hbx_off", "ic_ck_hbx_off2", "ic_ck_hbx_off3",

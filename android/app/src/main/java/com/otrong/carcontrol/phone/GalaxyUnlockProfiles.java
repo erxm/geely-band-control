@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
 /** Local automatic lock and unlock plans for places and phone-local times. */
 final class GalaxyUnlockProfiles {
     static final int DEFAULT_DBM = -75;
-    static final int MIN_DBM = -85;
+    static final int MIN_DBM = -90;
     static final int MAX_DBM = -55;
     static final int DEFAULT_LOCK_DBM = -85;
     static final int MIN_LOCK_DBM = -100;

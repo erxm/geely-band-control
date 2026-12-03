@@ -101,6 +101,17 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals(lock, GalaxyUnlockProfiles.limitLockDistance(lock, null, null));
     }
 
+    @Test public void farthestUnlockSurvivesSavingAndKeepsTheLockGap() throws Exception {
+        var actions = new GalaxyUnlockProfiles.Actions(true, -90, true, -95);
+        var place = new GalaxyUnlockProfiles.Profile("home", "家里", AREA, actions, List.of(), "", true);
+        assertTrue(actions.distancesValid());
+        assertFalse(new GalaxyUnlockProfiles.Actions(true, -90, true, -94).distancesValid());
+        assertEquals(-90, GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(place)).actions().unlockDbm());
+        assertEquals(-90, GalaxyUnlockProfiles.fallback(-91).dbm());
+        var lock = new GalaxyUnlockProfiles.Choice("上锁", -85, List.of());
+        assertEquals(-95, GalaxyUnlockProfiles.limitLockDistance(lock, place.choice(ControlDirection.UNLOCK), null).dbm());
+    }
+
     @Test public void uncheckedPlaceSurvivesSaveWithoutMatchingOrCreatingAnOverlap() throws Exception {
         var home = profile("家里", -65, List.of()).withEnabled(false);
         var loaded = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(home));
