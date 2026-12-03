@@ -4,40 +4,119 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 public class MiHomeNotificationListener extends NotificationListenerService {
+    private static final long REBIND_DELAY_MS = 1_500L;
+    private static final long RECOVERY_TIMEOUT_MS = 2_500L;
+    private static final long COMPONENT_TOGGLE_COOLDOWN_MS = 30_000L;
+
+    private static Handler mainHandler;
     private static MiHomeNotificationListener bound;
+    private static long lastComponentToggleMs;
+    private static Runnable pendingRebind;
+    private static Runnable pendingRecovery;
     private boolean readingGalaxyKey;
+
+    private static Handler mainHandler() {
+        if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+        return mainHandler;
+    }
+
+    private static ComponentName componentName(Context context) {
+        return new ComponentName(context, com.garage.bandcontrol.MiHomeNotificationListener.class);
+    }
 
     static boolean hasAccess(Context context) {
         return context.getSystemService(NotificationManager.class)
-                .isNotificationListenerAccessGranted(new ComponentName(context, com.garage.bandcontrol.MiHomeNotificationListener.class));
+                .isNotificationListenerAccessGranted(componentName(context));
     }
 
     static void syncBinding(GarageApp app) {
         MiHomeNotificationListener current = bound;
-        if (!app.needsNotificationListener()) {
-            if (current != null) current.unbindWhenIdle();
+        if (current != null) {
+            cancelPendingRecovery();
+            current.syncGalaxyKey();
             return;
         }
-        if (current != null) {
-            current.syncGalaxyKey();
-        } else if (hasAccess(app)) {
-            requestRebind(new ComponentName(app, com.garage.bandcontrol.MiHomeNotificationListener.class));
+        if (app.needsNotificationListener() && hasAccess(app)) {
+            requestRebindAndScheduleRecovery(app);
+        }
+    }
+
+    private static void requestRebindAndScheduleRecovery(Context context) {
+        Context appContext = context.getApplicationContext();
+        ComponentName component = componentName(appContext);
+        requestRebindSafely(component);
+        if (pendingRecovery != null) return;
+        pendingRecovery = () -> {
+            pendingRecovery = null;
+            if (bound != null || !hasAccess(appContext)) return;
+            long now = SystemClock.elapsedRealtime();
+            if (!canToggleComponent(now, lastComponentToggleMs)) return;
+            lastComponentToggleMs = now;
+            toggleComponentBinding(appContext, component);
+            requestRebindSafely(component);
+        };
+        mainHandler().postDelayed(pendingRecovery, RECOVERY_TIMEOUT_MS);
+    }
+
+    static boolean canToggleComponent(long nowElapsedMs, long lastToggleElapsedMs) {
+        return lastToggleElapsedMs == 0L || nowElapsedMs - lastToggleElapsedMs >= COMPONENT_TOGGLE_COOLDOWN_MS;
+    }
+
+    private static void toggleComponentBinding(Context context, ComponentName component) {
+        PackageManager pm = context.getPackageManager();
+        pm.setComponentEnabledSetting(component,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        pm.setComponentEnabledSetting(component,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+    }
+
+    private static void requestRebindSafely(ComponentName component) {
+        try {
+            requestRebind(component);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private static void scheduleRebind(Context context) {
+        Context appContext = context.getApplicationContext();
+        Handler handler = mainHandler();
+        if (pendingRebind != null) handler.removeCallbacks(pendingRebind);
+        pendingRebind = () -> {
+            pendingRebind = null;
+            if (bound == null && hasAccess(appContext)) {
+                requestRebindAndScheduleRecovery(appContext);
+            }
+        };
+        handler.postDelayed(pendingRebind, REBIND_DELAY_MS);
+    }
+
+    private static void cancelPendingRecovery() {
+        if (pendingRebind == null && pendingRecovery == null) return;
+        Handler handler = mainHandler();
+        if (pendingRebind != null) {
+            handler.removeCallbacks(pendingRebind);
+            pendingRebind = null;
+        }
+        if (pendingRecovery != null) {
+            handler.removeCallbacks(pendingRecovery);
+            pendingRecovery = null;
         }
     }
 
     @Override public void onListenerConnected() {
         bound = this;
-        if (!app().needsNotificationListener()) {
-            unbindWhenIdle();
-            return;
-        }
+        cancelPendingRecovery();
         app().setVoiceListenerConnected(true);
         syncGalaxyKey();
     }
@@ -48,11 +127,6 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         readingGalaxyKey = needed;
         if (needed) refreshGalaxyKeyNotifications();
         else app().galaxyKeyNotifications.clear();
-    }
-
-    private void unbindWhenIdle() {
-        clearBinding();
-        requestUnbind();
     }
 
     static void refreshGalaxyKeyNotifications() {
@@ -84,6 +158,9 @@ public class MiHomeNotificationListener extends NotificationListenerService {
 
     @Override public void onListenerDisconnected() {
         clearBinding();
+        if (app().needsNotificationListener() && hasAccess(this)) {
+            scheduleRebind(this);
+        }
     }
 
     @Override public void onDestroy() {
