@@ -1,0 +1,69 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.Context;
+
+import java.time.LocalDateTime;
+
+/** Status text and signal values for the Galaxy and Lynk key panels. */
+final class BluetoothKeyDisplay {
+    private BluetoothKeyDisplay() {}
+
+    static GalaxyProximity.Signal signal(CarProximityEngine engine, long now, boolean connected,
+                                        boolean unlockInWindow, boolean lockOn) {
+        if (!engine.sampleFresh(now)) return null;
+        GalaxyProximityPolicy.Band band = null;
+        if (unlockInWindow && engine.effectiveUnlockProfile() != null) {
+            band = engine.activePolicy(ControlDirection.UNLOCK).signalBand();
+        } else if (lockOn) {
+            band = engine.activePolicy(ControlDirection.LOCK).signalBand();
+        }
+        return new GalaxyProximity.Signal(connected, engine.lastRssi(), band);
+    }
+
+    static String distanceStatus(CarProximityEngine engine, long now, boolean monitorLock, boolean monitorUnlock) {
+        boolean locationMatched = engine.upcoming() != null;
+        if (monitorLock && !monitorUnlock) return "仅监测离开上锁 · " + lockDistanceStatus(engine, now);
+        if (monitorUnlock && !locationMatched && engine.sampleFresh(now)) {
+            return monitorLock ? "靠近解锁 · 等待地点匹配\n离开上锁 · " + lockDistanceStatus(engine, now) : "靠近解锁 · 等待地点匹配";
+        }
+        if (!engine.sampleFresh(now)) return "等待车机测距信号";
+        String unlock = "";
+        if (monitorUnlock) {
+            unlock = "靠近解锁 · " + switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
+                case WAITING, LEFT -> "等待连续远场";
+                case AWAY -> "已确认远场，等待稳定靠近";
+                case NEAR -> "已到近场，等待离开后重新判定";
+            };
+        }
+        if (!monitorLock) return unlock;
+        String lock = "离开上锁 · " + lockDistanceStatus(engine, now);
+        return unlock.isEmpty() ? lock : unlock + "\n" + lock;
+    }
+
+    private static String lockDistanceStatus(CarProximityEngine engine, long now) {
+        if (!engine.sampleFresh(now)) return "等待车机测距信号";
+        return switch (engine.activePolicy(ControlDirection.LOCK).visit()) {
+            case WAITING, AWAY -> "等待确认近场";
+            case NEAR -> "已确认近场，等待持续远场";
+            case LEFT -> "已确认远场，等待再次靠近";
+        };
+    }
+
+    static String unlockMatchStatus(boolean enabled, GalaxyUnlockProfiles profiles,
+                                    GalaxyUnlockProfiles.Choice match, GalaxyUnlockLocation location,
+                                    Context context, LocalDateTime now) {
+        if (!enabled) return "自动解锁已关闭";
+        if (!profiles.canUnlockAt(now)) {
+            return profiles.hasEnabledPlaces() ? "时段外，暂无生效方案" : "暂无启用的方案";
+        }
+        if (match != null) return profileLabel(match);
+        if (!GalaxyUnlockLocation.allowed(context)) return "等待定位权限";
+        if (location.locating()) return "正在定位";
+        return location.current() == null ? "等待可用位置" : "无唯一匹配的地点方案";
+    }
+
+    static String profileLabel(GalaxyUnlockProfiles.Choice choice) {
+        return (choice.fallback() ? "默认方案" : choice.name()) + " · " + choice.dbm() + " dBm";
+    }
+
+}

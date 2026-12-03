@@ -15,17 +15,17 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机端为 **v0.5.21**（构建号 108），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端为 **v0.5.37**（构建号 125），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.21/pocket-car-control.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.37/pocket-car-control.apk) |
 | 小米手环 10 Pro、其他支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control.rpk) |
 | 小米手环 9 Pro / 8 Pro、手环 10、小米 Watch S4 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-lite.rpk) |
 | 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-watch.apk) |
 | Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.22 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.22/wrist-car-control-installer.apk) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.21) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.21/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.37) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.37/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端和 Watch 5 都可从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -156,11 +156,13 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 领克蓝牙钥匙自动控锁
 
-在 Android 12 及以上手机选择「领克」，绑定并授权首页顶部的官方中号小组件。在领克 App 连接本车钥匙后，回到「领克蓝牙钥匙」点「识别本车」。口袋车控从当前已连接的低功耗蓝牙设备中匹配 `Lynk&CoVehicle` 后接一位或多位数字的完整名称，例如 `Lynk&CoVehicle007`。只有一个匹配设备时，核对本车与顶部卡片即可绑定。旧短名绑定升级后需重新识别本车。手机可在未进行系统配对时识别钥匙。按需开启「靠近解锁」或「离开闭锁」，再启动息屏监测。
+在 Android 12 及以上手机选择「领克」，绑定并授权首页顶部的官方中号小组件。在领克 App 连接本车钥匙后，从首页「蓝牙钥匙」点「绑定蓝牙钥匙」。口袋车控从当前已连接的低功耗蓝牙设备中匹配 `Lynk&CoVehicle` 后接数字的完整名称。确认本车后，可在卡片查看设备名称和蓝牙地址尾号，也可通过「钥匙设置 → 核对车机」复检。
 
-同一张已授权卡片下，旧地址离线且唯一同名设备持续连接时，监测会自动切换地址并重新测距。已核对过的地址可继续自动控锁。若已启用的通知监听收到领克官方钥匙对新地址的明确连接回报，也可自动恢复控锁。其余新地址可通过原有的「核对本车」关联到这辆车；系统暂时读不到连接或同时连接多台匹配车机时，页面会显示原因。
+开启需要的自动动作并点「启用监测」。卡片展示当前信号来源、dBm、距离区间、解锁方案和动作等待条件，箭头可收起设备与监测详情。连接态样本新鲜时优先使用连接测距；等待连接时，可按已核对的地址和完整名称读取广播信号。仅启用时段解锁时，广播测距在生效前最多 30 秒开始准备。离开自动上锁启用时可以持续测距。停止监测会保留绑定和开关。
 
-监测使用本车的连接信号和顶部卡片。卡片车况新鲜、车锁按钮方向明确时才会派发。卡片变更或撤回授权会暂停自动控车，点按后的新锁态可在手机查看。出现官方确认弹窗时在手机处理，结果待核对时请查看实车。「通知使用权」由米家等语音功能按需使用，手机自己的监测通知提供停止入口。
+打开「靠近自动解锁」后，可单独开启「允许唤醒官方钥匙」，默认关闭。监测期间若当前地点和时段允许解锁、收到已核对本车的广播且尚未连接，口袋车控会短时绑定领克 App 提供的唤醒服务。同一次持续靠近只请求一次。卡片分别显示服务响应和本车蓝牙连接状态，也可从「钥匙设置 → 打开领克 App」手动打开应用。
+
+自动控锁仍需核对本车连接以及已授权顶部卡片的新鲜锁态与按钮方向。同名换址时重新测距，首次出现的新地址需领克钥匙明确标识或通过「核对车机」关联到这辆车。手机的前台监测通知提供停止入口。
 
 ## 首页功能展示
 

@@ -1,13 +1,14 @@
 package com.otrong.carcontrol.phone;
 
-import android.Manifest;
 import android.bluetooth.BluetoothAdapter;
-import android.content.pm.PackageManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 
 /** Owns the reviewed vehicle and the explicitly started monitoring session. */
@@ -15,6 +16,7 @@ final class LynkKeyAutomation {
     private static final String ADDRESS = "lynkKeyAddress";
     private static final String UNLOCK = "lynkKeyAutoUnlock";
     private static final String LOCK = "lynkKeyAutoLock";
+    private static final String WAKE = "lynkReviewedKeyAllowWake";
     // Reuse the 0.5.29 top-card review so an upgrade does not require another widget binding.
     private static final String WIDGET_ID = "lynkKeyWidgetId";
     private static final String WIDGET_SIGNATURE = "lynkKeyWidgetSignature";
@@ -52,6 +54,11 @@ final class LynkKeyAutomation {
     private Run run;
     private long nextId;
     private String status = "";
+    private GalaxyProximity.Signal signal;
+    private GalaxyProximity.ScanState scanState = GalaxyProximity.ScanState.STOPPED;
+    private Runnable monitorObserver;
+    private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
+    private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
 
     LynkKeyAutomation(GarageApp app, SharedPreferences prefs) {
         this.app = app;
@@ -63,7 +70,41 @@ final class LynkKeyAutomation {
     String address() { return prefs.getString(ADDRESS, ""); }
     boolean unlock() { return prefs.getBoolean(UNLOCK, false); }
     boolean lock() { return prefs.getBoolean(LOCK, false); }
+    boolean allowsOfficialWake() { return unlock() && prefs.getBoolean(WAKE, false); }
+
+    void setAllowsOfficialWake(boolean allowed) {
+        if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || prefs.getBoolean(WAKE, false) == allowed) return;
+        prefs.edit().putBoolean(WAKE, allowed).apply();
+        recheckMonitoring();
+    }
+
     String status() { return status; }
+    GalaxyProximity.Signal signal() { return signal; }
+    GalaxyProximity.ScanState scanState() { return scanState; }
+    void setMonitorObserver(Runnable observer) { monitorObserver = observer; }
+    void recheckMonitoring() {
+        if (run != null && monitorObserver != null) monitorObserver.run();
+        app.changed();
+    }
+    List<CarProximityEngine.TransitionEntry> recentTransitions() {
+        var all = new ArrayList<CarProximityEngine.TransitionEntry>();
+        appendTransitions(all, connectedTransitions, "连接态");
+        appendTransitions(all, broadcastTransitions, "广播测距");
+        all.sort(Comparator.comparingLong(CarProximityEngine.TransitionEntry::timeMs));
+        return List.copyOf(all.subList(Math.max(0, all.size() - 20), all.size()));
+    }
+
+    private static void appendTransitions(List<CarProximityEngine.TransitionEntry> out,
+                                          List<CarProximityEngine.TransitionEntry> entries, String source) {
+        for (var entry : entries) out.add(new CarProximityEngine.TransitionEntry(entry.timeMs(),
+                entry.fromState(), entry.toState(), source + " · " + entry.detail()));
+    }
+
+    String savedKeyLabel() {
+        String active = address();
+        return BluetoothAdapter.checkBluetoothAddress(active)
+                ? savedName() + " · 地址尾号 " + active.substring(active.length() - 5) : "";
+    }
 
     private GalaxyKeyAddresses reviewedAddresses() {
         return LynkKeyLink.reviewedAddresses(savedName(), prefs.getString(REVIEWED_HISTORY, ""));
@@ -92,6 +133,7 @@ final class LynkKeyAutomation {
         if (match == LynkKeyLink.Match.RESTORED && peer != null) {
             prefs.edit().putString(REVIEWED_HISTORY, reviewed.encode()).putString(ADDRESS, peer.address()).apply();
             link.clear();
+            signal = null;
             if (run != null) run = new Run(++nextId, peer.address(), run.unlock(), run.lock());
             status = reviewed.contains(peer.address()) ? "已恢复核对过的车机连接" : "已恢复同名车机测距";
             verifyCurrentOfficialPeer();
@@ -126,7 +168,14 @@ final class LynkKeyAutomation {
         return "领克钥匙连接: " + candidate(snapshot).state().name() + " | 低功耗连接: " + le
                 + " | 可读名称: " + named + " | 名称匹配: " + count
                 + " | 绑定地址在线: " + snapshot.includes(address()) + " | 本车地址已核对: " + verifiedAddress(address())
-                + " | 已启动监测: " + (run != null) + "\n";
+                + " | 已启动监测: " + (run != null) + " | 扫描: " + scanState.label
+                + " | 信号: " + (signal == null ? "暂无有效样本" : signal.label())
+                + " | 允许唤醒官方钥匙: " + allowsOfficialWake() + "\n";
+    }
+
+    boolean matchesBroadcast(Run selected, String address, String observedName) {
+        return current(selected) && verifiedAddress(address)
+                && LynkKeyLink.matchesAdvertisement(selected.address(), savedName(), address, observedName);
     }
 
     boolean connectedForControl(Run selected) {
@@ -164,18 +213,19 @@ final class LynkKeyAutomation {
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
 
-    boolean bind(String previous, GalaxyKeyPeer peer, ReviewedWidget reviewed, boolean keepSettings) {
-        if (app.brand != BrandConfig.LYNKCO || run != null || !app.phoneVisible() || reviewed == null
+    boolean bind(String previous, GalaxyKeyPeer peer, ReviewedWidget reviewed, boolean keepSettings, Run reviewedRun) {
+        if (app.brand != BrandConfig.LYNKCO || run != reviewedRun || !app.phoneVisible() || reviewed == null
                 || !previous.equals(address()) || !Objects.equals(reviewed, topCard())) return false;
         var snapshot = CarKeyConnections.read(app);
         if (!peer.equals(candidate(snapshot).peer())) return false;
         if (keepSettings && (!matchesWidget() || !matchesReviewedName(peer) || !previous.equals(peer.address())
                 && (snapshot.includes(previous) || transport.isConnected(app, previous)))) return false;
+        if (run != null) stop("重新绑定车机，监测已暂停");
         var history = new GalaxyKeyAddresses(peer.address(), keepSettings ? reviewedAddresses().encode() : "");
         var editor = prefs.edit().putString(ADDRESS, peer.address()).putString(REVIEWED_NAME, peer.name())
                 .putString(REVIEWED_HISTORY, history.encode()).remove(CONFIRMED_ADDRESSES)
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
-        if (!keepSettings) editor.remove(UNLOCK).remove(LOCK);
+        if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).remove(WAKE);
         editor.apply();
         link.clear();
         status = "已核对本车和顶部小组件";
@@ -183,10 +233,18 @@ final class LynkKeyAutomation {
         return true;
     }
 
-    void configure(boolean unlock, boolean lock) {
-        if (run != null || !addressReviewed()) return;
-        prefs.edit().putBoolean(UNLOCK, unlock).putBoolean(LOCK, lock).apply();
-        app.changed();
+    void setEnabled(ControlDirection direction, boolean enabled) {
+        if (app.brand != BrandConfig.LYNKCO || !addressReviewed()) return;
+        String preference = switch (direction) {
+            case UNLOCK -> UNLOCK;
+            case LOCK -> LOCK;
+            default -> null;
+        };
+        if (preference == null || prefs.getBoolean(preference, false) == enabled) return;
+        prefs.edit().putBoolean(preference, enabled).apply();
+        if (run == null) app.changed();
+        else if (!unlock() && !lock()) stop();
+        else beginRun();
     }
 
     String start() {
@@ -195,11 +253,20 @@ final class LynkKeyAutomation {
         if (!unlock() && !lock()) return "请先开启至少一项自动动作";
         CardState card = cardState();
         if (card != CardState.READY) return card.hint;
-        if (app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+        if (GalaxyKeyScan.missingPermissions(app).length != 0) {
             return "请授予附近设备权限后启动监测";
         }
         if (run != null) return "";
+        return beginRun();
+    }
+
+    private String beginRun() {
+        boolean replacing = run != null;
         link.clear();
+        scanState = GalaxyProximity.ScanState.STARTING;
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
         Run selected = new Run(++nextId, address(), unlock(), lock());
         run = selected;
         status = "正在启动息屏监测";
@@ -210,11 +277,12 @@ final class LynkKeyAutomation {
             return "";
         } catch (IllegalStateException | SecurityException unavailable) {
             finished(selected, "系统未能启动领克钥匙监测");
+            if (replacing) app.stopService(new Intent(app, LynkKeyService.class));
             return status;
         }
     }
 
-    void stop() { stop("领克钥匙监测已停止"); }
+    void stop() { stop("监测已暂停"); }
 
     private void stop(String reason) {
         if (run == null) return;
@@ -224,15 +292,23 @@ final class LynkKeyAutomation {
 
     boolean current(Run selected) { return selected != null && selected == run && app.brand == BrandConfig.LYNKCO; }
 
-    void report(Run selected, String message) {
-        if (!current(selected) || status.equals(message)) return;
+    void report(Run selected, String message, GalaxyProximity.ScanState scan, GalaxyProximity.Signal reading,
+                List<CarProximityEngine.TransitionEntry> control, List<CarProximityEngine.TransitionEntry> broadcast) {
+        if (!current(selected)) return;
+        connectedTransitions = control;
+        broadcastTransitions = broadcast;
+        if (status.equals(message) && Objects.equals(signal, reading) && scanState == scan) return;
+        scanState = scan;
         status = message;
-        app.changed();
+        signal = reading;
+        if (app.phoneVisible()) app.changed();
     }
 
     void finished(Run selected, String message) {
         if (selected == null || run != selected) return;
         run = null;
+        signal = null;
+        scanState = GalaxyProximity.ScanState.STOPPED;
         link.clear();
         status = message;
         app.updateWidgetListening();

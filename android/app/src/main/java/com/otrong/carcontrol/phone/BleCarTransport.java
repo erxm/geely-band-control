@@ -19,7 +19,9 @@ import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /** Default BLE + ACL implementation of {@link CarTransport} filtered to a single bound address. */
 final class BleCarTransport implements CarTransport {
@@ -92,37 +94,62 @@ final class BleCarTransport implements CarTransport {
             return;
         }
         try {
-            BluetoothManager manager = context.getSystemService(BluetoothManager.class);
-            adapter = manager == null ? null : manager.getAdapter();
-            scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
-            if (scanner == null) {
-                listener.onError("蓝牙未开启或扫描不可用");
-                return;
-            }
             observeConnection(context, address, connected -> listener.onAclStateChanged(address, connected));
-            scanCallback = new ScanCallback() {
-                @Override public void onScanResult(int type, ScanResult result) {
-                    if (scanCallback != this || result.getDevice() == null) return;
-                    String seen = result.getDevice().getAddress();
-                    if (!address.equals(seen)) return;
-                    long at = result.getTimestampNanos() / 1_000_000;
-                    Sample sample = new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan");
-                    listener.onAdvertisement(result, sample);
-                    listener.onSample(sample);
-                }
-
-                @Override public void onScanFailed(int errorCode) {
-                    if (scanCallback == this) listener.onError("蓝牙扫描失败（系统错误 " + errorCode + "）");
-                }
-            };
-            ScanFilter filter = new ScanFilter.Builder().setDeviceAddress(address).build();
-            ScanSettings settings = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
-            scanner.startScan(List.of(filter), settings, scanCallback);
+            startScanning(context, address, ScanSettings.SCAN_MODE_LOW_LATENCY, (ad, sample) -> {
+                listener.onAdvertisement(ad, sample);
+                listener.onSample(sample);
+            }, code -> listener.onError("蓝牙扫描失败（系统错误 " + code + "）"));
         } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
             stop(context);
             listener.onError("蓝牙扫描不可用，请核对权限和蓝牙状态");
         }
     }
+
+    /** The hardware address filter also lets Android deliver results with the display off. */
+    @SuppressLint("MissingPermission")
+    void startScanning(Context context, String address, int mode, BiConsumer<ScanResult, Sample> samples, IntConsumer error) {
+        stopScanning();
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        adapter = manager == null ? null : manager.getAdapter();
+        scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
+        if (scanner == null) throw new IllegalStateException("Bluetooth scanner unavailable");
+        scanCallback = new ScanCallback() {
+            @Override public void onScanResult(int type, ScanResult result) {
+                if (scanCallback != this || result == null || result.getDevice() == null) return;
+                String seen;
+                try {
+                    seen = result.getDevice().getAddress();
+                } catch (SecurityException denied) {
+                    stopScanning();
+                    error.accept(0);
+                    return;
+                }
+                if (!address.equals(seen)) return;
+                long at = result.getTimestampNanos() / 1_000_000;
+                samples.accept(result, new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan"));
+            }
+
+            @Override public void onBatchScanResults(List<ScanResult> results) {
+                if (results != null) for (var result : results) onScanResult(0, result);
+            }
+
+            @Override public void onScanFailed(int code) {
+                if (scanCallback != this) return;
+                stopScanning();
+                error.accept(code);
+            }
+        };
+        var filter = new ScanFilter.Builder().setDeviceAddress(address).build();
+        var settings = new ScanSettings.Builder().setScanMode(mode).setReportDelay(0).build();
+        try {
+            scanner.startScan(List.of(filter), settings, scanCallback);
+        } catch (RuntimeException failed) {
+            stopScanning();
+            throw failed;
+        }
+    }
+
+    boolean scanning() { return scanCallback != null; }
 
     void observeConnection(Context context, String address, Consumer<Boolean> onConnection) {
         aclConnected = isConnected(context, address);
@@ -159,6 +186,12 @@ final class BleCarTransport implements CarTransport {
             }
             aclReceiver = null;
         }
+        stopScanning();
+        aclConnected = false;
+    }
+
+    @SuppressLint("MissingPermission")
+    void stopScanning() {
         ScanCallback old = scanCallback;
         scanCallback = null;
         if (scanner != null && old != null) {
@@ -170,6 +203,5 @@ final class BleCarTransport implements CarTransport {
         }
         scanner = null;
         adapter = null;
-        aclConnected = false;
     }
 }

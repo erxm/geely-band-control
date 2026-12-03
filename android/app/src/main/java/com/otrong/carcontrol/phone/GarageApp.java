@@ -353,7 +353,7 @@ public final class GarageApp extends Application {
                 link.isAuthorizing(),
                 snapshot,
                 actions.recentDispatches(),
-                key == null ? List.of() : key.recentTransitions(),
+                brand == BrandConfig.LYNKCO ? lynkKey.recentTransitions() : key == null ? List.of() : key.recentTransitions(),
                 uiEvents);
     }
 
@@ -490,6 +490,7 @@ public final class GarageApp extends Application {
         if (opening) link.discoverVela();
         updateWidgetListening();
         if (visible && carKey != null) carKey.recheckMonitoring();
+        if (opening && lynkKey.run() != null) lynkKey.recheckMonitoring();
     }
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
