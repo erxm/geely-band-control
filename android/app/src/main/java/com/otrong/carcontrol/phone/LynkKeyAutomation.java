@@ -9,7 +9,6 @@ import android.content.SharedPreferences;
 import android.os.Build;
 
 import java.util.Objects;
-import java.util.Set;
 
 /** Owns the reviewed vehicle and the explicitly started monitoring session. */
 final class LynkKeyAutomation {
@@ -67,31 +66,17 @@ final class LynkKeyAutomation {
     String status() { return status; }
 
     private GalaxyKeyAddresses reviewedAddresses() {
-        String history = prefs.getString(REVIEWED_HISTORY, "");
-        if (!history.isEmpty()) return new GalaxyKeyAddresses("", history);
-        String active = address();
-        boolean reviewed = LynkKeyLink.hasReviewedAddress(active, prefs.getStringSet(CONFIRMED_ADDRESSES, Set.of()));
-        return new GalaxyKeyAddresses(reviewed ? active : "", "");
+        return LynkKeyLink.reviewedAddresses(savedName(), prefs.getString(REVIEWED_HISTORY, ""));
     }
 
-    boolean addressReviewed() { return !reviewedAddresses().encode().isEmpty(); }
+    boolean addressReviewed() {
+        return BluetoothAdapter.checkBluetoothAddress(address()) && !reviewedAddresses().encode().isEmpty();
+    }
     boolean verifiedAddress(String address) { return reviewedAddresses().contains(address); }
     private String savedName() { return prefs.getString(REVIEWED_NAME, ""); }
 
     CarKeyConnections.Candidate candidate(CarKeyConnections snapshot) {
         return snapshot.candidate(GalaxyKeyPeer.Names.LYNK);
-    }
-
-    CarKeyConnections.Candidate candidateForReview(CarKeyConnections snapshot) {
-        var result = candidate(snapshot);
-        String active = address();
-        if (result.state() == CarKeyConnections.State.NO_RECOGNIZED_VEHICLE && verifiedAddress(active)
-                && snapshot.includes(active) && BleCarTransport.bondedLe(app, active)) {
-            for (var peer : snapshot.peers()) {
-                if (active.equals(peer.address())) return new CarKeyConnections.Candidate(CarKeyConnections.State.READY, peer);
-            }
-        }
-        return result;
     }
 
     LynkKeyLink.Match checkAddress(CarKeyConnections snapshot, long now) {
@@ -110,9 +95,6 @@ final class LynkKeyAutomation {
             if (run != null) run = new Run(++nextId, peer.address(), run.unlock(), run.lock());
             status = reviewed.contains(peer.address()) ? "已恢复核对过的车机连接" : "已恢复同名车机测距";
             verifyCurrentOfficialPeer();
-        } else if (match == LynkKeyLink.Match.BOUND && savedName().isEmpty() && reviewed.contains(active)
-                && peer != null && active.equals(peer.address())) {
-            prefs.edit().putString(REVIEWED_NAME, peer.name()).apply();
         }
         return match;
     }
@@ -122,7 +104,7 @@ final class LynkKeyAutomation {
         if ((!app.phoneVisible() && run == null) || active.isEmpty() || !addressReviewed() || verifiedAddress(active)
                 || !matchesWidget() || !MiHomeNotificationListener.identifiesCurrentLynkPeer(active)) return;
         // A connected notice with no device, another address or a conflicting live car cannot vouch for a rotation.
-        if (!LynkKeyLink.officialPeerMatches(CarKeyConnections.read(app), active, savedName())) return;
+        if (!LynkKeyLink.matchesConnectedPeer(CarKeyConnections.read(app), active, savedName())) return;
         var history = new GalaxyKeyAddresses(active, reviewedAddresses().encode());
         prefs.edit().putString(REVIEWED_HISTORY, history.encode()).apply();
         status = "领克钥匙已核对新的本车地址";
@@ -131,8 +113,8 @@ final class LynkKeyAutomation {
 
     void clearObservation() { link.clear(); }
 
-    boolean nameConflicts(GalaxyKeyPeer peer) {
-        return GalaxyKeyPeer.Names.LYNK.conflicts(savedName(), peer.name());
+    boolean matchesReviewedName(GalaxyKeyPeer peer) {
+        return addressReviewed() && GalaxyKeyPeer.Names.LYNK.fullMatch(savedName(), peer);
     }
 
     String diagnostic() {
@@ -186,12 +168,12 @@ final class LynkKeyAutomation {
         if (app.brand != BrandConfig.LYNKCO || run != null || !app.phoneVisible() || reviewed == null
                 || !previous.equals(address()) || !Objects.equals(reviewed, topCard())) return false;
         var snapshot = CarKeyConnections.read(app);
-        if (!peer.equals(candidateForReview(snapshot).peer())) return false;
-        if (keepSettings && (!matchesWidget() || nameConflicts(peer) || !previous.equals(peer.address())
+        if (!peer.equals(candidate(snapshot).peer())) return false;
+        if (keepSettings && (!matchesWidget() || !matchesReviewedName(peer) || !previous.equals(peer.address())
                 && (snapshot.includes(previous) || transport.isConnected(app, previous)))) return false;
         var history = new GalaxyKeyAddresses(peer.address(), keepSettings ? reviewedAddresses().encode() : "");
         var editor = prefs.edit().putString(ADDRESS, peer.address()).putString(REVIEWED_NAME, peer.name())
-                .putString(REVIEWED_HISTORY, history.encode()).putStringSet(CONFIRMED_ADDRESSES, Set.of(peer.address()))
+                .putString(REVIEWED_HISTORY, history.encode()).remove(CONFIRMED_ADDRESSES)
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
         if (!keepSettings) editor.remove(UNLOCK).remove(LOCK);
         editor.apply();
@@ -202,14 +184,14 @@ final class LynkKeyAutomation {
     }
 
     void configure(boolean unlock, boolean lock) {
-        if (run != null || address().isEmpty()) return;
+        if (run != null || !addressReviewed()) return;
         prefs.edit().putBoolean(UNLOCK, unlock).putBoolean(LOCK, lock).apply();
         app.changed();
     }
 
     String start() {
         if (!supported() || !app.phoneVisible() || app.brand != BrandConfig.LYNKCO) return "请在领克蓝牙钥匙页开启监测";
-        if (!BluetoothAdapter.checkBluetoothAddress(address()) || !addressReviewed()) return "请先完成本车识别";
+        if (!addressReviewed()) return "请先完成本车识别";
         if (!unlock() && !lock()) return "请先开启至少一项自动动作";
         CardState card = cardState();
         if (card != CardState.READY) return card.hint;

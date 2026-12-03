@@ -10,11 +10,15 @@ import java.util.regex.Pattern;
 record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
     enum Names {
         GALAXY("Geely_?Auto|GeelyVehicle[A-Z0-9]{2,3}", "GeelyVehicle[A-Z0-9]{2,3}", "GeelyVehicle[A-Z0-9]{3}"),
-        LYNK("Lynk&Co[0-9]{3}", "Lynk&Co[0-9]{3}", "Lynk&Co[0-9]{3}");
+        LYNK("Lynk&CoVehicle[0-9]+");
 
         private final Pattern vehicle;
         private final Pattern specific;
         private final Pattern full;
+
+        Names(String exactName) {
+            this(exactName, exactName, exactName);
+        }
 
         Names(String vehicle, String specific, String full) {
             this.vehicle = Pattern.compile(vehicle, Pattern.CASE_INSENSITIVE);
@@ -22,8 +26,12 @@ record GalaxyKeyPeer(String address, String name, boolean lowEnergy) {
             this.full = Pattern.compile(full, Pattern.CASE_INSENSITIVE);
         }
 
+        boolean isFullName(String name) {
+            return name != null && full.matcher(name).matches();
+        }
+
         boolean fullMatch(String saved, GalaxyKeyPeer peer) {
-            return peer.lowEnergy && peer.name.equalsIgnoreCase(saved) && full.matcher(peer.name).matches();
+            return peer.lowEnergy && peer.name.equalsIgnoreCase(saved) && isFullName(peer.name);
         }
 
         boolean conflicts(String saved, String observed) {

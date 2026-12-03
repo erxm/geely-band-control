@@ -2,7 +2,6 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 import java.util.List;
-import java.util.Set;
 
 import static com.otrong.carcontrol.phone.LynkKeyLink.Match.*;
 import static org.junit.Assert.*;
@@ -11,8 +10,8 @@ public final class LynkKeyLinkTest {
     private static final String CAR = "02:00:00:00:10:01";
     private static final String SECOND = "02:00:00:00:10:02";
     private static final String WATCH = "02:00:00:00:10:03";
-    private static final GalaxyKeyPeer BOUND_CAR = new GalaxyKeyPeer(CAR, "Lynk&Co007", true);
-    private static final GalaxyKeyPeer ROTATED = new GalaxyKeyPeer(SECOND, "LYNK&CO007", true);
+    private static final GalaxyKeyPeer BOUND_CAR = new GalaxyKeyPeer(CAR, "Lynk&CoVehicle007", true);
+    private static final GalaxyKeyPeer ROTATED = new GalaxyKeyPeer(SECOND, "LYNK&COVEHICLE007", true);
     private final GalaxyKeyAddresses reviewed = new GalaxyKeyAddresses(CAR, "");
     private final LynkKeyLink link = new LynkKeyLink();
 
@@ -22,17 +21,38 @@ public final class LynkKeyLinkTest {
 
     @Test public void uniqueCurrentLeConnectionUsesFullBrandNameAndKeepsLeadingZeros() {
         var watch = new GalaxyKeyPeer(WATCH, "watch", true);
-        var stereo = new GalaxyKeyPeer(SECOND, "Lynk&Co007", false);
+        var stereo = new GalaxyKeyPeer(SECOND, BOUND_CAR.name(), false);
         var snapshot = connected(BOUND_CAR, BOUND_CAR, watch, stereo);
         assertEquals(BOUND_CAR, snapshot.candidate(GalaxyKeyPeer.Names.LYNK).peer());
         assertNull(snapshot.candidate(GalaxyKeyPeer.Names.GALAXY).peer());
-        for (String invalid : List.of("Lynk&Co07", "Lynk&Co0070", "Lynk&Co007-Audio", "Lynk&CoA07", "GeelyAuto", "")) {
+        for (String invalid : List.of("Lynk&Co007", "Lynk&CoVehicle", "Lynk&CoVehicle00A", "Lynk&CoVehicle007-Audio",
+                "Lynk&CoVehicle 007", "OtherLynk&CoVehicle007", "Lynk&CoVehicle７", "GeelyAuto", "")) {
             assertNull(connected(new GalaxyKeyPeer(CAR, invalid, true)).candidate(GalaxyKeyPeer.Names.LYNK).peer());
         }
         assertEquals(CarKeyConnections.State.MULTIPLE_VEHICLES,
                 connected(BOUND_CAR, ROTATED).candidate(GalaxyKeyPeer.Names.LYNK).state());
         assertEquals(CarKeyConnections.State.MULTIPLE_VEHICLES,
-                connected(BOUND_CAR, new GalaxyKeyPeer(CAR, "Lynk&Co008", true)).candidate(GalaxyKeyPeer.Names.LYNK).state());
+                connected(BOUND_CAR, new GalaxyKeyPeer(CAR, "Lynk&CoVehicle008", true)).candidate(GalaxyKeyPeer.Names.LYNK).state());
+    }
+
+    @Test public void vehiclePrefixedLynkKeyIsSelectedAmongOtherConnectedDevices() {
+        var galaxy = new GalaxyKeyPeer(SECOND, "GeelyVehicle042", true);
+        var other = new GalaxyKeyPeer(WATCH, "领克 07", true);
+        for (String digits : List.of("7", "007", "1007")) {
+            var key = new GalaxyKeyPeer(CAR, "Lynk&CoVehicle" + digits, true);
+            var snapshot = connected(galaxy, other, key);
+            assertEquals(key, snapshot.candidate(GalaxyKeyPeer.Names.LYNK).peer());
+            assertEquals(galaxy, snapshot.candidate(GalaxyKeyPeer.Names.GALAXY).peer());
+        }
+    }
+
+    @Test public void oldShortNameCannotUseAReviewedAddressOrBePromotedByMatchingDigits() {
+        var legacy = new GalaxyKeyPeer(CAR, "Lynk&Co007", true);
+        assertEquals(OFFLINE, link.observe(connected(legacy), legacy, reviewed, () -> false, 1));
+        assertFalse(LynkKeyLink.canControl(connected(legacy), CAR, legacy.name(), reviewed));
+        assertEquals(OFFLINE, link.observe(connected(BOUND_CAR), legacy, reviewed, () -> false, 2));
+        assertFalse(LynkKeyLink.matchesConnectedPeer(connected(ROTATED), SECOND, legacy.name()));
+        assertFalse(LynkKeyLink.matchesConnectedPeer(connected(BOUND_CAR), CAR, "Lynk&CoVehicle7"));
     }
 
     @Test public void stableSameNameRotatesRangingAndKeepsTheReviewedControlHistorySeparate() {
@@ -59,25 +79,28 @@ public final class LynkKeyLinkTest {
         assertEquals(OFFLINE, link.observe(next, BOUND_CAR, reviewed, () -> true, 4600));
         assertEquals(CHECKING_NAME, link.observe(next, BOUND_CAR, reviewed, () -> false, 4900));
         assertEquals(CHECKING_NAME, link.observe(next, BOUND_CAR, reviewed, () -> false, 18_000));
-        var conflicting = new GalaxyKeyPeer(SECOND, "Lynk&Co008", true);
+        var conflicting = new GalaxyKeyPeer(SECOND, "Lynk&CoVehicle008", true);
         assertEquals(OFFLINE, link.observe(connected(conflicting), BOUND_CAR, reviewed, () -> false, 19_500));
     }
 
     @Test public void officialAddressEvidenceMustMatchTheOnlyLivePeerAndFullSavedName() {
         var fresh = new OfficialKeyNotifications.KeyNotice(null, null, true, SECOND, 1000L);
         assertTrue(fresh.identifies(SECOND, 1500L));
-        assertTrue(LynkKeyLink.officialPeerMatches(connected(ROTATED), SECOND, BOUND_CAR.name()));
+        assertTrue(LynkKeyLink.matchesConnectedPeer(connected(ROTATED), SECOND, BOUND_CAR.name()));
         assertFalse(fresh.identifies(CAR, 1500L));
         assertFalse(fresh.identifies(SECOND, 32_000L));
-        assertFalse(LynkKeyLink.officialPeerMatches(connected(ROTATED, BOUND_CAR), SECOND, BOUND_CAR.name()));
-        assertFalse(LynkKeyLink.officialPeerMatches(connected(ROTATED), SECOND, "Lynk&Co999"));
-        assertFalse(LynkKeyLink.officialPeerMatches(connected(BOUND_CAR), SECOND, BOUND_CAR.name()));
+        assertFalse(LynkKeyLink.matchesConnectedPeer(connected(ROTATED, BOUND_CAR), SECOND, BOUND_CAR.name()));
+        assertFalse(LynkKeyLink.matchesConnectedPeer(connected(ROTATED), SECOND, "Lynk&CoVehicle999"));
+        assertFalse(LynkKeyLink.matchesConnectedPeer(connected(BOUND_CAR), SECOND, BOUND_CAR.name()));
     }
 
-    @Test public void anExistingReviewedAddressWorksWithHiddenNameAndNoBondFilter() {
-        assertTrue(LynkKeyLink.canControl(connected(new GalaxyKeyPeer(CAR, "", true)), CAR, "", reviewed));
-        assertFalse(LynkKeyLink.canControl(connected(new GalaxyKeyPeer(CAR, "Lynk&Co022", true)),
-                CAR, BOUND_CAR.name(), reviewed));
+    @Test public void aReviewedAddressStillNeedsTheMatchingLiveName() {
+        for (String other : List.of("", "Lynk&Co007", "领克 07", "Lynk&CoVehicle022")) {
+            var snapshot = connected(new GalaxyKeyPeer(CAR, other, true));
+            assertFalse(LynkKeyLink.canControl(snapshot, CAR, BOUND_CAR.name(), reviewed));
+            assertEquals(OFFLINE, link.observe(snapshot, BOUND_CAR, reviewed, () -> false, 1));
+        }
+        assertTrue(LynkKeyLink.canControl(connected(BOUND_CAR), CAR, BOUND_CAR.name(), reviewed));
         assertFalse(LynkKeyLink.canControl(new CarKeyConnections(CarKeyConnections.State.NO_GATT_CONNECTION),
                 CAR, BOUND_CAR.name(), reviewed));
     }
@@ -92,10 +115,10 @@ public final class LynkKeyLinkTest {
         assertEquals(LynkKeyAutomation.CardState.LOADING, LynkKeyAutomation.CardState.compare(loading, 12, "vehicle-image"));
     }
 
-    @Test public void upgradesOnlyAnUnambiguousSavedAddress() {
-        assertTrue(LynkKeyLink.hasReviewedAddress(CAR, Set.of(CAR)));
-        assertFalse(LynkKeyLink.hasReviewedAddress(CAR, Set.of(CAR, WATCH)));
-        assertFalse(LynkKeyLink.hasReviewedAddress(CAR, Set.of(WATCH)));
-        assertFalse(LynkKeyLink.hasReviewedAddress(CAR, Set.of()));
+    @Test public void upgradeReusesReviewedAddressesOnlyForAnAcceptedSavedName() {
+        assertTrue(LynkKeyLink.reviewedAddresses(BOUND_CAR.name(), CAR).contains(CAR));
+        assertFalse(LynkKeyLink.reviewedAddresses(BOUND_CAR.name(), "").contains(CAR));
+        assertFalse(LynkKeyLink.reviewedAddresses("Lynk&Co007", CAR).contains(CAR));
+        assertFalse(LynkKeyLink.reviewedAddresses("", CAR).contains(CAR));
     }
 }
