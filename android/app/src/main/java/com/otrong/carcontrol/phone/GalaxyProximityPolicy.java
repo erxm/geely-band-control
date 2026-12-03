@@ -82,6 +82,11 @@ final class GalaxyProximityPolicy {
         return hasFreshSample(now) && visit == Visit.AWAY && band == Band.FAR;
     }
 
+    boolean sustainedFarAt(long now) {
+        return confirmedFarAt(now) && bandCount >= tuning.minSamples()
+                && lastSampleAt - bandSince >= tuning.returnDwellMs();
+    }
+
     void armFromConfirmedFar(GalaxyUnlockProfiles.Choice profile) {
         visit = Visit.AWAY;
         sensitivity = profile;

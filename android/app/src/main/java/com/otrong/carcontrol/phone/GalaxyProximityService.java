@@ -160,7 +160,7 @@ public final class GalaxyProximityService extends Service {
         session = requested;
         nextNoticeRefreshAt = 0;
         location = new GalaxyUnlockLocation(this);
-        selectRangingTarget(proximity.binding());
+        selectRangingTarget(proximity.binding(), false);
         locationForeground = false;
         triedLocationForeground = false;
         notificationText = SCANNING_NOTICE;
@@ -181,12 +181,11 @@ public final class GalaxyProximityService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void selectRangingTarget(GalaxyProximity.Binding target) {
+    private void selectRangingTarget(GalaxyProximity.Binding target, boolean verifiedAddressChange) {
         stopRanging();
-        if (selected != null && (selected.cardId() != target.cardId()
-                || !selected.cardSignature().equals(target.cardSignature()))) {
-            engine.reset();
-        }
+        boolean sameCard = selected != null && selected.cardId() == target.cardId()
+                && selected.cardSignature().equals(target.cardSignature());
+        if (selected != null && !sameCard) engine.reset();
         lastVehicleScanResult = null;
         lastVehicleActivityAtMs = 0L;
         lastUnlockDispatchedWallMs = 0L;
@@ -198,7 +197,12 @@ public final class GalaxyProximityService extends Service {
         lastSignatureProviderIdentity = null;
         cachedSignatureState = GalaxyProximity.SignatureState.LOADING;
         GalaxyKeyBridge.unbindKeepAlive(this);
-        engine.resetRanging(SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        if (verifiedAddressChange && sameCard && !selected.address().equals(target.address())) {
+            engine.resetRangingForAddressChange(proximity.revision(), now);
+        } else {
+            engine.resetRanging(now);
+        }
         selected = target;
         keyAcl = new GalaxyKeyAcl(target.address());
         connectedRssi = new GalaxyConnectedRssi(this, main, target.address(), (rssi, at) -> {
@@ -350,7 +354,7 @@ public final class GalaxyProximityService extends Service {
             engine.setAclConnected(connected, now);
             if (!connected) {
                 connectedRssi.stop();
-                engine.resetRanging(now);
+                engine.resetRangingAfterDisconnect(now);
                 preScan.clear();
                 sampleSource = null;
                 lastConnectedSampleAtMs = 0L;
@@ -782,7 +786,7 @@ public final class GalaxyProximityService extends Service {
             pauseRanging(now);
             return;
         }
-        if (selected != proximity.binding()) selectRangingTarget(proximity.binding());
+        if (selected != proximity.binding()) selectRangingTarget(proximity.binding(), false);
         GalaxyProximity.SignatureState cardState = signatureState();
         if (cardState == GalaxyProximity.SignatureState.CHANGED) {
             stopWithReason("车辆图或官方 App 版本已变化，请重新核对绑定");
@@ -799,7 +803,7 @@ public final class GalaxyProximityService extends Service {
         if ((!sampleFresh(lastEvaluatedAt) || keyAcl.disconnected()) && lastEvaluatedAt >= nextWaitingLinkCheckAt) {
             GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(selected, lastEvaluatedAt);
             if (selected != proximity.binding()) {
-                selectRangingTarget(proximity.binding());
+                selectRangingTarget(proximity.binding(), unlock);
                 syncSettings();
             }
             if (!connectedRssi.checkingOriginalBond()) {
