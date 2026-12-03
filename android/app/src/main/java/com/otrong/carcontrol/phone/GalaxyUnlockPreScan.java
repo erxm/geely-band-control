@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.Supplier;
 
 /** Collects distance evidence before a scheduled unlock window, without producing actions. */
 final class GalaxyUnlockPreScan {
@@ -39,12 +40,16 @@ final class GalaxyUnlockPreScan {
         return windowStart != null && sampleTime(now, sample).isBefore(windowStart);
     }
 
-    boolean takeFarEvidence(Instant now, long elapsedNow) {
+    GalaxyUnlockProfiles.Choice takeFarEvidence(Instant now, long elapsedNow,
+                                                 Supplier<GalaxyUnlockProfiles.Choice> chooseProfile) {
+        GalaxyProximityPolicy measured = distance;
         boolean eligible = windowStart != null && !now.isBefore(windowStart)
                 && Duration.between(windowStart, now).toMillis() <= GalaxyProximityPolicy.SAMPLE_AGE_MS
-                && distance.confirmedFarAt(elapsedNow);
+                && measured.confirmedFarAt(elapsedNow);
         clear();
-        return eligible;
+        if (!eligible) return null;
+        GalaxyUnlockProfiles.Choice choice = chooseProfile.get();
+        return choice != null && measured.confirmedFarFor(elapsedNow, choice) ? choice : null;
     }
 
     void clear() {

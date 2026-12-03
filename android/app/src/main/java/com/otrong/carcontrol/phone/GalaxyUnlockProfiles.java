@@ -20,17 +20,23 @@ import java.util.Objects;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
-/** Local settings for choosing an unlock sensitivity by place and phone-local time. */
+/** Local automatic lock and unlock plans for places and phone-local times. */
 final class GalaxyUnlockProfiles {
     static final int DEFAULT_DBM = -75;
-    static final int MIN_DBM = -79;
+    static final int MIN_DBM = -85;
     static final int MAX_DBM = -55;
+    static final int DEFAULT_LOCK_DBM = -85;
+    static final int MIN_LOCK_DBM = -100;
+    static final int MAX_LOCK_DBM = -80;
+    static final int MIN_DISTANCE_GAP_DBM = 5;
     static final int EVERY_DAY = 0x7f;
     static final double MAX_ACCURACY_METRES = 2_500;
     private static final double PLACE_RADIUS_METRES = 1_500;
     private static final String PROFILES = "galaxyUnlock.placeProfiles";
     private static final String FALLBACK = "galaxyUnlock.defaultDbm";
     private static final String FALLBACK_ENABLED = "galaxyUnlock.defaultEnabled";
+    private static final String LOCK_FALLBACK = "galaxyUnlock.defaultLockDbm";
+    private static final String LOCK_FALLBACK_ENABLED = "galaxyUnlock.defaultLockEnabled";
 
     record Point(double latitude, double longitude, double accuracy) {
         boolean usable() {
@@ -66,7 +72,24 @@ final class GalaxyUnlockProfiles {
         private boolean includesDay(DayOfWeek day) { return (days & (1 << (day.getValue() - 1))) != 0; }
     }
 
-    record Profile(String id, String name, Point point, int dbm, List<Period> periods, String nearbyAddress,
+    record Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
+        Actions {
+            unlockDbm = clamp(unlockDbm);
+            lockDbm = Math.max(MIN_LOCK_DBM, Math.min(MAX_LOCK_DBM, lockDbm));
+        }
+
+        boolean enabled(ControlDirection direction) {
+            return direction == ControlDirection.UNLOCK ? unlock : direction == ControlDirection.LOCK && lock;
+        }
+
+        int dbm(ControlDirection direction) { return direction == ControlDirection.LOCK ? lockDbm : unlockDbm; }
+
+        boolean distancesValid() { return !unlock || !lock || lockDbm <= maxLockDbm(unlockDbm); }
+    }
+
+    static int maxLockDbm(int unlockDbm) { return Math.min(MAX_LOCK_DBM, unlockDbm - MIN_DISTANCE_GAP_DBM); }
+
+    record Profile(String id, String name, Point point, Actions actions, List<Period> periods, String nearbyAddress,
                    boolean enabled) {
         Profile {
             periods = List.copyOf(periods);
@@ -78,10 +101,11 @@ final class GalaxyUnlockProfiles {
             return point.metresTo(location) <= radius;
         }
 
-        Choice choice() { return new Choice(name, dbm, periods); }
+        boolean enabled(ControlDirection direction) { return enabled && actions.enabled(direction); }
+        Choice choice(ControlDirection direction) { return new Choice(name, actions.dbm(direction), periods); }
 
         Profile withEnabled(boolean enabled) {
-            return new Profile(id, name, point, dbm, periods, nearbyAddress, enabled);
+            return new Profile(id, name, point, actions, periods, nearbyAddress, enabled);
         }
     }
 
@@ -97,14 +121,13 @@ final class GalaxyUnlockProfiles {
 
     private final SharedPreferences prefs;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
-    private int defaultDbm;
-    private boolean defaultEnabled;
+    private Actions defaults;
     private long selectionRevision;
 
     GalaxyUnlockProfiles(SharedPreferences prefs) {
         this.prefs = prefs;
-        defaultDbm = clamp(prefs.getInt(FALLBACK, DEFAULT_DBM));
-        defaultEnabled = prefs.getBoolean(FALLBACK_ENABLED, true);
+        defaults = restoredActions(prefs.getBoolean(FALLBACK_ENABLED, true), prefs.getInt(FALLBACK, DEFAULT_DBM),
+                prefs.getBoolean(LOCK_FALLBACK_ENABLED, true), prefs.getInt(LOCK_FALLBACK, DEFAULT_LOCK_DBM));
         try {
             JSONArray saved = new JSONArray(prefs.getString(PROFILES, "[]"));
             for (int index = 0; index < saved.length(); index++) {
@@ -117,40 +140,39 @@ final class GalaxyUnlockProfiles {
         }
     }
 
-    int defaultDbm() { return defaultDbm; }
-    boolean defaultEnabled() { return defaultEnabled; }
-    boolean canUnlockAt(LocalDateTime time) { return defaultEnabled || hasActivePlaces(time); }
+    Actions defaults() { return defaults; }
+    boolean defaultEnabled() { return defaults.unlock(); }
+    boolean canUnlockAt(LocalDateTime time) { return defaults.unlock() || hasActivePlaces(time, ControlDirection.UNLOCK); }
+    boolean canLockAt(LocalDateTime time) { return defaults.lock() || hasActivePlaces(time, ControlDirection.LOCK); }
 
-    boolean hasActivePlaces(LocalDateTime time) {
-        return hasActivePlaces(profiles.values(), time);
+    boolean hasActivePlaces(LocalDateTime time, ControlDirection direction) {
+        return hasActivePlaces(profiles.values(), time, direction);
     }
 
-    private static boolean hasActivePlaces(Iterable<Profile> profiles, LocalDateTime time) {
+    private static boolean hasActivePlaces(Iterable<Profile> profiles, LocalDateTime time, ControlDirection direction) {
         for (Profile profile : profiles) {
-            if (profile.enabled() && activeDuring(profile.periods(), time)) return true;
+            if (profile.enabled(direction) && activeDuring(profile.periods(), time)) return true;
         }
         return false;
     }
 
-    boolean hasEnabledPlaces() { return profiles.values().stream().anyMatch(Profile::enabled); }
+    boolean hasEnabledPlaces(ControlDirection direction) {
+        return profiles.values().stream().anyMatch(profile -> profile.enabled(direction));
+    }
     long selectionRevision() { return selectionRevision; }
     List<Profile> profiles() { return List.copyOf(profiles.values()); }
 
-    void setDefaultEnabled(boolean enabled) {
-        if (defaultEnabled == enabled) return;
-        defaultEnabled = enabled;
+    void setDefaults(Actions settings) {
+        if (defaults.equals(settings)) return;
+        validateDistances(settings);
+        defaults = settings;
         selectionRevision++;
-        prefs.edit().putBoolean(FALLBACK_ENABLED, enabled).apply();
-    }
-
-    void setDefaultDbm(int dbm) {
-        if (defaultDbm == clamp(dbm)) return;
-        defaultDbm = clamp(dbm);
-        if (defaultEnabled) selectionRevision++;
-        prefs.edit().putInt(FALLBACK, defaultDbm).apply();
+        prefs.edit().putBoolean(FALLBACK_ENABLED, settings.unlock()).putInt(FALLBACK, settings.unlockDbm())
+                .putBoolean(LOCK_FALLBACK_ENABLED, settings.lock()).putInt(LOCK_FALLBACK, settings.lockDbm()).apply();
     }
 
     void save(Profile profile) {
+        validateDistances(profile.actions());
         Profile previous = profiles.put(profile.id(), profile);
         if (Objects.equals(previous, profile)) return;
         if (profile.enabled() || previous != null && previous.enabled()) selectionRevision++;
@@ -171,11 +193,12 @@ final class GalaxyUnlockProfiles {
     }
 
     Instant nextWindowChange(ZonedDateTime now) {
-        return defaultEnabled ? null : nextWindowChange(profiles(), now);
+        return defaults.unlock() ? null : nextWindowChange(profiles(), now);
     }
 
     static Instant nextWindowChange(List<Profile> profiles, ZonedDateTime now) {
-        List<Profile> enabled = profiles.stream().filter(Profile::enabled).collect(Collectors.toList());
+        List<Profile> enabled = profiles.stream().filter(profile -> profile.enabled(ControlDirection.UNLOCK))
+                .collect(Collectors.toList());
         if (enabled.isEmpty() || enabled.stream().anyMatch(profile -> profile.periods().isEmpty())) return null;
         Instant after = now.toInstant();
         ZoneRules zone = now.getZone().getRules();
@@ -198,7 +221,8 @@ final class GalaxyUnlockProfiles {
         for (Instant boundary : boundaries.tailSet(after, false)) {
             LocalDateTime before = LocalDateTime.ofInstant(boundary.minusNanos(1), now.getZone());
             LocalDateTime at = LocalDateTime.ofInstant(boundary, now.getZone());
-            if (hasActivePlaces(enabled, before) != hasActivePlaces(enabled, at)) return boundary;
+            if (hasActivePlaces(enabled, before, ControlDirection.UNLOCK)
+                    != hasActivePlaces(enabled, at, ControlDirection.UNLOCK)) return boundary;
         }
         return null;
     }
@@ -208,15 +232,37 @@ final class GalaxyUnlockProfiles {
     }
 
     Choice choose(Point location, LocalDateTime time) {
-        return choose(profiles.values(), defaultEnabled ? fallback(defaultDbm) : null, location, time);
+        return chooseFor(ControlDirection.UNLOCK, location, time);
+    }
+
+    Choice chooseLock(Point location, LocalDateTime time, Choice plannedUnlock, Choice activeUnlock) {
+        return limitLockDistance(chooseFor(ControlDirection.LOCK, location, time), plannedUnlock, activeUnlock);
+    }
+
+    static Choice limitLockDistance(Choice lock, Choice plannedUnlock, Choice activeUnlock) {
+        if (lock == null) return null;
+        int dbm = lock.dbm();
+        if (plannedUnlock != null) dbm = Math.min(dbm, maxLockDbm(plannedUnlock.dbm()));
+        if (activeUnlock != null) dbm = Math.min(dbm, maxLockDbm(activeUnlock.dbm()));
+        return dbm == lock.dbm() ? lock : new Choice(lock.name(), dbm, lock.periods(), lock.fallback());
+    }
+
+    private Choice chooseFor(ControlDirection direction, Point location, LocalDateTime time) {
+        Choice fallback = defaults.enabled(direction) ? new Choice("其他地点", defaults.dbm(direction), List.of(), true) : null;
+        return choose(profiles.values(), fallback, location, time, direction);
     }
 
     static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, LocalDateTime time) {
+        return choose(profiles, fallback, location, time, ControlDirection.UNLOCK);
+    }
+
+    static Choice choose(Iterable<Profile> profiles, Choice fallback, Point location, LocalDateTime time,
+                         ControlDirection direction) {
         if (location == null || !location.usable()) return fallback;
         Choice match = null;
         for (Profile profile : profiles) {
-            if (!profile.enabled()) continue;
-            Choice choice = profile.choice();
+            if (!profile.enabled(direction)) continue;
+            Choice choice = profile.choice(direction);
             if (!choice.activeAt(time) || !profile.matches(location)) continue;
             if (match != null) return fallback;
             match = choice;
@@ -227,6 +273,16 @@ final class GalaxyUnlockProfiles {
     static Choice fallback(int dbm) { return new Choice("其他地点", clamp(dbm), List.of(), true); }
 
     static int clamp(int dbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, dbm)); }
+
+    private static Actions restoredActions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
+        Actions actions = new Actions(unlock, unlockDbm, lock, lockDbm);
+        return actions.distancesValid() ? actions : new Actions(true, actions.unlockDbm(),
+                true, maxLockDbm(actions.unlockDbm()));
+    }
+
+    private static void validateDistances(Actions actions) {
+        if (!actions.distancesValid()) throw new IllegalArgumentException("Overlapping lock and unlock distances");
+    }
 
     private void persist() {
         JSONArray saved = new JSONArray();
@@ -247,7 +303,9 @@ final class GalaxyUnlockProfiles {
         }
         return new JSONObject().put("id", profile.id()).put("name", profile.name())
                 .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
-                .put("accuracy", profile.point().accuracy()).put("dbm", profile.dbm()).put("periods", periods)
+                .put("accuracy", profile.point().accuracy()).put("dbm", profile.actions().unlockDbm()).put("periods", periods)
+                .put("unlock", profile.actions().unlock()).put("lock", profile.actions().lock())
+                .put("lockDbm", profile.actions().lockDbm())
                 .put("nearbyAddress", profile.nearbyAddress()).put("enabled", profile.enabled());
     }
 
@@ -267,7 +325,9 @@ final class GalaxyUnlockProfiles {
                 periods.add(period);
             }
         }
-        return new Profile(id, name, point, clamp(entry.optInt("dbm", DEFAULT_DBM)), periods,
+        Actions actions = restoredActions(entry.optBoolean("unlock", true), entry.optInt("dbm", DEFAULT_DBM),
+                entry.optBoolean("lock", false), entry.optInt("lockDbm", DEFAULT_LOCK_DBM));
+        return new Profile(id, name, point, actions, periods,
                 entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true));
     }
 }

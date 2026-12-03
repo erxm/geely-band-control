@@ -59,15 +59,10 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
         LinearLayout fallbackEdit = group();
-        add(fallbackEdit, label("未匹配地点时也允许自动解锁", 16, true, dialogs.palette().ink()), 0);
-        add(fallbackEdit, label(thresholdLabel(profiles.defaultDbm())), 3);
+        add(fallbackEdit, label("未匹配地点或时段时使用", 16, true, dialogs.palette().ink()), 0);
+        add(fallbackEdit, label(actionsLabel(profiles.defaults())), 3);
         add(fallbackEdit, summary("编辑  ›"), 7);
         fallbackRow.addView(fallbackEdit, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch fallbackEnabled = addProfileSwitch(fallbackRow, "未匹配地点时也允许自动解锁", profiles.defaultEnabled());
-        fallbackEnabled.setOnCheckedChangeListener((view, checked) -> {
-            profiles.setDefaultEnabled(checked);
-            onChanged.run();
-        });
         add(fallback, fallbackRow, 0);
         add(content, heading("默认方案"), 0);
         add(content, fallback, 8);
@@ -80,14 +75,14 @@ final class GalaxyUnlockProfileDialogs {
         add(content, placesTitle, 20);
         if (places.isEmpty()) {
             LinearLayout empty = surface();
-            add(empty, label("添加地点后，可为它单独设置解锁距离和生效时间。"), 0);
+            add(empty, label("按地点和时段选择自动动作，并设置各自的距离。"), 0);
             add(content, empty, 8);
         } else {
             updateEnabledCount(enabledCount);
         }
 
         ScrollView scroll = scroll(content);
-        AlertDialog list = dialogs.builder().setTitle("解锁方案").setView(scroll).setNegativeButton("关闭", null)
+        AlertDialog list = dialogs.builder().setTitle("自动车锁方案").setView(scroll).setNegativeButton("关闭", null)
                 .setPositiveButton("新建方案", (dialog, which) -> {
                     listScrollY = scroll.getScrollY();
                     editProfile(null);
@@ -116,7 +111,8 @@ final class GalaxyUnlockProfileDialogs {
             case 1 -> periodLabel(profile.periods().get(0));
             default -> profile.periods().size() + " 个生效时段";
         };
-        add(edit, label(thresholdLabel(profile.dbm()) + "  ·  " + schedule), 3);
+        add(edit, label(actionsLabel(profile.actions())), 3);
+        add(edit, label(schedule), 3);
         if (!profile.nearbyAddress().isEmpty()) {
             TextView address = label(profile.nearbyAddress());
             address.setMaxLines(2);
@@ -169,15 +165,19 @@ final class GalaxyUnlockProfileDialogs {
 
     private void editDefault() {
         LinearLayout content = column();
-        add(content, label("默认方案开启时，未匹配地点与时段或无法定位会使用这里的解锁距离。"), 0);
-        SeekBar slider = addSensitivity(content, profiles.defaultDbm());
-        AlertDialog editor = dialogs.builder().setTitle("默认解锁方案").setView(scroll(content))
+        add(content, label("按所选动作启用默认方案，地点或时段未匹配时生效。"), 0);
+        ActionEditor actions = addActions(content, profiles.defaults());
+        AlertDialog editor = dialogs.builder().setTitle("默认方案").setView(scroll(content))
                 .setNegativeButton("返回", (dialog, which) -> show())
-                .setPositiveButton("保存", (dialog, which) -> {
-                    profiles.setDefaultDbm(readSensitivity(slider));
-                    onChanged.run();
-                    show();
-                }).show();
+                .setPositiveButton("保存", null).show();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            var settings = actions.value();
+            if (!checkDistances(settings)) return;
+            profiles.setDefaults(settings);
+            editor.dismiss();
+            onChanged.run();
+            show();
+        });
         returnToListOnBack(editor);
     }
 
@@ -224,7 +224,10 @@ final class GalaxyUnlockProfileDialogs {
         add(location, locationHelp, 6);
         add(content, location, 12);
 
-        SeekBar slider = addSensitivity(content, original == null ? profiles.defaultDbm() : original.dbm());
+        var defaults = profiles.defaults();
+        ActionEditor actions = addActions(content, original == null
+                ? new GalaxyUnlockProfiles.Actions(true, defaults.unlockDbm(), false, defaults.lockDbm())
+                : original.actions());
         add(content, heading("生效时段"), 17);
         LinearLayout periods = group();
         add(content, periods, 4);
@@ -240,7 +243,7 @@ final class GalaxyUnlockProfileDialogs {
             add(content, remove, 12);
         }
 
-        AlertDialog editor = dialogs.builder().setTitle(original == null ? "新建解锁方案" : "编辑解锁方案")
+        AlertDialog editor = dialogs.builder().setTitle(original == null ? "新建自动车锁方案" : "编辑自动车锁方案")
                 .setView(scroll(content)).setNegativeButton("返回", (dialog, which) -> show())
                 .setPositiveButton("保存", null).show();
         returnToListOnBack(editor);
@@ -271,15 +274,17 @@ final class GalaxyUnlockProfileDialogs {
                 message("请先用当前位置标记地点");
                 return;
             }
+            var settings = actions.value();
+            if (!checkDistances(settings)) return;
             String id = original == null ? UUID.randomUUID().toString() : original.id();
-            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, readSensitivity(slider),
+            profiles.save(new GalaxyUnlockProfiles.Profile(id, label, draft.point, settings,
                     draft.periods, draft.nearbyAddress, original != null && original.enabled()));
             editor.dismiss();
             onChanged.run();
             show();
         });
         if (remove != null) remove.setOnClickListener(view -> dialogs.builder()
-                .setTitle("删除解锁方案").setMessage("删除「" + original.name() + "」的地点、RSSI 阈值和启用时段？")
+                .setTitle("删除方案").setMessage("删除「" + original.name() + "」的地点、距离和启用时段？")
                 .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, which) -> {
                     profiles.remove(original.id());
                     editor.dismiss();
@@ -434,23 +439,76 @@ final class GalaxyUnlockProfileDialogs {
         add(fields, button, 7);
     }
 
-    private SeekBar addSensitivity(LinearLayout content, int initial) {
+    private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance) {
+        GalaxyUnlockProfiles.Actions value() {
+            return new GalaxyUnlockProfiles.Actions(unlock.isChecked(), GalaxyUnlockProfiles.MIN_DBM + unlockDistance.getProgress(),
+                    lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress());
+        }
+    }
+
+    private ActionEditor addActions(LinearLayout content, GalaxyUnlockProfiles.Actions settings) {
+        add(content, heading("自动动作"), 17);
+        Switch unlock = addActionToggle(content, "靠近解锁", settings.unlock());
+        LinearLayout unlockDistance = group();
+        SeekBar unlockSlider = addSensitivity(unlockDistance, "解锁距离", settings.unlockDbm(),
+                GalaxyUnlockProfiles.MIN_DBM, GalaxyUnlockProfiles.MAX_DBM);
+        add(content, unlockDistance, 0);
+        Switch lock = addActionToggle(content, "离开上锁", settings.lock());
+        LinearLayout lockDistance = group();
+        SeekBar lockSlider = addSensitivity(lockDistance, "上锁距离", settings.lockDbm(),
+                GalaxyUnlockProfiles.MIN_LOCK_DBM, GalaxyUnlockProfiles.MAX_LOCK_DBM);
+        add(content, lockDistance, 0);
+        TextView gap = summary("同时启用时，上锁信号需比解锁弱至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm。");
+        add(content, gap, 4);
+        Runnable showDistances = () -> {
+            unlockDistance.setVisibility(unlock.isChecked() ? View.VISIBLE : View.GONE);
+            lockDistance.setVisibility(lock.isChecked() ? View.VISIBLE : View.GONE);
+            gap.setVisibility(unlock.isChecked() && lock.isChecked() ? View.VISIBLE : View.GONE);
+        };
+        unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
+        lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
+        showDistances.run();
+        return new ActionEditor(unlock, unlockSlider, lock, lockSlider);
+    }
+
+    private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
+        LinearLayout row = row();
+        row.addView(label(action), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch toggle = addProfileSwitch(row, action, enabled);
+        add(content, row, 4);
+        return toggle;
+    }
+
+    private boolean checkDistances(GalaxyUnlockProfiles.Actions settings) {
+        if (settings.distancesValid()) return true;
+        message("上锁距离请设为 " + thresholdLabel(GalaxyUnlockProfiles.maxLockDbm(settings.unlockDbm())) + " 或更远");
+        return false;
+    }
+
+    private static String actionsLabel(GalaxyUnlockProfiles.Actions actions) {
+        List<String> labels = new ArrayList<>();
+        if (actions.unlock()) labels.add("解锁 " + thresholdLabel(actions.unlockDbm()));
+        if (actions.lock()) labels.add("上锁 " + thresholdLabel(actions.lockDbm()));
+        return labels.isEmpty() ? "未启用自动动作" : String.join(" · ", labels);
+    }
+
+    private SeekBar addSensitivity(LinearLayout content, String title, int initial, int min, int max) {
         LinearLayout card = surface();
         TextView current = summary(thresholdLabel(initial));
         LinearLayout header = row();
-        header.addView(label("解锁距离", 15, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(label(title, 15, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(current);
         add(card, header, 0);
 
         SeekBar slider = new SeekBar(dialogs.context());
-        slider.setContentDescription("解锁距离阈值");
-        slider.setMax(GalaxyUnlockProfiles.MAX_DBM - GalaxyUnlockProfiles.MIN_DBM);
-        slider.setProgress(initial - GalaxyUnlockProfiles.MIN_DBM);
+        slider.setContentDescription(title + "阈值");
+        slider.setMax(max - min);
+        slider.setProgress(initial - min);
         slider.setThumbTintList(ColorStateList.valueOf(dialogs.palette().accent()));
         slider.setProgressTintList(ColorStateList.valueOf(dialogs.palette().accent()));
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                current.setText(thresholdLabel(readSensitivity(view)));
+                current.setText(thresholdLabel(min + progress));
             }
             @Override public void onStartTrackingTouch(SeekBar view) {}
             @Override public void onStopTrackingTouch(SeekBar view) {}
@@ -465,8 +523,6 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     private static String thresholdLabel(int dbm) { return String.valueOf(dbm).replace('-', '−') + " dBm"; }
-
-    private static int readSensitivity(SeekBar slider) { return GalaxyUnlockProfiles.MIN_DBM + slider.getProgress(); }
 
     private static String periodLabel(GalaxyUnlockProfiles.Period period) {
         return dayLabel(period.days()) + " · " + clock(period.startMinute()) + "–"

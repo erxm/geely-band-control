@@ -8,7 +8,6 @@ import java.util.function.IntConsumer;
 
 /** Configurable slot identities shared by 4.2.9 through 4.3.1. */
 final class LynkWidgets extends GalaxyWidgets {
-    private static final long LOCK_READING_MAX_AGE_MS = 45_000L;
 
     record LockReading(ControlDirection direction, Boolean locked) {
         private static final LockReading UNKNOWN = new LockReading(null, null);
@@ -69,8 +68,8 @@ final class LynkWidgets extends GalaxyWidgets {
     LockCheck checkAutomaticLock(long now) {
         Card card = primary();
         if (card == null) return new LockCheck("请先在首页绑定领克官方小组件", false);
-        long observedAt = read().updatedAt();
-        if (!hasValidReading(card.id) || observedAt <= 0 || observedAt > now || now - observedAt > LOCK_READING_MAX_AGE_MS) {
+        long observedAt = freshLockObservedAt(card, now);
+        if (observedAt <= 0 || observedAt > now) {
             return new LockCheck("等待领克小组件返回新车况", true);
         }
         CarAction action = null;

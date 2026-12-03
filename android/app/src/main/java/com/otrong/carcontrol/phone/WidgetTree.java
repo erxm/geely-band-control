@@ -97,6 +97,13 @@ final class WidgetTree {
         return config.loading.stream().anyMatch(name -> named(root, name) != null);
     }
 
+    boolean refreshLoading(View root) {
+        if (config == BrandConfig.LYNKCO) {
+            return named(root, "fr_sx") != null && named(root, "ll_loading_auth") == null;
+        }
+        return config == BrandConfig.GALAXY && loading(root);
+    }
+
     boolean slotLoading(View root, String slotName) {
         return slotLoading(named(root, slotName));
     }

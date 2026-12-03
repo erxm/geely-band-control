@@ -1990,7 +1990,7 @@ public final class MainActivity extends Activity {
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
-        addSettingsRow(switches, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
+        addSettingsRow(switches, "自动车锁方案", "地点、时段和距离", () -> showUnlockProfiles(proximity));
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -2119,7 +2119,7 @@ public final class MainActivity extends Activity {
         }
         AlertDialog settings = builder.show();
         if (header != null) {
-            Button profiles = button("解锁方案", () -> {
+            Button profiles = button("自动车锁方案", () -> {
                 settings.dismiss();
                 showUnlockProfiles(proximity);
             }, true);
@@ -2264,7 +2264,7 @@ public final class MainActivity extends Activity {
             boolean changed = !review.previousBinding().address().equals(key.address());
             String message = changed
                     ? "已保存：" + proximity.savedKeyLabel() + "\n当前连接：" + key.label()
-                            + "\n\n请核对当前连接是否属于小组件中的这辆车。确认同车后会保留已有开关和解锁方案。"
+                            + "\n\n请核对当前连接是否属于小组件中的这辆车。确认同车后会保留已有开关和自动车锁方案。"
                     : "当前连接「" + key.label() + "」与已保存的车机地址一致。";
             AlertDialog.Builder check = dialogs.builder().setTitle(changed ? "核对新的车机地址" : "车机地址一致")
                     .setMessage(message).setNegativeButton("返回", null)

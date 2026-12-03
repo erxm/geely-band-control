@@ -26,11 +26,11 @@ public final class GalaxyUnlockPreScanTest {
         scan.start(WINDOW);
         collect(scan, -10_000, -500, -91);
         assertFalse(scan.samplePrecedesWindow(WINDOW, sample(0, -72)));
-        assertTrue(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS));
-        assertFalse(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS));
+        var profile = GalaxyUnlockProfiles.fallback(-70);
+        assertEquals(profile, scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
+        assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
 
         var engine = new CarProximityEngine();
-        var profile = GalaxyUnlockProfiles.fallback(-70);
         engine.armUnlockFromConfirmedFar(profile);
         for (long offset = 0; offset <= 2_000; offset += 500) {
             engine.recordSample(sample(offset, -72), false, true, () -> profile);
@@ -44,21 +44,35 @@ public final class GalaxyUnlockPreScanTest {
 
     @Test public void rejectsNearStaleOrClearedEvidence() {
         GalaxyUnlockPreScan scan = new GalaxyUnlockPreScan();
+        var profile = GalaxyUnlockProfiles.fallback(-75);
         scan.start(WINDOW);
         collect(scan, -13_000, -3_500, -90);
-        assertFalse(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS));
+        assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
 
         scan.start(WINDOW);
         collect(scan, -14_000, -4_000, -92);
         collect(scan, -3_500, -500, -66);
-        assertFalse(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS));
+        assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
 
         scan.start(WINDOW);
         collect(scan, -10_000, -500, -90);
         assertTrue(scan.samplePrecedesWindow(WINDOW.plusMillis(100),
                 new CarTransport.Sample("key", -70, WINDOW_ELAPSED_MS - 100, WINDOW_ELAPSED_MS + 100, "BROADCAST")));
         scan.clear();
-        assertFalse(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS));
+        assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
+    }
+
+    @Test public void longestRangeRequiresItsOwnFarBandBeforeTheWindow() {
+        GalaxyUnlockPreScan scan = new GalaxyUnlockPreScan();
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        scan.start(WINDOW);
+        collect(scan, -13_000, -4_000, -88);
+        collect(scan, -3_500, -500, -93);
+        assertNull(scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
+
+        scan.start(WINDOW);
+        collect(scan, -10_000, -500, -90);
+        assertEquals(profile, scan.takeFarEvidence(WINDOW, WINDOW_ELAPSED_MS, () -> profile));
     }
 
     private static void collect(GalaxyUnlockPreScan scan, long first, long last, int rssi) {

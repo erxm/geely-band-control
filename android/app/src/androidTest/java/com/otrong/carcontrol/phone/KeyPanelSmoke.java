@@ -154,7 +154,7 @@ final class KeyPanelSmoke {
                 null, false, true, true, false);
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
-        require(find(panel, identity) != null && find(panel, "钥匙设置") != null && find(panel, "解锁方案") != null, "key details");
+        require(find(panel, identity) != null && find(panel, "钥匙设置") != null && find(panel, "自动车锁方案") != null, "key details");
         Switch optionalWake = find(panel, "允许唤醒官方钥匙", Switch.class);
         require(optionalWake != null && !optionalWake.isChecked(), "optional wake default");
         require(find(panel, "收起蓝牙钥匙信息").performClick(), "collapse");

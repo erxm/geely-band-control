@@ -10,4 +10,6 @@
     <item name="ty_confirm_title" type="id" />
     <item name="tv_verify" type="id" />
     <item name="tv_cancel" type="id" />
+    <item name="fr_sx" type="id" />
+    <item name="ll_loading_auth" type="id" />
 </resources>

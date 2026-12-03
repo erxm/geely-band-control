@@ -41,6 +41,7 @@ final class BluetoothKeyDisplay {
     }
 
     private static String lockDistanceStatus(CarProximityEngine engine, long now) {
+        if (engine.lockProfile() == null) return "等待上锁方案";
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
         return switch (engine.activePolicy(ControlDirection.LOCK).visit()) {
             case WAITING, AWAY -> "等待确认近场";
@@ -49,12 +50,13 @@ final class BluetoothKeyDisplay {
         };
     }
 
-    static String unlockMatchStatus(boolean enabled, GalaxyUnlockProfiles profiles,
-                                    GalaxyUnlockProfiles.Choice match, GalaxyUnlockLocation location,
-                                    Context context, LocalDateTime now) {
-        if (!enabled) return "自动解锁已关闭";
-        if (!profiles.canUnlockAt(now)) {
-            return profiles.hasEnabledPlaces() ? "时段外，暂无生效方案" : "暂无启用的方案";
+    static String planMatchStatus(ControlDirection direction, boolean enabled, GalaxyUnlockProfiles profiles,
+                                  GalaxyUnlockProfiles.Choice match, GalaxyUnlockLocation location,
+                                  Context context, LocalDateTime now) {
+        boolean lock = direction == ControlDirection.LOCK;
+        if (!enabled) return lock ? "自动上锁已关闭" : "自动解锁已关闭";
+        if (!(lock ? profiles.canLockAt(now) : profiles.canUnlockAt(now))) {
+            return profiles.hasEnabledPlaces(direction) ? "时段外，暂无生效方案" : "暂无启用的方案";
         }
         if (match != null) return profileLabel(match);
         if (!GalaxyUnlockLocation.allowed(context)) return "等待定位权限";

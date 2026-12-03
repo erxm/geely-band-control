@@ -46,17 +46,20 @@ public final class GalaxyUnlockProfilesTest {
     @Test public void multiplePeriodsAreAlternativesAndEndIsExclusive() {
         var work = profile("公司", -78, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 12 * 60),
                 new GalaxyUnlockProfiles.Period(1, 14 * 60, 17 * 60)));
-        assertTrue(work.choice().activeAt(MONDAY_NOON.withHour(11)));
-        assertFalse(work.choice().activeAt(MONDAY_NOON));
-        assertTrue(work.choice().activeAt(MONDAY_NOON.withHour(14)));
+        var unlock = work.choice(ControlDirection.UNLOCK);
+        assertTrue(unlock.activeAt(MONDAY_NOON.withHour(11)));
+        assertFalse(unlock.activeAt(MONDAY_NOON));
+        assertTrue(unlock.activeAt(MONDAY_NOON.withHour(14)));
     }
 
     private static GalaxyUnlockProfiles.Profile profile(String name, int dbm, List<GalaxyUnlockProfiles.Period> periods) {
-        return new GalaxyUnlockProfiles.Profile(name, name, AREA, dbm, periods, "", true);
+        return new GalaxyUnlockProfiles.Profile(name, name, AREA,
+                new GalaxyUnlockProfiles.Actions(true, dbm, false, -85), periods, "", true);
     }
 
     @Test public void nearbyAddressSurvivesSaveWithoutReplacingCustomName() throws Exception {
-        var profile = new GalaxyUnlockProfiles.Profile("home", "家里", AREA, -65, List.of(), "附近小区", true);
+        var actions = new GalaxyUnlockProfiles.Actions(true, -85, true, -91);
+        var profile = new GalaxyUnlockProfiles.Profile("home", "家里", AREA, actions, List.of(), "附近小区", true);
         assertEquals(profile, GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(profile)));
     }
 
@@ -68,6 +71,34 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals(AREA, loaded.point());
         assertEquals("", loaded.nearbyAddress());
         assertTrue(loaded.enabled());
+        assertTrue(loaded.enabled(ControlDirection.UNLOCK));
+        assertFalse(loaded.enabled(ControlDirection.LOCK));
+        assertEquals(-65, loaded.actions().unlockDbm());
+    }
+
+    @Test public void directionsMatchIndependentlyAndOnlyDuringTheirSchedule() {
+        var unlock = profile("解锁方案", -85, List.of());
+        var lock = new GalaxyUnlockProfiles.Profile("lock", "离开上锁方案", AREA,
+                new GalaxyUnlockProfiles.Actions(false, -75, true, -91),
+                List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 13 * 60)), "", true);
+        var choices = List.of(unlock, lock);
+        assertEquals(-85, GalaxyUnlockProfiles.choose(choices, null, AREA, MONDAY_NOON).dbm());
+        assertEquals(-91, GalaxyUnlockProfiles.choose(choices, null, AREA, MONDAY_NOON, ControlDirection.LOCK).dbm());
+        assertNull(GalaxyUnlockProfiles.choose(choices, null, AREA, MONDAY_NOON.withHour(13), ControlDirection.LOCK));
+        assertNull(GalaxyUnlockProfiles.nextWindowChange(List.of(lock), MONDAY_NOON.atZone(ZoneId.of("Asia/Shanghai"))));
+    }
+
+    @Test public void aSharedPlanRequiresFiveDecibelsAndOverlappingPlansMaintainIt() {
+        assertFalse(new GalaxyUnlockProfiles.Actions(true, -85, true, -85).distancesValid());
+        assertFalse(new GalaxyUnlockProfiles.Actions(true, -85, true, -89).distancesValid());
+        assertTrue(new GalaxyUnlockProfiles.Actions(true, -85, true, -90).distancesValid());
+        assertTrue(new GalaxyUnlockProfiles.Actions(false, -85, true, -85).distancesValid());
+        var lock = new GalaxyUnlockProfiles.Choice("上锁", -83, List.of());
+        var planned = GalaxyUnlockProfiles.fallback(-80);
+        var active = GalaxyUnlockProfiles.fallback(-85);
+        assertEquals(-85, GalaxyUnlockProfiles.limitLockDistance(lock, planned, null).dbm());
+        assertEquals(-90, GalaxyUnlockProfiles.limitLockDistance(lock, planned, active).dbm());
+        assertEquals(lock, GalaxyUnlockProfiles.limitLockDistance(lock, null, null));
     }
 
     @Test public void uncheckedPlaceSurvivesSaveWithoutMatchingOrCreatingAnOverlap() throws Exception {
