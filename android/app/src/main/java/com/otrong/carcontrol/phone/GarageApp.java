@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class GarageApp extends Application {
-    final GalaxyKeyNotifications galaxyKeyNotifications = new GalaxyKeyNotifications();
+    final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
     private static final String ARMED_CARD_ID = "armedCardId";
@@ -56,6 +56,7 @@ public final class GarageApp extends Application {
     ActionRouter actions;
     MiHomeVoiceStatus miHomeVoiceStatus;
     private GalaxyProximity carKey;
+    LynkKeyAutomation lynkKey;
     private SharedPreferences prefs;
     private ModuleSettings modules;
     private Runnable observer;
@@ -87,6 +88,7 @@ public final class GarageApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        lynkKey = new LynkKeyAutomation(this, prefs);
         modules = new ModuleSettings(prefs);
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
@@ -175,6 +177,7 @@ public final class GarageApp extends Application {
         }
         if (brand == selected) return;
 
+        lynkKey.stop();
         disarm();
         carKey = null;
         voiceIngress.stop();
@@ -438,10 +441,10 @@ public final class GarageApp extends Application {
         return source != null && voiceListenerConnected && voiceEnabled(source);
     }
 
-    void onVoiceNotification(VoiceAdapter.Notice notice) {
+    boolean onVoiceNotification(VoiceAdapter.Notice notice) {
         VoiceIngress.Accepted accepted = voiceIngress.receive(brand, notice, this::canReceiveVoice,
                 System.currentTimeMillis(), SystemClock.elapsedRealtime());
-        if (accepted != null) actions.onVoiceProposal(accepted);
+        return accepted != null && actions.onVoiceProposal(accepted);
     }
 
     private boolean canReceiveVoice(ModuleRegistry.Voice source, BrandConfig current) {
@@ -515,11 +518,12 @@ public final class GarageApp extends Application {
         changed();
     }
 
-    private void updateWidgetListening() {
+    void updateWidgetListening() {
         if (widgets == null) return;
         boolean armed = isArmed();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
-                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed) || (carKey != null && carKey.running() && armed));
+                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed)
+                || armed && (carKey != null && carKey.running() || lynkKey.run() != null));
     }
 
     void galaxyProximityChanged() {
@@ -558,6 +562,7 @@ public final class GarageApp extends Application {
 
     void disarm() {
         actions.revoke();
+        if (brand == BrandConfig.LYNKCO) lynkKey.revokeWidget();
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             revokeCarKey();
             return;
@@ -615,6 +620,7 @@ public final class GarageApp extends Application {
 
     private void onWidgetChange(int id) {
         if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()) disarm();
+        if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         actions.onWidgetChange(id);
         changed();
     }

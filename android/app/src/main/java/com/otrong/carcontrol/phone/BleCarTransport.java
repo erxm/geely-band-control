@@ -19,6 +19,9 @@ import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** Default BLE + ACL implementation of {@link CarTransport} filtered to a single bound address. */
 final class BleCarTransport implements CarTransport {
@@ -26,7 +29,6 @@ final class BleCarTransport implements CarTransport {
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
     private BroadcastReceiver aclReceiver;
-    private String boundAddress;
     private boolean aclConnected;
 
     @Override public boolean supported() {
@@ -52,6 +54,30 @@ final class BleCarTransport implements CarTransport {
             result.clear();
         }
         return result;
+    }
+
+    @SuppressLint("MissingPermission")
+    static Set<String> connectedAddresses(Context context) {
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        if (manager == null) return null;
+        HashSet<String> addresses = new HashSet<>();
+        try {
+            BluetoothAdapter adapter = manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) return null;
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
+                if (BluetoothAdapter.checkBluetoothAddress(device.getAddress())) addresses.add(device.getAddress());
+            }
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            return null;
+        }
+        try {
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT_SERVER)) {
+                if (BluetoothAdapter.checkBluetoothAddress(device.getAddress())) addresses.add(device.getAddress());
+            }
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            // Some Android builds only expose the GATT client list.
+        }
+        return addresses;
     }
 
     @SuppressLint("MissingPermission")
@@ -99,16 +125,16 @@ final class BleCarTransport implements CarTransport {
                 listener.onError("蓝牙未开启或扫描不可用");
                 return;
             }
-            boundAddress = address;
-            aclConnected = isConnected(context, address);
-            registerAclReceiver(context, address, listener);
+            observeConnection(context, address, connected -> listener.onAclStateChanged(address, connected));
             scanCallback = new ScanCallback() {
                 @Override public void onScanResult(int type, ScanResult result) {
                     if (scanCallback != this || result.getDevice() == null) return;
                     String seen = result.getDevice().getAddress();
                     if (!address.equals(seen)) return;
                     long at = result.getTimestampNanos() / 1_000_000;
-                    listener.onSample(new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan"));
+                    Sample sample = new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan");
+                    listener.onAdvertisement(result, sample);
+                    listener.onSample(sample);
                 }
 
                 @Override public void onScanFailed(int errorCode) {
@@ -124,26 +150,57 @@ final class BleCarTransport implements CarTransport {
         }
     }
 
-    private void registerAclReceiver(Context context, String address, Listener listener) {
+    void observeConnection(Context context, String address, Consumer<Boolean> onConnection) {
+        aclConnected = isConnected(context, address);
         IntentFilter filter = new IntentFilter();
         filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
         filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
         aclReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ctx, Intent intent) {
-                if (intent == null) return;
+                if (aclReceiver != this || intent == null) return;
                 BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if (device == null || !address.equals(device.getAddress())) return;
                 String action = intent.getAction();
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                     aclConnected = true;
-                    listener.onAclStateChanged(address, true);
+                    onConnection.accept(true);
                 } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
                     aclConnected = false;
-                    listener.onAclStateChanged(address, false);
+                    onConnection.accept(false);
                 }
             }
         };
         context.registerReceiver(aclReceiver, filter);
+    }
+
+    boolean aclConnected() { return aclConnected; }
+
+    @SuppressLint("MissingPermission")
+    private static BluetoothDevice bondedLeDevice(Context context, String address) {
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        BluetoothAdapter bluetooth = manager == null ? null : manager.getAdapter();
+        if (bluetooth == null || !BluetoothAdapter.checkBluetoothAddress(address)) return null;
+        try {
+            BluetoothDevice device = bluetooth.getRemoteDevice(address);
+            int type = device.getType();
+            return device.getBondState() == BluetoothDevice.BOND_BONDED
+                    && (type == BluetoothDevice.DEVICE_TYPE_LE || type == BluetoothDevice.DEVICE_TYPE_DUAL) ? device : null;
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            return null;
+        }
+    }
+
+    static boolean bondedLe(Context context, String address) { return bondedLeDevice(context, address) != null; }
+
+    @SuppressLint("MissingPermission")
+    static String bondedLeName(Context context, String address) {
+        BluetoothDevice device = bondedLeDevice(context, address);
+        try {
+            String name = device == null ? null : device.getName();
+            return name == null ? "" : name.trim();
+        } catch (IllegalStateException | SecurityException unavailable) {
+            return "";
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -167,7 +224,6 @@ final class BleCarTransport implements CarTransport {
         }
         scanner = null;
         adapter = null;
-        boundAddress = null;
         aclConnected = false;
     }
 }

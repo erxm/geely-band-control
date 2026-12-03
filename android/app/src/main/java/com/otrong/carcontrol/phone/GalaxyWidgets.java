@@ -637,7 +637,11 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     String galaxyKeyCardSignature(String identity) {
-        if (config != BrandConfig.GALAXY || identity == null) return "";
+        return config == BrandConfig.GALAXY ? keyCardSignature(identity) : "";
+    }
+
+    String keyCardSignature(String identity) {
+        if (identity == null) return "";
         Card card = primary();
         if (card == null) return "";
         CarImage.Packaged image = carImage();

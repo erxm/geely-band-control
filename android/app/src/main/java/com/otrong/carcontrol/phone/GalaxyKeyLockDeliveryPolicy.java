@@ -19,6 +19,31 @@ final class GalaxyKeyLockDeliveryPolicy {
         }
     }
 
+    static final class PendingRetry {
+        private enum Refresh { NOT_STARTED, IN_PROGRESS, FINISHED }
+
+        final long sentAtMs;
+        final long sentWallMs;
+        final long manualDispatchSeq;
+        private Refresh refresh = Refresh.NOT_STARTED;
+
+        PendingRetry(long sentAtMs, long sentWallMs, long manualDispatchSeq) {
+            this.sentAtMs = sentAtMs;
+            this.sentWallMs = sentWallMs;
+            this.manualDispatchSeq = manualDispatchSeq;
+        }
+
+        boolean beginRefresh() {
+            if (refresh != Refresh.NOT_STARTED) return false;
+            refresh = Refresh.IN_PROGRESS;
+            return true;
+        }
+
+        void finishRefresh() { refresh = Refresh.FINISHED; }
+
+        boolean refreshFinished() { return refresh == Refresh.FINISHED; }
+    }
+
     private GalaxyKeyLockDeliveryPolicy() {}
 
     /** Picks the newer valid reading between official notification and widget; returns CONFLICT on same-time mismatch. */

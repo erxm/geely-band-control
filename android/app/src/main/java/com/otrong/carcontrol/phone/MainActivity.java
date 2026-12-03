@@ -77,6 +77,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
@@ -92,6 +93,7 @@ public final class MainActivity extends Activity {
     private static final int BLUETOOTH_REQUEST = 73;
     private static final int VOICE_NOTIFICATIONS_REQUEST = 74;
     private static final int GALAXY_PROXIMITY_REQUEST = 76;
+    private static final long VOICE_LISTENER_CONNECT_TIMEOUT_MS = 3_000;
     private static final long GALAXY_KEY_RETURN_TIMEOUT_MS = 120_000;
     private static final long GALAXY_KEY_RECHECK_DELAY_MS = 800;
     private static final String BIND_ID = "pendingWidgetId";
@@ -152,9 +154,22 @@ public final class MainActivity extends Activity {
     private TextView lynkIconStatus;
     private TextView batteryStatus;
     private TextView voiceStatus;
+    private Button voiceNotificationAccess;
     private Button voiceSetup;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
+    private final Runnable checkVoiceListener = this::updateMiHomeVoiceStatus;
+    private long voiceListenerConnectDeadline;
     private LinearLayout galaxyKeyPanel;
+    private LinearLayout lynkKeyPanel;
+    private LinearLayout lynkAutomationControls;
+    private TextView lynkAutomationStatus;
+    private Button lynkBindVehicle;
+    private Button lynkCancelLearning;
+    private Button lynkMonitor;
+    private Switch lynkAutoUnlock;
+    private Switch lynkAutoLock;
+    private LynkKeyLink lynkLearning;
+    private boolean updatingLynkAutomation;
     private Runnable galaxyKeyStatusObserver;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
@@ -298,6 +313,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         showBrandIcon(homeBrand, app.brand, 22);
         updateSettingsSummary();
@@ -322,6 +338,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        resetVoiceListenerCheck();
         super.onPause();
     }
 
@@ -451,8 +468,12 @@ public final class MainActivity extends Activity {
 
         homeFeatures = column();
         add(screen, homeFeatures, 0);
+        LinearLayout keyPanels = column();
         galaxyKeyPanel = buildGalaxyKeyPanel();
-        addHomeFeature(HomeFeature.BLUETOOTH_KEY, galaxyKeyPanel);
+        lynkKeyPanel = buildLynkKeyPanel();
+        keyPanels.addView(galaxyKeyPanel);
+        keyPanels.addView(lynkKeyPanel);
+        addHomeFeature(HomeFeature.BLUETOOTH_KEY, keyPanels);
 
         LinearLayout voicePanel = panel();
         LinearLayout voiceHeader = row();
@@ -466,7 +487,8 @@ public final class MainActivity extends Activity {
         voiceStatus = text("", 13, MUTED, false);
         add(voicePanel, voiceStatus, 4);
         LinearLayout voiceActions = row();
-        voiceActions.addView(button("通知使用权", this::openNotificationAccess), new LinearLayout.LayoutParams(0, -2, 1));
+        voiceNotificationAccess = button("通知使用权", this::openNotificationAccess);
+        voiceActions.addView(voiceNotificationAccess, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams accessBounds = new LinearLayout.LayoutParams(0, -2, 1);
         accessBounds.setMarginStart(dp(8));
         voiceSetup = button("配置与测试", this::showVoiceSetup);
@@ -693,12 +715,14 @@ public final class MainActivity extends Activity {
     }
 
     private void updateHomeFeature(HomeFeature feature) {
-        if (feature == HomeFeature.BLUETOOTH_KEY && galaxyKeyStatusObserver != null) {
-            galaxyKeyStatusObserver.run();
-        } else {
-            boolean show = feature != HomeFeature.BLUETOOTH_KEY && showsHomeFeature(feature);
-            homeFeaturePanels.get(feature).setVisibility(show ? View.VISIBLE : View.GONE);
+        if (feature == HomeFeature.BLUETOOTH_KEY) {
+            if (galaxyKeyStatusObserver != null) galaxyKeyStatusObserver.run();
+            updateLynkKeyPanel();
+            boolean visible = galaxyKeyPanel.getVisibility() == View.VISIBLE || lynkKeyPanel.getVisibility() == View.VISIBLE;
+            homeFeaturePanels.get(feature).setVisibility(visible ? View.VISIBLE : View.GONE);
+            return;
         }
+        homeFeaturePanels.get(feature).setVisibility(showsHomeFeature(feature) ? View.VISIBLE : View.GONE);
     }
 
     private LinearLayout addSettingsGroup(LinearLayout parent, String label, int top) {
@@ -766,6 +790,7 @@ public final class MainActivity extends Activity {
     private void setSettingsOpen(boolean open) {
         settingsPage.setVisibility(open ? View.VISIBLE : View.GONE);
         homeRoot.setVisibility(open ? View.GONE : View.VISIBLE);
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         if (Build.VERSION.SDK_INT >= 33) {
             if (open && settingsBackCallback == null) {
                 OnBackInvokedCallback callback = () -> setSettingsOpen(false);
@@ -1025,7 +1050,7 @@ public final class MainActivity extends Activity {
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
         updateLogs();
         updateVoiceControls();
-        if (galaxyKeyStatusObserver != null) galaxyKeyStatusObserver.run();
+        updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null ? View.GONE : View.VISIBLE);
         if (card == null) {
             phoneConfirmation.setVisibility(View.GONE);
@@ -1058,10 +1083,24 @@ public final class MainActivity extends Activity {
 
     private void updateMiHomeVoiceStatus() {
         voiceStatus.removeCallbacks(refreshVoiceTest);
-        String listener = !MiHomeNotificationListener.hasAccess(this) ? "待授予通知使用权"
-                : app.voiceListenerConnected() ? "监听已连接" : "监听未连接";
-        StringBuilder status = new StringBuilder(app.voiceEnabled() ? "米家语音已开启" : "米家语音已关闭")
-                .append(" · ").append(listener);
+        boolean enabled = app.voiceEnabled();
+        boolean hasAccess = MiHomeNotificationListener.hasAccess(this);
+        boolean connected = app.voiceListenerConnected();
+        if (!resumed || !enabled || !hasAccess || connected) {
+            resetVoiceListenerCheck();
+        } else if (voiceListenerConnectDeadline == 0L) {
+            voiceListenerConnectDeadline = SystemClock.uptimeMillis() + VOICE_LISTENER_CONNECT_TIMEOUT_MS;
+            voiceStatus.postDelayed(checkVoiceListener, VOICE_LISTENER_CONNECT_TIMEOUT_MS);
+        }
+        boolean needsRecovery = voiceListenerCheckTimedOut();
+        voiceNotificationAccess.setText(!hasAccess ? "授予通知使用权" : needsRecovery ? "重新授权" : "通知使用权");
+        StringBuilder status = new StringBuilder(enabled ? "米家语音已开启" : "米家语音已关闭");
+        if (enabled) {
+            String listener = !hasAccess ? "待授予通知使用权" : connected ? "监听已连接"
+                    : needsRecovery ? "已授权，监听未连接" : "正在连接通知监听";
+            status.append(" · ").append(listener);
+            if (needsRecovery) status.append("\n点「重新授权」，在系统设置关闭后重新开启口袋车控的通知使用权。");
+        }
         if (app.needsBrandSelection()) {
             voiceStatus.setText(status);
             return;
@@ -1081,6 +1120,16 @@ public final class MainActivity extends Activity {
                     .append(" · ").append(control.detail());
         }
         voiceStatus.setText(status);
+    }
+
+    private void resetVoiceListenerCheck() {
+        if (voiceListenerConnectDeadline == 0L) return;
+        voiceStatus.removeCallbacks(checkVoiceListener);
+        voiceListenerConnectDeadline = 0L;
+    }
+
+    private boolean voiceListenerCheckTimedOut() {
+        return voiceListenerConnectDeadline != 0L && SystemClock.uptimeMillis() >= voiceListenerConnectDeadline;
     }
 
     private void updateLogs() {
@@ -1265,7 +1314,9 @@ public final class MainActivity extends Activity {
                     } else if (!app.voiceEnabled()) {
                         toast("请先打开米家语音开关");
                     } else if (!app.miHomeReady()) {
-                        toast("请等通知监听连接后再开始测试");
+                        app.syncNotificationListener();
+                        updateMiHomeVoiceStatus();
+                        toast(voiceListenerCheckTimedOut() ? "请在语音助手点「重新授权」后再试" : "正在连接通知监听，请稍后再试");
                     } else {
                         app.startMiHomeTest(entry);
                     }
@@ -1640,6 +1691,220 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private LinearLayout buildLynkKeyPanel() {
+        LinearLayout card = panel();
+        add(card, text("领克蓝牙钥匙", 18, INK, true), 0);
+        add(card, button("打开领克 App", this::openLynkApp), 8);
+        lynkAutomationControls = column();
+        lynkAutomationStatus = text("", 13, MUTED, false);
+        lynkAutomationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(card, lynkAutomationStatus, 6);
+        lynkBindVehicle = button("识别本车", this::learnLynkVehicle);
+        add(lynkAutomationControls, lynkBindVehicle, 0);
+        lynkCancelLearning = button("取消识别", () -> {
+            lynkLearning = null;
+            updateLynkAutomation();
+        });
+        add(lynkAutomationControls, lynkCancelLearning, 6);
+        addSettingsRow(lynkAutomationControls, "解锁方案", "地点、时段和灵敏度", this::showLynkUnlockProfiles);
+        lynkAutoUnlock = addLynkKeySwitch("靠近解锁");
+        lynkAutoLock = addLynkKeySwitch("离开闭锁");
+        lynkAutoUnlock.setOnCheckedChangeListener((view, checked) -> saveLynkAutomation());
+        lynkAutoLock.setOnCheckedChangeListener((view, checked) -> saveLynkAutomation());
+        lynkMonitor = button("启动息屏监测", this::toggleLynkMonitoring);
+        add(lynkAutomationControls, lynkMonitor, 6);
+        add(card, lynkAutomationControls, 14);
+        return card;
+    }
+
+    private Switch addLynkKeySwitch(String label) {
+        LinearLayout line = row();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.addView(text(label, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch toggle = styledSwitch(label);
+        line.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
+        add(lynkAutomationControls, line, 0);
+        return toggle;
+    }
+
+    private void openLynkApp() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(BrandConfig.LYNKCO.packageName);
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                return;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // The app may have changed since lookup.
+            }
+        }
+        toast("请安装并打开中国版领克 App");
+    }
+
+    private void saveLynkAutomation() {
+        if (!updatingLynkAutomation) app.lynkKey.configure(lynkAutoUnlock.isChecked(), lynkAutoLock.isChecked());
+    }
+
+    private void updateLynkAutomation() {
+        var key = app.lynkKey;
+        boolean supported = key.supported();
+        lynkAutomationControls.setVisibility(supported ? View.VISIBLE : View.GONE);
+        if (!supported) {
+            lynkAutomationStatus.setText("自动控锁需要支持低功耗蓝牙的 Android 12 或更高版本手机");
+            return;
+        }
+        if (lynkLearning != null && lynkLearning.expired(SystemClock.elapsedRealtime())) lynkLearning = null;
+        boolean bound = !key.address().isEmpty();
+        boolean running = key.run() != null;
+        String bindLabel = bound ? "核对本车" : "识别本车";
+        String learningHint = "";
+        if (lynkLearning != null) {
+            switch (lynkLearning.step()) {
+                case CONNECT -> { bindLabel = "已连接，检查设备"; learningHint = "请在领克 App 连接本车钥匙后返回。"; }
+                case DISCONNECT -> { bindLabel = "已断开，继续核对"; learningHint = "请在领克 App 暂时断开刚识别的钥匙，并保持其他设备的连接状态。"; }
+                case RECONNECT, CONFIRM -> { bindLabel = "完成本车识别"; learningHint = "请重新连接同一辆车的钥匙，返回后完成识别。"; }
+                case INVALID -> { }
+            }
+        }
+        lynkCancelLearning.setVisibility(lynkLearning == null ? View.GONE : View.VISIBLE);
+        lynkBindVehicle.setText(bindLabel);
+        lynkBindVehicle.setEnabled(!running);
+        updatingLynkAutomation = true;
+        lynkAutoUnlock.setChecked(key.unlock());
+        lynkAutoLock.setChecked(key.lock());
+        updatingLynkAutomation = false;
+        lynkAutoUnlock.setEnabled(bound && !running);
+        lynkAutoLock.setEnabled(bound && !running);
+        var card = key.cardState();
+        lynkMonitor.setText(running ? "停止息屏监测" : "启动息屏监测");
+        lynkMonitor.setEnabled(running || lynkLearning == null && key.addressReviewed()
+                && card == LynkKeyAutomation.CardState.READY && (key.unlock() || key.lock()));
+        String status;
+        if (!learningHint.isEmpty()) status = learningHint;
+        else if (!bound) status = "识别本车后，可通过首页顶部小组件自动控锁。";
+        else if (!key.addressReviewed()) status = "请重新识别本车以核对旧版保存的设备";
+        else if (!running && card != LynkKeyAutomation.CardState.READY) status = card.hint;
+        else status = key.status().isEmpty() ? "已核对本车，等待开启息屏监测" : key.status();
+        if (bound && !running && lynkLearning == null) {
+            String address = key.address();
+            status += " · 设备尾号 " + address.substring(address.length() - 5);
+        }
+        if (!status.contentEquals(lynkAutomationStatus.getText())) lynkAutomationStatus.setText(status);
+    }
+
+    private void showLynkUnlockProfiles() {
+        if (app.brand != BrandConfig.LYNKCO) return;
+        var key = app.lynkKey;
+        unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, key.unlockProfiles(), app::changed);
+        unlockProfileDialogs.show();
+    }
+
+    private void learnLynkVehicle() {
+        var key = app.lynkKey;
+        if (app.brand != BrandConfig.LYNKCO || !resumed || !key.supported() || key.run() != null) return;
+        if (!hasGalaxyProximityPermissions(this::learnLynkVehicle)) return;
+        Set<String> connected = BleCarTransport.connectedAddresses(this);
+        if (connected == null) {
+            lynkLearning = null;
+            updateLynkAutomation();
+            toast("请开启蓝牙并允许访问附近设备");
+            return;
+        }
+        if (lynkLearning == null || lynkLearning.expired(SystemClock.elapsedRealtime())) {
+            lynkLearning = null;
+            if (key.addressReviewed() && connected.contains(key.address()) && BleCarTransport.bondedLe(this, key.address())) {
+                confirmLynkVehicle(key.address(), connected, null);
+            } else {
+                beginLynkEnrollment();
+            }
+            return;
+        }
+        switch (lynkLearning.observe(connected, address -> BleCarTransport.bondedLe(this, address), SystemClock.elapsedRealtime())) {
+            case CONFIRM -> confirmLynkVehicle(lynkLearning.candidate(), connected, lynkLearning);
+            case INVALID -> {
+                lynkLearning = null;
+                toast("两次连接无法唯一匹配同一台已配对设备，请重新识别本车");
+            }
+            case CONNECT, RECONNECT -> toast("请在领克 App 连接本车钥匙后返回");
+            case DISCONNECT -> toast("请在领克 App 断开本车钥匙后返回");
+        }
+        updateLynkAutomation();
+    }
+
+    private void beginLynkEnrollment() {
+        dialogs.builder().setTitle("识别本车")
+                .setMessage("请先在领克 App 断开本车钥匙，回到这里点「已断开」。接下来会核对两次连接期间唯一新增的已配对设备。")
+                .setNegativeButton("取消", null)
+                .setNeutralButton("打开领克 App", (dialog, which) -> openLynkApp())
+                .setPositiveButton("已断开", (dialog, which) -> {
+                    if (!resumed || app.brand != BrandConfig.LYNKCO || app.lynkKey.run() != null) return;
+                    Set<String> before = BleCarTransport.connectedAddresses(this);
+                    if (before == null) {
+                        toast("无法读取已连接设备，请核对蓝牙权限");
+                        return;
+                    }
+                    lynkLearning = new LynkKeyLink(before, SystemClock.elapsedRealtime());
+                    updateLynkAutomation();
+                }).show();
+    }
+
+    private void confirmLynkVehicle(String address, Set<String> connected, LynkKeyLink enrollment) {
+        var key = app.lynkKey;
+        var card = key.topCard();
+        String previous = key.address();
+        String name = BleCarTransport.bondedLeName(this, address);
+        String device = name.isEmpty() ? "已配对设备" : name;
+        String message = device + " · 尾号 " + address.substring(address.length() - 5)
+                + (card == null ? "\n\n本次只记录蓝牙设备。自动控车前请在首页授权顶部小组件并核对本车。"
+                : "\n\n请确认当前只使用这一辆车，首页顶部的领克小组件属于本车。自动车锁将使用这张卡片。");
+        boolean same = previous.equals(address);
+        boolean mayKeep = !previous.isEmpty() && !same && card != null && key.matchesWidget() && !connected.contains(previous);
+        var dialog = dialogs.builder().setTitle("确认本车").setMessage(message).setNegativeButton("取消", null)
+                .setPositiveButton(mayKeep ? "确认同车更新" : "确认本车", (ignored, which) ->
+                        saveLynkVehicle(previous, address, card, enrollment, same || mayKeep));
+        if (mayKeep) dialog.setNeutralButton("更换车辆", (ignored, which) -> saveLynkVehicle(previous, address, card, enrollment, false));
+        else if (enrollment == null) dialog.setNeutralButton("重新识别设备", (ignored, which) -> beginLynkEnrollment());
+        dialog.show();
+    }
+
+    private void saveLynkVehicle(String previous, String candidate, LynkKeyAutomation.ReviewedWidget card,
+                                 LynkKeyLink enrollment, boolean keepSettings) {
+        if (!resumed || !lynkKeyPanel.isShown() || app.brand != BrandConfig.LYNKCO) return;
+        var key = app.lynkKey;
+        Set<String> connected = BleCarTransport.connectedAddresses(this);
+        boolean samePeer = connected != null && connected.contains(candidate) && BleCarTransport.bondedLe(this, candidate);
+        boolean verified = enrollment == null ? key.addressReviewed() && previous.equals(candidate)
+                : lynkLearning == enrollment && enrollment.observe(connected, peer -> BleCarTransport.bondedLe(this, peer),
+                        SystemClock.elapsedRealtime()) == LynkKeyLink.Step.CONFIRM;
+        boolean updatingAddress = keepSettings && !previous.equals(candidate);
+        if (!samePeer || !verified || updatingAddress && (connected.contains(previous) || !key.matchesWidget())
+                || !key.bind(previous, candidate, card, keepSettings)) {
+            toast("设备或顶部小组件已变化，请重新核对本车");
+        }
+        lynkLearning = null;
+        updateLynkAutomation();
+    }
+
+    private void toggleLynkMonitoring() {
+        if (app.lynkKey.run() != null) {
+            app.lynkKey.stop();
+            return;
+        }
+        if (!hasGalaxyProximityPermissions(this::toggleLynkMonitoring)) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, VOICE_NOTIFICATIONS_REQUEST);
+            toast("允许通知以后，再点「启动息屏监测」");
+            return;
+        }
+        String message = app.lynkKey.start();
+        if (!message.isEmpty()) toast(message);
+    }
+
+    private void updateLynkKeyPanel() {
+        boolean visible = app.brand == BrandConfig.LYNKCO && showsHomeFeature(HomeFeature.BLUETOOTH_KEY);
+        lynkKeyPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) updateLynkAutomation();
+    }
+
     private LinearLayout buildGalaxyKeyPanel() {
         LinearLayout card = panel();
         GalaxyProximity proximity = app.openCarKey();
@@ -1683,10 +1948,6 @@ public final class MainActivity extends Activity {
                 new int[]{foreground(MUTED, palette), foreground(INK, palette), foreground(MUTED, palette)})));
         add(card, signal, 3);
 
-        LinearLayout profiles = column();
-        addSettingsRow(profiles, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
-        add(card, profiles, 0);
-
         LinearLayout informationContent = column();
         TextView keyIdentity = text("", 13, MUTED, false);
         keyIdentity.setSingleLine(true);
@@ -1703,6 +1964,7 @@ public final class MainActivity extends Activity {
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
+        addSettingsRow(switches, "解锁方案", "地点、时段和灵敏度", () -> showUnlockProfiles(proximity));
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -1770,7 +2032,6 @@ public final class MainActivity extends Activity {
             next.setEnabled((step != GalaxyKeyStep.READY || proximity.hasEnabledAction())
                     && (step != GalaxyKeyStep.CARD || pendingBind == NO_WIDGET));
             settings.setVisibility(step.action.isEmpty() ? View.GONE : View.VISIBLE);
-            profiles.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -1854,12 +2115,19 @@ public final class MainActivity extends Activity {
     }
 
     private boolean hasGalaxyProximityPermissions(Runnable continueAction) {
-        String[] missing = GalaxyKeyScan.missingPermissions(this);
+        String[] missing = keyPermissionsMissing();
         if (missing.length == 0) return true;
         afterGalaxyPermissions = continueAction;
         galaxyPermissionsGranted = false;
         requestPermissions(missing, GALAXY_PROXIMITY_REQUEST);
         return false;
+    }
+
+    private String[] keyPermissionsMissing() {
+        if (app.brand == BrandConfig.LYNKCO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return canConnectBluetooth() ? new String[0] : new String[]{Manifest.permission.BLUETOOTH_CONNECT};
+        }
+        return GalaxyKeyScan.missingPermissions(this);
     }
 
     private void continueGalaxyPermissionAction() {
@@ -1926,8 +2194,12 @@ public final class MainActivity extends Activity {
             confirmGalaxyKeyBinding(review, candidate.peer());
             return;
         }
-        AlertDialog.Builder help = dialogs.builder().setTitle("暂无法绑定钥匙")
-                .setMessage(candidate.state().detail)
+        String guide = candidate.state().detail
+                + (candidate.state().canOpenGalaxy()
+                ? "\n\n首次连接建议：\n1. 点「打开银河 App」靠近车辆等待钥匙显示已连接；\n2. 返回本页面后会自动复检并完成身份绑定。"
+                : "");
+        AlertDialog.Builder help = dialogs.builder().setTitle("首次连接引导 · 暂无法绑定钥匙")
+                .setMessage(guide)
                 .setNegativeButton("返回", null)
                 .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
         if (candidate.state().canOpenGalaxy()) {
@@ -2035,7 +2307,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (request == GALAXY_PROXIMITY_REQUEST) {
-            galaxyPermissionsGranted = GalaxyKeyScan.missingPermissions(this).length == 0;
+            galaxyPermissionsGranted = keyPermissionsMissing().length == 0;
             if (galaxyPermissionsGranted) continueGalaxyPermissionAction();
             else {
                 afterGalaxyPermissions = null;

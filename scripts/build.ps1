@@ -31,10 +31,11 @@ try {
 }
 
 $manifest = Get-Content -LiteralPath (Join-Path $project 'band\src\manifest.json') -Raw | ConvertFrom-Json
+$liteVersion = Get-Content -LiteralPath (Join-Path $bandDir 'lite-version.json') -Raw | ConvertFrom-Json
 $artifacts = Join-Path $project ('artifacts\v' + $manifest.versionName)
 New-Item -ItemType Directory -Force -Path $artifacts | Out-Null
 $rpk = '{0}.debug.{1}.rpk' -f $manifest.package,$manifest.versionName
-$liteRpk = '{0}.lite.{1}.rpk' -f $manifest.package,$manifest.versionName
+$liteRpk = '{0}.lite.{1}.rpk' -f $manifest.package,$liteVersion.versionName
 $packages = [ordered]@{
     'pocket-car-control.apk' = Join-Path $project 'android\app\build\outputs\apk\debug\app-debug.apk'
     'wrist-car-control-watch.apk' = Join-Path $project 'android\watch\build\outputs\apk\debug\watch-debug.apk'

@@ -44,6 +44,21 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
                 false, true, true, true, -90, -90, -85, true, true, true, false, 6_000L));
     }
 
+    @Test public void eachLockRetryWaitsForItsOwnSingleRefresh() {
+        var first = new GalaxyKeyLockDeliveryPolicy.PendingRetry(5_000L, 100_000L, 1L);
+        assertFalse(first.refreshFinished());
+        assertTrue(first.beginRefresh());
+        assertFalse(first.refreshFinished());
+        assertFalse(first.beginRefresh());
+
+        var next = new GalaxyKeyLockDeliveryPolicy.PendingRetry(20_000L, 115_000L, 1L);
+        first.finishRefresh();
+        assertTrue(first.refreshFinished());
+        assertFalse(first.beginRefresh());
+        assertFalse(next.refreshFinished());
+        assertTrue(next.beginRefresh());
+    }
+
     @Test public void requiresFreshConfirmedLockAfterUnlockForSecondaryUnlockRecovery() {
         assertTrue(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 15_000L, 10_000L, 105_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.hasFreshConfirmedLock(true, 15_000L, 10_000L, 105_001L));

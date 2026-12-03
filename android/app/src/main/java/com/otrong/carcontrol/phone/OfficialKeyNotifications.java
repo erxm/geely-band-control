@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Tracks current official key notifications only. All calls run on the main thread. */
-final class GalaxyKeyNotifications {
+final class OfficialKeyNotifications {
     private static final String PACKAGE = BrandConfig.GALAXY.packageName;
     private final Map<String, KeyNotice> notices = new LinkedHashMap<>();
     private final Set<String> officialPosts = new LinkedHashSet<>();
@@ -111,7 +111,7 @@ final class GalaxyKeyNotifications {
         }
     }
 
-    private static NoticeFields readFields(Context context, Bundle extras, RemoteViews remote) {
+    private NoticeFields readFields(Context context, Bundle extras, RemoteViews remote) {
         NoticeFields fields = new NoticeFields();
         if (extras != null) {
             for (String key : List.of(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
@@ -140,7 +140,9 @@ final class GalaxyKeyNotifications {
     }
 
     String status() {
-        if (notices.isEmpty()) return officialPosts.isEmpty() ? "未读到银河通知" : "读到银河通知，未识别钥匙状态";
+        if (notices.isEmpty()) {
+            return officialPosts.isEmpty() ? "未读到银河通知" : "读到银河通知，未识别钥匙状态";
+        }
         if (notices.size() != 1) return "存在多条钥匙通知";
         return ready() ? "钥匙已就绪" : "钥匙通知未就绪";
     }
@@ -223,7 +225,8 @@ final class GalaxyKeyNotifications {
                 }
             }
             switch (id) {
-                case "notif_tv_status_conn", "notif_layout_lock_unlock" -> { keyNotice = true; ready = true; }
+                case "notif_tv_status_conn" -> { keyNotice = true; ready = true; }
+                case "notif_layout_lock_unlock" -> { keyNotice = true; ready = true; }
                 case "notif_tv_status_disconn", "notif_tv_status_no" -> { keyNotice = true; disconnected = true; }
                 case "notif_tv_lock", "notif_tv_unlock" -> keyNotice = true;
                 default -> { }
@@ -231,7 +234,8 @@ final class GalaxyKeyNotifications {
             if (view instanceof TextView text) {
                 observeText(text.getText());
                 if (view.isEnabled() && view.hasOnClickListeners()) {
-                    add(views, viewDirection(id, text.getText()), new Button(null, view));
+                    ControlDirection direction = viewDirection(id, text.getText());
+                    add(views, direction, new Button(null, view));
                 }
             }
             if (view instanceof ViewGroup group) {
