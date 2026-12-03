@@ -131,7 +131,7 @@ test('Lite renders the 9 Pro main screen immediately after homeLayoutReady witho
   assert.equal(page.settingsOpen, false)
 })
 
-test('Lite can render its first frame before reading the layout and caches', () => {
+test('Lite reads layout and caches during initialization without crashing', () => {
   const reads = []
   const link = startLite({
     native: {
@@ -145,12 +145,11 @@ test('Lite can render its first frame before reading the layout and caches', () 
       } }
     },
     beforeSession(page) {
-      assert.deepEqual(reads, [])
-      assert.ok(walk([page.template(page)]).some(node => node.text === '正在载入车况…'))
+      assert.ok(reads.includes('display'))
+      assert.ok(walk([page.template(page)]).length > 0)
     }
   })
   assert.equal(link.page.layoutProfile, 'rect')
-  assert.ok(reads.includes('display'))
   assert.ok(reads.includes('vehicle-snapshot'))
   assert.ok(reads.includes('car-image-cache'))
 })
@@ -188,11 +187,11 @@ test('Lite opens the phone layout when device and storage callbacks stall', () =
   } })
   link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
   link.reply({ vehicle: { totalKm: 320 } })
-  assert.equal(link.page.homePhase, 'loading')
+  assert.equal(link.page.homePhase, 'ready')
   link.advance(350)
   assert.equal(link.page.layoutResolved, true)
   assert.equal(link.page.layoutProfile, 'rect')
-  assert.equal(link.page.homePhase, 'loading')
+  assert.equal(link.page.homePhase, 'ready')
   link.advance(3200)
   assert.equal(link.page.homePhase, 'ready')
   assert.equal(link.page.useTwoPageShell, true)
@@ -253,23 +252,20 @@ test('Lite keeps the rectangular and capsule band layouts', () => {
   assert.equal(square.page.layoutProfile, 'rect')
 })
 
-test('Lite opens the round watch layout and exposes all four mapped controls', () => {
-  for (const deviceInfo of [
-    { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
-    { screenWidth: 390, screenHeight: 390 }
+test('Lite opens rectangular and capsule layouts and exposes all four mapped controls', () => {
+  for (const [deviceInfo, expectedProfile] of [
+    [{ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }, 'rect'],
+    [{ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }, 'capsule']
   ]) {
     const mapped = ['lock', 'climate', 'find', 'trunk']
     const link = startLite({ deviceInfo })
     link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
     link.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
       vehicle: { totalKm: 320 } })
-    assert.equal(link.page.layoutProfile, 'circle')
-    assert.equal(link.page.homePhase, 'ready')
+    assert.equal(link.page.layoutProfile, expectedProfile)
     assert.equal(link.page.useTwoPageShell, true)
-    assert.equal(link.page.canSyncBandDisplay(), false)
-    assert.match(link.page.watchHomeUi.car, /watch-car-circle/)
-    assert.equal(link.page.displayRows.map(row => row.first.id + ',' + row.second.id).join('|'),
-      'lock,climate|find,trunk')
+    assert.equal(link.page.canSyncBandDisplay(), true)
+    assert.equal(link.page.displayRows.map(row => row.first.id).join('|'), 'lock|climate|find|trunk')
     const render = () => walk([link.page.template(link.page)])
     const screen = render()
     assert.ok(screen.some(node => node.id === 'watchSwiper'))
@@ -287,35 +283,30 @@ test('Lite opens the round watch layout and exposes all four mapped controls', (
   }
 })
 
-test('Lite round watches use the phone layout and restore it on reopen', () => {
-  const deviceInfo = { screenWidth: 466, screenHeight: 466, screenShape: 'circle' }
-  const link = startLite({ deviceInfo })
-  const render = () => walk([link.page.template(link.page)])
-  link.hello({ bandDisplay: { twoPage: false, revision: 1 } })
+test('Lite syncs car image and control icons without requesting themes', () => {
+  const link = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' } })
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+  link.hello({ features: ['car_image', 'control_icons', 'band_display'] })
   link.reply({
-    mapped: ['lock', 'climate', 'find', 'trunk'], available: ['lock', 'climate', 'find', 'trunk'],
-    controlDirections: { lock: 'unlock', climate: 'open' },
-    vehicle: { totalKm: 320, electricKm: 80, fuelKm: 240 }
+    mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' },
+    carImageHash: 'car-9pro', carImageChunks: 1,
+    actionIcons: { climate: ['climate-9pro', 1] }
   })
-
-  assert.equal(link.stored.get('circle-two-page'), 'off')
-
-  const screen = render()
-  assert.ok(screen.some(node => node.id === 'circleSingleShell'))
-  assert.ok(screen.every(node => node.id !== 'watchSwiper'))
-  assert.ok(screen.some(node => node.classes.includes('lite-round-total') && node.text.includes('320')))
-  assert.equal(screen.filter(node => node.classes.includes('lite-round-tile-label')).map(node => node.text).join('|'),
-    '解锁|开空调|寻车|后备箱')
-
-  const reopened = startLite({ deviceInfo, stored: Object.fromEntries(link.stored) })
-  assert.equal(reopened.page.useTwoPageShell, false)
-  assert.equal(reopened.page.showRoundSingle, true)
-  reopened.hello({ bandDisplay: { twoPage: true, revision: 2 } })
-  assert.equal(reopened.page.useTwoPageShell, true)
-  assert.equal(reopened.stored.get('circle-two-page'), 'on')
+  const iconReq = link.sent.at(-1).data
+  assert.equal(iconReq.type, 'control_icon')
+  assert.equal(iconReq.hash, 'climate-9pro')
+  link.receive({ v: 1, id: iconReq.id, type: 'control_icon_reply', hash: 'climate-9pro', index: 0, total: 1,
+    data: png.toString('base64') })
+  const carReq = link.sent.at(-1).data
+  assert.equal(carReq.type, 'car_image')
+  assert.equal(carReq.hash, 'car-9pro')
+  link.receive({ v: 1, id: carReq.id, type: 'car_image_reply', hash: 'car-9pro', index: 0, total: 1,
+    data: png.toString('base64') })
+  assert.equal(link.page.carImageHash, 'car-9pro')
+  assert.ok(link.page.controlIconUris.climate)
 })
 
-test('Lite falls back to two pages when the round display preference cannot be read', () => {
+test('Lite maps circular devices to rect layout without waiting on round display preferences', () => {
   const link = startLite({
     deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
     native: { '@app-module/system.storage': {
@@ -325,10 +316,9 @@ test('Lite falls back to two pages when the round display preference cannot be r
   })
   link.hello()
   link.reply({ vehicle: { totalKm: 320 } })
-  assert.equal(link.page.homePhase, 'loading')
-  link.advance(3200)
+  assert.equal(link.page.layoutProfile, 'rect')
   assert.equal(link.page.homePhase, 'ready')
-  assert.equal(link.page.useTwoPageShell, true)
+  assert.equal(link.page.useTwoPageShell, false)
 })
 
 test('lite stays on classic dark theme regardless of phone theme updates', () => {
@@ -389,8 +379,7 @@ test('lite disables local settings and syncs preferences from the phone', () => 
   const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:/.test(liteSource), false)
   assert.match(liteSource, /正在载入车况…/)
-  const { package: appPackage } = require('../src/manifest.json')
-  const { versionName } = require('../lite-version.json')
+  const { package: appPackage, versionName } = require('../src/manifest.json')
   assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
 })
 

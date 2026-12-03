@@ -318,7 +318,7 @@ export function createGaragePage(options = {}) {
     watchHomeUi: watchHomeClasses('standard', INITIAL_LAYOUT),
     watchControlsUi: watchControlsClasses(INITIAL_LAYOUT),
     watchPage: 0,
-    homeLayoutReady: false,
+    homeLayoutReady: LITE,
     startupBandDisplayReady: false,
     circleTwoPageLoaded: false,
     carImageChecked: false,
@@ -630,13 +630,11 @@ export function createGaragePage(options = {}) {
     this.deferredTheme = null
     this.downloadedThemes = []
     this.phoneThemeReceived = false
-    if (!LITE) this.detectLayout()
+    this.detectLayout()
     this.updateRangeBreakdown()
-    if (!LITE) {
-      this.loadThemes()
-      this.loadSnapshot()
-      this.loadCarImageCache()
-    }
+    this.loadThemes()
+    this.loadSnapshot()
+    this.loadCarImageCache()
   },
 
   loadControlIconCache() {
@@ -759,7 +757,7 @@ export function createGaragePage(options = {}) {
   applyLayoutProfile(profile, watchHomeSize, shortRect = false) {
     const nextSize = watchHomeSize || 'standard'
     const resolved = profile || INITIAL_LAYOUT
-    const next = LITE && resolved === 'square' ? 'rect' : resolved
+    const next = LITE ? (resolved === 'capsule' ? 'capsule' : 'rect') : resolved
     if (this.watchHomeSize !== nextSize || this.layoutProfile !== next || this.shortRect !== shortRect) {
       this.shortRect = shortRect
       this.watchHomeSize = nextSize
@@ -767,7 +765,7 @@ export function createGaragePage(options = {}) {
       this.watchControlsUi = watchControlsClasses(next, shortRect)
     }
     if (this.layoutProfile === next) {
-      if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
+      if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) this.loadCircleTwoPageSetting()
       else if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) this.loadRectTwoPageSetting()
       if (LITE) this.updateRows()
       return
@@ -776,7 +774,7 @@ export function createGaragePage(options = {}) {
     this.ui = layoutClasses(next)
     this.updateRows()
     this.refreshTheme()
-    if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
+    if (!LITE && this.isCircularProfile()) this.loadCircleTwoPageSetting()
     else if (this.canSyncBandDisplay()) this.loadRectTwoPageSetting()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
@@ -793,7 +791,7 @@ export function createGaragePage(options = {}) {
   updateHomeLayoutReady() {
     if (!this.layoutResolved || (!(this.snapshotChecked && this.carImageChecked) && !this.layoutAssetsExpired)) return
     if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) return
-    if (this.isCircularProfile() && !this.circleTwoPageLoaded) return
+    if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) return
     clearTimeout(this.layoutReadyTimer)
     this.homeLayoutReady = true
     this.scheduleFocusActive()
@@ -885,7 +883,6 @@ export function createGaragePage(options = {}) {
     this.startTimer = setTimeout(() => {
       this.startTimer = null
       if (!this.visible) return
-      if (LITE) this.detectLayout()
       if (!this.hasReply && this.storedSnapshot === null && !this.snapshotChecked) this.loadSnapshot()
       if (!this.carImageHash && !this.carImageSrc) this.loadCarImageCache()
       if (!Object.keys(this.controlIconUris).length) this.loadControlIconCache()

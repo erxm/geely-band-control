@@ -3,15 +3,12 @@
     <div class="home-layout-pending" if="{{ !homeLayoutReady }}">
       <text class="home-layout-pending-text">正在载入车况…</text>
     </div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !useTwoPageShell && !showRoundSingle }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model }}">{{ vehicleName }}</text>
-            <div class="vehicle-motion-tag">
-              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
-              <text class="{{ ui.motion }}">{{ motion || '—' }}</text>
-            </div>
+            <text class="{{ ui.motion }}">{{ motion || '—' }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
@@ -78,51 +75,11 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homeLayoutReady }}">
-      <text class="watch-model lite-round-model">{{ vehicleName }}</text>
-      <image class="lite-round-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
-      <div class="lite-round-range">
-        <text class="lite-round-range-label">续航</text>
-        <text class="lite-round-total">{{ total }}</text>
-        <text class="lite-round-range-unit">{{ total === '—' ? '' : totalUnit }}</text>
-      </div>
-      <div class="lite-round-motion">
-        <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
-        <text class="watch-motion lite-round-motion-text">{{ motion || '状态未知' }}</text>
-      </div>
-      <div class="watch-energy-summary lite-round-energy">
-        <div class="watch-energy-item lite-round-energy-item" for="{{ rangeBreakdown }}" tid="id">
-          <div class="watch-energy-reading lite-round-energy-reading">
-            <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-            <text class="watch-energy-value">{{ $item.value }}</text>
-          </div>
-          <div class="watch-energy-track" if="{{ $item.percent !== null }}">
-            <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" style="width: {{ $item.percent }}%"></div>
-          </div>
-        </div>
-      </div>
-      <div class="lite-round-grid">
-        <div class="{{ 'watch-control-row lite-round-row' + (row.tiles.length === 1 ? ' lite-round-row-solo' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'watch-cell lite-round-tile' + (row.tiles.length === 3 ? ' lite-round-tile-trio' : '') + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
-            <image class="{{ 'lite-round-tile-icon' + ($item.isAvailable ? '' : ' muted-icon') }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
-            <text class="{{ 'watch-cell-label lite-round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
-            <text class="watch-cell-hint" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
-          </div>
-        </div>
-        <text class="lite-round-empty" if="{{ singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
-      </div>
-      <div class="lite-round-footer">
-        <div class="lite-round-footer-button" @click="refresh">
-          <image class="lite-round-refresh-icon" src="/common/images/refresh.png"></image>
-          <text class="lite-round-footer-text">{{ modeLabel === '已连接' || modeLabel === '演示' ? refreshText : modeLabel }}</text>
-        </div>
-      </div>
-    </div>
     <stack class="watch-shell watch-shell-classic" if="{{ homeLayoutReady && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' + (layoutProfile === 'circle' ? ' lite-mileage-circle' : '') }}">
+        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="watch-home-top">
-            <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : (layoutProfile === 'circle' ? ' watch-connection-row-circle' : '')) }}">
+            <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
               <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
@@ -148,11 +105,11 @@
                 </div>
               </div>
             </div>
-            <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc || layoutProfile === 'circle' }}" src="{{ layoutProfile === 'circle' ? displayCarImage : carImageSrc }}" @error="onCarImageError"></image>
+            <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group">
-              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion }}"></div>
+              <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <text class="watch-motion">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
@@ -160,17 +117,15 @@
             </div>
           </div>
         </div>
-        <div class="{{ watchControlsUi.controlsPage + ' watch-controls-page-classic' + (layoutProfile === 'circle' ? ' lite-controls-circle' : '') }}"
+        <div class="{{ watchControlsUi.controlsPage + ' watch-controls-page-classic' }}"
              @touchstart="startControlsPull" @touchmove="moveControlsPull" @touchend="endControlsPull">
-          <div class="{{ 'lite-controls-header' + (layoutProfile === 'circle' ? ' lite-controls-header-circle' : '') }}">
-            <div class="{{ watchControlsUi.topPill }}" @click="refresh">
-              <div class="watch-top-pill-row">
-                <image class="{{ watchControlsUi.refreshIcon }}" src="/common/images/refresh.png"></image>
-                <text class="{{ watchControlsUi.topText }}">{{ controlsPullText || refreshText }}</text>
-              </div>
-              <div class="watch-pull-progress" if="{{ controlsPullProgress > 0 || refreshing }}">
-                <div class="watch-pull-fill" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
-              </div>
+          <div class="{{ watchControlsUi.topPill }}" @click="refresh">
+            <div class="watch-top-pill-row">
+              <image class="{{ watchControlsUi.refreshIcon }}" src="/common/images/refresh.png"></image>
+              <text class="{{ watchControlsUi.topText }}">{{ controlsPullText || refreshText }}</text>
+            </div>
+            <div class="watch-pull-progress" if="{{ controlsPullProgress > 0 || refreshing }}">
+              <div class="watch-pull-fill" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
             </div>
           </div>
           <text class="{{ watchControlsUi.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
@@ -185,29 +140,8 @@
                   <text if="{{ $item.first.displayHint }}" class="watch-cell-hint">{{ $item.first.displayHint }}</text>
                 </div>
               </div>
-              <div if="{{ $item.second.id }}" class="{{ $item.second.watchCellStyle + $item.second.watchCellStateStyle }}" @click="select($item.second.id)">
-                <div class="{{ $item.second.watchOrbStyle + ' ' + $item.second.watchOrbSizeStyle }}">
-                  <image class="{{ $item.second.watchOrbIconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
-                </div>
-                <div class="{{ $item.second.watchCellCopyStyle }}">
-                  <text class="{{ $item.second.watchCellLabelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-                  <text if="{{ $item.second.displayHint }}" class="watch-cell-hint">{{ $item.second.displayHint }}</text>
-                </div>
-              </div>
-              <div if="{{ $item.third.id }}" class="{{ $item.third.watchCellStyle + $item.third.watchCellStateStyle }}" @click="select($item.third.id)">
-                <div class="{{ $item.third.watchOrbStyle + ' ' + $item.third.watchOrbSizeStyle }}">
-                  <image class="{{ $item.third.watchOrbIconStyle }}" src="{{ $item.third.icon }}" @error="onControlIconError($item.third.id)"></image>
-                </div>
-                <div class="{{ $item.third.watchCellCopyStyle }}">
-                  <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
-                  <text if="{{ $item.third.displayHint }}" class="watch-cell-hint">{{ $item.third.displayHint }}</text>
-                </div>
-              </div>
             </div>
             <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
-          </div>
-          <div class="lite-controls-back" if="{{ layoutProfile === 'circle' }}" @click="setWatchPage(0)">
-            <text class="watch-top-text">车况</text>
           </div>
         </div>
       </swiper>
@@ -314,20 +248,6 @@ export default createGaragePage({ lite: true })
   flex-direction: row;
   align-items: center;
 }
-.vehicle-motion-tag {
-  align-items: center;
-}
-.vehicle-motion-dot {
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 3px;
-}
-.motion-dot-warning { background-color: #ffb16a; }
-.motion-dot-charging { background-color: #c7a7ff; }
-.motion-dot-parked { background-color: #53b9f5; }
-.motion-dot-driving { background-color: #55d8c8; }
-.motion-dot-unknown { background-color: #8999a6; }
 .dot {
   width: 6px;
   height: 6px;
@@ -867,30 +787,6 @@ export default createGaragePage({ lite: true })
 .cancel-button-capsule {
   margin-top: 0;
 }
-.toast-circle {
-  width: 236px;
-  height: 72px;
-  left: 50px;
-  top: 132px;
-}
-.toast-text-circle {
-  width: 212px;
-}
-.confirmation-circle {
-  width: 242px;
-}
-.confirm-actions-circle {
-  margin-top: 10px;
-  flex-direction: row;
-  justify-content: space-between;
-}
-.confirm-button-circle, .cancel-button-circle {
-  width: 48%;
-  height: 48px;
-  margin-top: 0;
-  border-radius: 13px;
-  font-size: 19px;
-}
 .watch-shell {
   width: 100%;
   height: 100%;
@@ -1240,6 +1136,12 @@ export default createGaragePage({ lite: true })
   align-items: center;
   justify-content: center;
 }
+.watch-motion-icon {
+  width: 17px;
+  height: 17px;
+  margin-right: 5px;
+  object-fit: contain;
+}
 .watch-motion {
   max-width: 150px;
   text-align: center;
@@ -1288,12 +1190,10 @@ export default createGaragePage({ lite: true })
   height: 138px;
   margin-top: 10px;
 }
-.lite-mileage-circle {
-  padding: 28px 14px 14px;
-}
+/* Circle watches: narrow the car image to stay within the circular screen boundary */
 .watch-car-circle {
-  width: 228px;
-  height: 97px;
+  width: 288px;
+  height: 116px;
   margin-top: 6px;
 }
 .watch-controls-page-tall {
@@ -1418,194 +1318,5 @@ export default createGaragePage({ lite: true })
 }
 .range-breakdown-value-narrow {
   font-size: 22px;
-}
-.lite-controls-header {
-  width: 100%;
-  align-items: center;
-  justify-content: center;
-}
-.lite-controls-circle {
-  padding: 35px 36px 22px;
-}
-.lite-controls-header-circle {
-  flex-direction: row;
-}
-.lite-controls-back {
-  width: 76px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-}
-.watch-cell-hero {
-  width: 156px;
-  height: 102px;
-}
-.watch-cell-pair, .watch-cell-grid {
-  width: 114px;
-  height: 76px;
-}
-.watch-cell-trio {
-  width: 76px;
-  height: 76px;
-  padding: 2px 3px;
-}
-.watch-orb-hero, .watch-orb-icon-hero {
-  width: 52px;
-  height: 52px;
-}
-.watch-orb-pair, .watch-orb-grid, .watch-orb-icon-pair, .watch-orb-icon-grid {
-  width: 36px;
-  height: 36px;
-}
-.watch-orb-trio, .watch-orb-icon-trio {
-  width: 30px;
-  height: 30px;
-}
-.watch-cell-label-hero {
-  font-size: 18px;
-}
-.watch-cell-label-pair, .watch-cell-label-grid {
-  font-size: 16px;
-}
-.watch-cell-label-trio {
-  font-size: 14px;
-}
-.lite-round-single {
-  padding: 20px 0 20px;
-}
-.lite-round-model {
-  width: 160px;
-  height: 22px;
-  font-size: 17px;
-}
-.lite-round-car {
-  width: 184px;
-  height: 51px;
-  margin-top: 2px;
-  object-fit: contain;
-}
-.lite-round-range {
-  height: 30px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-.lite-round-range-label, .lite-round-range-unit {
-  width: 44px;
-  color: #b7c8db;
-  font-size: 14px;
-  lines: 1;
-}
-.lite-round-range-label {
-  margin-right: 7px;
-  text-align: right;
-}
-.lite-round-range-unit {
-  margin-left: 5px;
-}
-.lite-round-total {
-  color: #f4f8ff;
-  font-size: 27px;
-  font-weight: bold;
-  lines: 1;
-}
-.lite-round-motion {
-  width: 184px;
-  height: 18px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-.lite-round-motion-text {
-  max-width: 150px;
-  color: #b7c8db;
-  font-size: 13px;
-}
-.lite-round-energy {
-  width: 208px;
-  height: 30px;
-  margin-top: 3px;
-  align-items: center;
-}
-.lite-round-energy-item {
-  width: 96px;
-  margin: 0 4px;
-}
-.lite-round-energy-reading {
-  height: 21px;
-  justify-content: center;
-}
-.lite-round-grid {
-  width: 200px;
-  height: 94px;
-  margin-top: 3px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.lite-round-row {
-  width: 200px;
-  height: 46px;
-  margin-top: 0;
-  align-items: center;
-  justify-content: space-between;
-}
-.lite-round-row-solo {
-  justify-content: center;
-}
-.lite-round-tile {
-  width: 96px;
-  height: 44px;
-  padding: 1px 3px;
-  border-radius: 12px;
-}
-.lite-round-tile-trio {
-  width: 62px;
-}
-.lite-round-tile-icon {
-  width: 19px;
-  height: 19px;
-  object-fit: contain;
-}
-.lite-round-tile-label {
-  font-size: 13px;
-  line-height: 14px;
-  margin-top: 0;
-}
-.lite-round-empty {
-  width: 206px;
-  color: #a9bcbf;
-  font-size: 15px;
-  text-align: center;
-}
-.lite-round-footer {
-  width: 156px;
-  height: 32px;
-  margin-top: 4px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-.lite-round-footer-button {
-  width: 72px;
-  height: 30px;
-  border-radius: 10px;
-  background-color: #203139;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-.lite-round-refresh-icon {
-  width: 12px;
-  height: 12px;
-  margin-right: 4px;
-  object-fit: contain;
-}
-.lite-round-footer-text {
-  max-width: 54px;
-  color: #edf5fc;
-  font-size: 13px;
-  lines: 1;
-  text-overflow: ellipsis;
 }
 </style>
