@@ -217,7 +217,7 @@ test('lite stays on classic dark theme regardless of phone theme updates', () =>
   assert.equal(link.page.themeIconPath, '/common/images/')
 })
 
-test('lite settings show the installed version and sync other preferences from the phone', () => {
+test('lite disables local settings and syncs preferences from the phone', () => {
   const link = startLite({
     stored: {
       'rect-two-page': JSON.stringify({ twoPage: false, revision: 1, pending: true }),
@@ -227,12 +227,9 @@ test('lite settings show the installed version and sync other preferences from t
   assert.equal(link.page.displayPending, false)
   link.page.openSettings()
   link.page.openThemeEditor()
-  assert.equal(link.page.settingsOpen, true)
-  assert.equal(link.page.themeEditorOpen, false)
-  const manifest = require('../src/manifest.json')
-  assert.equal(link.page.appVersionText, '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）')
-  assert.equal(link.page.onBackPress(), true)
   assert.equal(link.page.settingsOpen, false)
+  assert.equal(link.page.themeEditorOpen, false)
+  assert.equal(link.page.onBackPress(), false)
 
   link.hello({ haptics: false, bandDisplay: { twoPage: true, revision: 2 } })
   assert.equal(link.page.hapticsEnabled, false)

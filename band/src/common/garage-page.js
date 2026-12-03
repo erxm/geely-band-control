@@ -1023,7 +1023,7 @@ export function createGaragePage(options = {}) {
   },
 
   openSettings() {
-    if (this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
+    if (LITE || this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
     this.clearControlsPull()
     this.settingsOpen = true
     this.updateDiagnosticLines()
