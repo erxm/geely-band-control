@@ -1,11 +1,10 @@
 <template>
   <stack class="page">
-    <div id="startupScreen" class="startup-screen" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
+    <div id="startupScreen" class="startup-screen" if="{{ !confirmTitle && homePhase !== 'ready' }}">
       <text class="startup-text">{{ homePhase === 'loading' ? '正在载入车况…' : homeStatusMessage }}</text>
       <text class="startup-button" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
-      <text class="startup-button" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
     </div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !showRoundSingle }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !useTwoPageShell && !showRoundSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -78,7 +77,6 @@
           </div>
           <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
         </div>
-        <text class="lite-settings-button lite-settings-home" @click="openSettings">设置</text>
       </div>
     </scroll>
     <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homePhase === 'ready' }}">
@@ -119,12 +117,9 @@
           <image class="lite-round-refresh-icon" src="/common/images/refresh.png"></image>
           <text class="lite-round-footer-text">{{ modeLabel === '已连接' || modeLabel === '演示' ? refreshText : modeLabel }}</text>
         </div>
-        <div class="lite-round-footer-button" @click="openSettings">
-          <text class="lite-round-footer-text">设置</text>
-        </div>
       </div>
     </div>
-    <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' + (layoutProfile === 'circle' ? ' lite-mileage-circle' : '') }}">
           <div class="watch-home-top">
@@ -178,7 +173,6 @@
                 <div class="watch-pull-fill" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
               </div>
             </div>
-            <text class="lite-settings-button" @click="openSettings">设置</text>
           </div>
           <text class="{{ watchControlsUi.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}">
@@ -223,15 +217,6 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
-    <div id="settingsScroll" class="lite-settings-screen" if="{{ settingsOpen && !confirmTitle }}">
-      <text class="lite-settings-title">设置</text>
-      <text class="lite-settings-version">{{ appVersionText }}</text>
-      <div class="lite-layout-options" if="{{ canChangeDisplay }}">
-        <text class="{{ 'lite-settings-button' + (twoPageChecked ? '' : ' lite-layout-selected') }}" @click="changeCircleTwoPage(false)">单页</text>
-        <text class="{{ 'lite-settings-button' + (twoPageChecked ? ' lite-layout-selected' : '') }}" @click="changeCircleTwoPage(true)">双页</text>
-      </div>
-      <text class="lite-settings-button" @click="closeSettings">返回</text>
-    </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
       <div class="{{ ui.confirmation }}">
         <div class="{{ ui.confirmAction }}">
@@ -1499,50 +1484,6 @@ export default createGaragePage({ lite: true })
 .watch-cell-label-trio {
   font-size: 14px;
 }
-.lite-settings-screen {
-  width: 100%;
-  height: 100%;
-  padding: 18px 22px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.lite-settings-title {
-  color: #eef4fa;
-  font-size: 24px;
-  font-weight: bold;
-}
-.lite-settings-version {
-  color: #cbd9e5;
-  font-size: 18px;
-  margin: 12px 0 20px;
-  text-align: center;
-}
-.lite-settings-button {
-  height: 38px;
-  width: 72px;
-  padding: 0 10px;
-  border-radius: 12px;
-  background-color: #203139;
-  color: #edf5fc;
-  font-size: 16px;
-  text-align: center;
-}
-.lite-settings-home {
-  margin-top: 10px;
-  margin-left: 114px;
-}
-.lite-layout-options {
-  width: 164px;
-  margin-bottom: 12px;
-  flex-direction: row;
-  justify-content: space-between;
-}
-.lite-layout-selected {
-  background-color: #9ee9ce;
-  color: #172a26;
-  font-weight: bold;
-}
 .lite-round-single {
   padding: 20px 0 20px;
 }
@@ -1657,7 +1598,7 @@ export default createGaragePage({ lite: true })
   margin-top: 4px;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
 }
 .lite-round-footer-button {
   width: 72px;

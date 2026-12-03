@@ -1025,7 +1025,7 @@ export function createGaragePage(options = {}) {
   },
 
   openSettings() {
-    if (this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
+    if (LITE || this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
     this.clearControlsPull()
     this.settingsOpen = true
     this.updateDiagnosticLines()
@@ -1485,6 +1485,11 @@ export function createGaragePage(options = {}) {
   },
 
   loadCircleTwoPageSetting() {
+    if (LITE && this.layoutResolved && this.deferredDisplay) {
+      const value = this.deferredDisplay
+      this.deferredDisplay = null
+      this.receiveBandDisplay(value)
+    }
     if (this.circleTwoPageLoaded || this.circleDisplayTimer !== null) return
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
@@ -1559,7 +1564,14 @@ export function createGaragePage(options = {}) {
   },
 
   receiveBandDisplay(value, sent) {
-    if (!validBandDisplay(value) || (this.layoutResolved && !this.canSyncBandDisplay())) return
+    if (!validBandDisplay(value)) return
+    if (LITE && this.layoutResolved && this.layoutProfile === 'circle') {
+      if (value.revision === 0 || value.revision < this.displayRevision) return
+      this.displayRevision = value.revision
+      this.changeCircleTwoPage(value.twoPage)
+      return
+    }
+    if (this.layoutResolved && !this.canSyncBandDisplay()) return
     if (!this.layoutResolved || !this.rectTwoPageLoaded) {
       this.deferredDisplay = value
       return

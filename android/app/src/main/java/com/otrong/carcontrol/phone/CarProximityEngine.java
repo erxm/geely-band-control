@@ -187,6 +187,11 @@ final class CarProximityEngine {
         return upcoming;
     }
 
+    void armUnlockFromConfirmedFar(GalaxyUnlockProfiles.Choice profile) {
+        upcoming = profile;
+        unlockPolicy.armFromConfirmedFar(profile);
+    }
+
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
         if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);

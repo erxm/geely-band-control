@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
     private TextView lynkIconStatus;
     private TextView batteryStatus;
     private TextView voiceStatus;
+    private TextView voiceNotificationWarning;
     private Button voiceNotificationAccess;
     private Button voiceSetup;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
@@ -486,6 +487,13 @@ public final class MainActivity extends Activity {
         add(voicePanel, voiceHeader, 0);
         voiceStatus = text("", 13, MUTED, false);
         add(voicePanel, voiceStatus, 4);
+        voiceNotificationWarning = text("", 14, 0xffffbd69, true);
+        themeStyles.bind(voiceNotificationWarning, (view, palette) ->
+                view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffffe0b3 : 0xff492810, 10)));
+        voiceNotificationWarning.setPadding(dp(12), dp(10), dp(12), dp(10));
+        voiceNotificationWarning.setVisibility(View.GONE);
+        voiceNotificationWarning.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(voicePanel, voiceNotificationWarning, 8);
         LinearLayout voiceActions = row();
         voiceNotificationAccess = button("通知使用权", this::openNotificationAccess);
         voiceActions.addView(voiceNotificationAccess, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1093,13 +1101,14 @@ public final class MainActivity extends Activity {
             voiceStatus.postDelayed(checkVoiceListener, VOICE_LISTENER_CONNECT_TIMEOUT_MS);
         }
         boolean needsRecovery = voiceListenerCheckTimedOut();
-        voiceNotificationAccess.setText(!hasAccess ? "授予通知使用权" : needsRecovery ? "重新授权" : "通知使用权");
-        StringBuilder status = new StringBuilder(enabled ? "米家语音已开启" : "米家语音已关闭");
-        if (enabled) {
-            String listener = !hasAccess ? "待授予通知使用权" : connected ? "监听已连接"
-                    : needsRecovery ? "已授权，监听未连接" : "正在连接通知监听";
-            status.append(" · ").append(listener);
-            if (needsRecovery) status.append("\n点「重新授权」，在系统设置关闭后重新开启口袋车控的通知使用权。");
+        voiceNotificationAccess.setText(!hasAccess ? "授予通知使用权" : needsRecovery ? "修复通知读取" : "通知使用权");
+        String warning = !enabled ? "" : !hasAccess ? "米家语音已暂停\n请授予口袋车控通知使用权。"
+                : needsRecovery ? "通知读取已失效 · 米家语音已暂停\n点「修复通知读取」，在系统设置关闭后重新开启口袋车控的通知使用权。" : "";
+        if (!warning.contentEquals(voiceNotificationWarning.getText())) voiceNotificationWarning.setText(warning);
+        voiceNotificationWarning.setVisibility(warning.isEmpty() ? View.GONE : View.VISIBLE);
+        StringBuilder status = new StringBuilder(enabled ? "米家语音开关已开启" : "米家语音已关闭");
+        if (enabled && warning.isEmpty()) {
+            status.append(connected ? " · 监听已连接" : " · 正在连接通知监听");
         }
         if (app.needsBrandSelection()) {
             voiceStatus.setText(status);
