@@ -61,6 +61,7 @@ public final class GalaxyProximityService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::evaluate;
     private final CarProximityEngine engine = new CarProximityEngine();
+    private final GalaxyUnlockPreScan preScan = new GalaxyUnlockPreScan();
     private final BroadcastReceiver keyLinkReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { onKeyLinkChanged(intent); }
     };
@@ -69,6 +70,7 @@ public final class GalaxyProximityService extends Service {
             String action = intent.getAction();
             if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
                 windowRevision = -1;
+                preScan.clear();
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
                 onScreenStateChanged(true);
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
@@ -95,6 +97,7 @@ public final class GalaxyProximityService extends Service {
     private boolean windowReceiverRegistered;
     private PendingIntent windowAlarm;
     private Instant nextWindowChange;
+    private Instant nextWindowWake;
     private long windowRevision = -1;
     private String notificationText = SCANNING_NOTICE;
     private enum SampleSource { BROADCAST, CONNECTION }
@@ -332,6 +335,7 @@ public final class GalaxyProximityService extends Service {
             connectedRssi.encryptionChanged(encrypted);
             if (!encrypted) {
                 engine.resetRanging(SystemClock.elapsedRealtime());
+                preScan.clear();
                 sampleSource = null;
                 lastConnectedSampleAtMs = 0L;
             }
@@ -347,6 +351,7 @@ public final class GalaxyProximityService extends Service {
             if (!connected) {
                 connectedRssi.stop();
                 engine.resetRanging(now);
+                preScan.clear();
                 sampleSource = null;
                 lastConnectedSampleAtMs = 0L;
             }
@@ -494,12 +499,21 @@ public final class GalaxyProximityService extends Service {
             if (result.getDevice() == null || !selected.address().equals(result.getDevice().getAddress())) return;
             if (result.getScanRecord() != null && proximity.conflictsWithBoundName(result.getScanRecord().getDeviceName())) {
                 engine.resetRanging(SystemClock.elapsedRealtime());
+                preScan.clear();
                 sampleSource = null;
                 return;
             }
             long now = SystemClock.elapsedRealtime();
             long sampledAtMs = result.getTimestampNanos() / 1_000_000L;
             if (sampledAtMs <= 0L || sampledAtMs > now || (now - sampledAtMs) > GalaxyProximityPolicy.SAMPLE_AGE_MS) {
+                return;
+            }
+            Instant wallNow = Instant.now();
+            var sample = new CarTransport.Sample(selected.address(), result.getRssi(), sampledAtMs, now,
+                    SampleSource.BROADCAST.name());
+            if (preScan.samplePrecedesWindow(wallNow, sample)) {
+                syncSettings();
+                if (engine.acceptsSample(sample)) preScan.record(wallNow, sample);
                 return;
             }
             long previousActivity = lastVehicleActivityAtMs;
@@ -529,7 +543,8 @@ public final class GalaxyProximityService extends Service {
         syncSettings();
         long now = SystemClock.elapsedRealtime();
         var sample = new CarTransport.Sample(selected.address(), rssi, at, now, source.name());
-        if (!engine.acceptsSample(sample)) return;
+        Instant wallNow = Instant.now();
+        if (!engine.acceptsSample(sample) || preScan.samplePrecedesWindow(wallNow, sample)) return;
         if (source == SampleSource.BROADCAST) {
             lastAcceptedBroadcastAtMs = at;
             // After sleep the first beacon can arrive before the next connection-list poll.
@@ -556,6 +571,10 @@ public final class GalaxyProximityService extends Service {
         if (firstSample) {
             cancelLockRetry();
         }
+        if (unlock && preScan.takeFarEvidence(wallNow, now)) {
+            GalaxyUnlockProfiles.Choice profile = chooseUnlockProfile();
+            if (profile != null) engine.armUnlockFromConfirmedFar(profile);
+        }
         engine.recordSample(sample, lock, unlock, this::chooseUnlockProfile);
         if (source == SampleSource.BROADCAST) fastScanUntil = now + FAST_SCAN_IDLE_MS;
         if (pendingLockRetry != null && (!sampleFresh(now)
@@ -575,12 +594,15 @@ public final class GalaxyProximityService extends Service {
     private void syncSettings() {
         if (engine.revision() != proximity.revision()) {
             engine.syncSettings(proximity.revision(), SystemClock.elapsedRealtime());
+            preScan.clear();
             sampleSource = null;
             cancelLockRetry();
             nextWaitingLinkCheckAt = 0;
         }
         if (proximity.enabled(ControlDirection.UNLOCK)) {
-            engine.syncUnlockSelection(proximity.unlockProfiles().selectionRevision());
+            long revision = proximity.unlockProfiles().selectionRevision();
+            if (engine.unlockSelectionRevision() != revision) preScan.clear();
+            engine.syncUnlockSelection(revision);
         }
     }
 
@@ -595,6 +617,10 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void updateLocation(long now, boolean freshSample) {
+        updateLocation(now, freshSample, false);
+    }
+
+    private void updateLocation(long now, boolean freshSample, boolean preparingWindow) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !proximity.enabled(ControlDirection.UNLOCK)
                 || !proximity.unlockProfiles().hasEnabledPlaces()
                 || !GalaxyUnlockLocation.allowed(this)) {
@@ -617,7 +643,7 @@ public final class GalaxyProximityService extends Service {
                 return;
             }
         }
-        if (!proximity.unlockProfiles().hasActivePlaces(LocalDateTime.now())) {
+        if (!preparingWindow && !proximity.unlockProfiles().hasActivePlaces(LocalDateTime.now())) {
             location.stop();
         } else if (freshSample || keyAcl.recentlyConnected(now)) {
             location.startIfAvailable();
@@ -637,30 +663,61 @@ public final class GalaxyProximityService extends Service {
         return choice.activeAt(now) && (profiles.defaultEnabled() || choice.equals(profiles.choose(location.current(), now)));
     }
 
-    private void updateWindowAlarm(ZonedDateTime now, boolean timedScanning) {
-        Instant next = null;
+    private void updateWindowAlarm(ZonedDateTime now, boolean timedScanning, boolean unlock) {
+        Instant current = now.toInstant();
         if (timedScanning) {
             GalaxyUnlockProfiles profiles = proximity.unlockProfiles();
-            if (windowRevision == profiles.selectionRevision()
-                    && (nextWindowChange == null || nextWindowChange.isAfter(now.toInstant()))) return;
-            windowRevision = profiles.selectionRevision();
-            next = profiles.nextWindowChange(now);
+            if (windowRevision != profiles.selectionRevision()
+                    || nextWindowChange != null && !nextWindowChange.isAfter(current)) {
+                windowRevision = profiles.selectionRevision();
+                nextWindowChange = profiles.nextWindowChange(now);
+            }
         } else {
             windowRevision = -1;
+            nextWindowChange = null;
         }
-        if (Objects.equals(next, nextWindowChange)) return;
-        nextWindowChange = next;
+        Instant wake = nextWindowChange;
+        if (!unlock && wake != null && current.isBefore(GalaxyUnlockPreScan.scanStart(wake))) {
+            wake = GalaxyUnlockPreScan.scanStart(wake);
+        }
+        if (Objects.equals(wake, nextWindowWake)) return;
+        nextWindowWake = wake;
         AlarmManager alarms = getSystemService(AlarmManager.class);
-        if (next == null) alarms.cancel(windowAlarm);
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toEpochMilli(), windowAlarm);
+        if (wake == null) alarms.cancel(windowAlarm);
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake.toEpochMilli(), windowAlarm);
     }
 
     private void scheduleEvaluation(ZonedDateTime now, long delay) {
-        if (nextWindowChange != null) {
-            long untilChange = Duration.between(now.toInstant(), nextWindowChange).toMillis();
+        if (nextWindowWake != null) {
+            long untilChange = Duration.between(now.toInstant(), nextWindowWake).toMillis();
             delay = Math.min(delay, Math.max(1, untilChange));
         }
         if (delay < Long.MAX_VALUE) main.postDelayed(tick, delay);
+    }
+
+    private void scanBeforeWindow(ZonedDateTime now) {
+        if (preScan.start(nextWindowChange)) {
+            connectedRssi.stop();
+            engine.resetRanging(lastEvaluatedAt);
+            sampleSource = null;
+            cancelLockRetry();
+            fastScanUntil = 0L;
+            scanModePinned = false;
+            lastVehicleScanResult = null;
+            lastVehicleActivityAtMs = 0L;
+            GalaxyKeyBridge.unbindKeepAlive(this);
+            location.stop();
+        }
+        long elapsed = SystemClock.elapsedRealtime();
+        if (scanNeedsStart(false) && nextScanStartAt(elapsed) <= elapsed) {
+            startScanMode(false, elapsed);
+        }
+        if (preScan.hasFreshFarSignal(elapsed)) updateLocation(elapsed, true, true);
+        String status = callback == null ? "正在准备时段扫描" : "解锁时段即将开始 · 正在提前扫描";
+        updateScanNotice(status);
+        showStatus(status);
+        long delay = scanNeedsStart(false) ? Math.max(1L, nextScanStartAt(elapsed) - elapsed) : IDLE_TICK_MS;
+        scheduleEvaluation(now, Math.min(IDLE_TICK_MS, delay));
     }
 
     private void pauseRanging(ZonedDateTime now) {
@@ -675,7 +732,7 @@ public final class GalaxyProximityService extends Service {
         if (nextWindowChange != null) {
             ZonedDateTime resume = nextWindowChange.atZone(now.getZone());
             DateTimeFormatter format = resume.toLocalDate().equals(now.toLocalDate()) ? RESTORE_TIME : RESTORE_DATE_TIME;
-            status = "等待 " + resume.format(format) + " 恢复扫描";
+            status = "等待 " + resume.format(format) + " 解锁时段";
         }
         updateScanNotice("蓝牙扫描已暂停 · " + status);
         proximity.showStatus(session, status, "", ScanState.PAUSED, unlockMatchStatus(now.toLocalDateTime()), null);
@@ -717,8 +774,9 @@ public final class GalaxyProximityService extends Service {
         ZonedDateTime now = ZonedDateTime.now();
         boolean lock = proximity.enabled(ControlDirection.LOCK);
         boolean unlock = canMonitorUnlock(now.toLocalDateTime());
-        updateWindowAlarm(now, !lock && proximity.enabled(ControlDirection.UNLOCK));
-        if (!lock && !unlock) {
+        updateWindowAlarm(now, !lock && proximity.enabled(ControlDirection.UNLOCK), unlock);
+        boolean preparingWindow = !unlock && GalaxyUnlockPreScan.active(now.toInstant(), nextWindowChange);
+        if (!lock && !unlock && !preparingWindow) {
             pauseRanging(now);
             return;
         }
@@ -726,6 +784,10 @@ public final class GalaxyProximityService extends Service {
         GalaxyProximity.SignatureState cardState = signatureState();
         if (cardState == GalaxyProximity.SignatureState.CHANGED) {
             stopWithReason("车辆图或官方 App 版本已变化，请重新核对绑定");
+            return;
+        }
+        if (preparingWindow) {
+            scanBeforeWindow(now);
             return;
         }
         if (cardState != GalaxyProximity.SignatureState.MATCHED || !hasWakeAuthorization(now.toLocalDateTime())) {
@@ -1180,6 +1242,7 @@ public final class GalaxyProximityService extends Service {
             windowAlarm = null;
         }
         nextWindowChange = null;
+        nextWindowWake = null;
         windowRevision = -1;
         if (keyLinkRegistered) {
             unregisterReceiver(keyLinkReceiver);
@@ -1194,6 +1257,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void stopRanging() {
+        preScan.clear();
         if (connectedRssi != null) {
             connectedRssi.observeRotationCandidate("");
             connectedRssi.stop();

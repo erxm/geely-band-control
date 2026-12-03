@@ -118,7 +118,7 @@ function walk(nodes) {
   return nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
 }
 
-test('Lite renders the 9 Pro startup and settings when there is no phone connection', () => {
+test('Lite renders the 9 Pro startup and retry when there is no phone connection', () => {
   const { page, advance } = startLite({ alreadyOpen: false, deviceInfo: {
     screenWidth: 336, screenHeight: 480, screenShape: 'rect'
   } })
@@ -126,11 +126,10 @@ test('Lite renders the 9 Pro startup and settings when there is no phone connect
   assert.ok(render().some(node => node.text === '正在载入车况…'))
   advance(11000)
   assert.ok(render().some(node => node.text === '未收到手机车况'))
-  assert.ok(render().some(node => node.text === '设置'))
+  assert.ok(render().some(node => node.text === '重试'))
   page.openSettings()
-  assert.ok(render().some(node => node.text === page.appVersionText))
-  assert.equal(page.onBackPress(), true)
-  assert.ok(render().some(node => node.text === '未收到手机车况'))
+  assert.ok(render().every(node => node.id !== 'settingsScroll' && node.text !== '设置'))
+  assert.equal(page.settingsOpen, false)
 })
 
 test('Lite can render its first frame before reading the layout and caches', () => {
@@ -262,7 +261,7 @@ test('Lite opens the round watch layout and exposes all four mapped controls', (
   ]) {
     const mapped = ['lock', 'climate', 'find', 'trunk']
     const link = startLite({ deviceInfo })
-    link.hello({ bandDisplay: { twoPage: false, revision: 3 } })
+    link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
     link.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
       vehicle: { totalKm: 320 } })
     assert.equal(link.page.layoutProfile, 'circle')
@@ -282,31 +281,25 @@ test('Lite opens the round watch layout and exposes all four mapped controls', (
     link.page.setWatchPage(1)
     assert.equal(link.page.watchPage, 1)
     link.page.openSettings()
-    assert.equal(link.page.settingsOpen, true)
-    assert.ok(render().some(node => node.id === 'settingsScroll' && node.classes.includes('lite-settings-screen')))
-    assert.equal(link.page.onBackPress(), true)
+    assert.equal(link.page.settingsOpen, false)
+    assert.ok(render().every(node => node.id !== 'settingsScroll' && node.text !== '设置'))
     link.page.setWatchPage(0)
     assert.equal(link.page.watchPage, 0)
   }
 })
 
-test('Lite can switch a round watch to a single screen and restores it on reopen', () => {
+test('Lite round watches use the phone layout and restore it on reopen', () => {
   const deviceInfo = { screenWidth: 466, screenHeight: 466, screenShape: 'circle' }
   const link = startLite({ deviceInfo })
   const render = () => walk([link.page.template(link.page)])
-  link.hello()
+  link.hello({ bandDisplay: { twoPage: false, revision: 1 } })
   link.reply({
     mapped: ['lock', 'climate', 'find', 'trunk'], available: ['lock', 'climate', 'find', 'trunk'],
     controlDirections: { lock: 'unlock', climate: 'open' },
     vehicle: { totalKm: 320, electricKm: 80, fuelKm: 240 }
   })
 
-  link.page.openSettings()
-  assert.equal(render().find(node => node.classes.includes('lite-layout-selected')).text, '双页')
-  link.page.changeCircleTwoPage(false)
   assert.equal(link.stored.get('circle-two-page'), 'off')
-  assert.equal(render().find(node => node.classes.includes('lite-layout-selected')).text, '单页')
-  link.page.closeSettings()
 
   const screen = render()
   assert.ok(screen.some(node => node.id === 'circleSingleShell'))
@@ -318,7 +311,7 @@ test('Lite can switch a round watch to a single screen and restores it on reopen
   const reopened = startLite({ deviceInfo, stored: Object.fromEntries(link.stored) })
   assert.equal(reopened.page.useTwoPageShell, false)
   assert.equal(reopened.page.showRoundSingle, true)
-  reopened.page.changeCircleTwoPage(true)
+  reopened.hello({ bandDisplay: { twoPage: true, revision: 2 } })
   assert.equal(reopened.page.useTwoPageShell, true)
   assert.equal(reopened.stored.get('circle-two-page'), 'on')
 })

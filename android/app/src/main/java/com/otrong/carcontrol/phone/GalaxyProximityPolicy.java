@@ -76,6 +76,17 @@ final class GalaxyProximityPolicy {
 
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
+    boolean hasFreshSample(long now) { return lastSampleAt >= 0 && now - lastSampleAt <= tuning.sampleAgeMs(); }
+
+    boolean confirmedFarAt(long now) {
+        return hasFreshSample(now) && visit == Visit.AWAY && band == Band.FAR;
+    }
+
+    void armFromConfirmedFar(GalaxyUnlockProfiles.Choice profile) {
+        visit = Visit.AWAY;
+        sensitivity = profile;
+    }
+
     int smoothedRssi() { return smoothInitialized ? (int) Math.round(smoothDbm) : Integer.MIN_VALUE; }
 
     GalaxyUnlockProfiles.Choice sensitivity() { return sensitivity; }
