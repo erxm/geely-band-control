@@ -579,7 +579,7 @@ public final class GalaxyProximityService extends Service {
         if (preScanProfile != null) engine.armUnlockFromConfirmedFar(preScanProfile);
         var lockChoice = chooseLockProfile(LocalDateTime.now());
         engine.selectLockProfile(lockChoice);
-        engine.recordSample(sample, lockChoice != null, unlock, this::chooseUnlockProfile);
+        engine.recordSample(sample, lockChoice != null, unlock, source == SampleSource.CONNECTION, this::chooseUnlockProfile);
         if (source == SampleSource.BROADCAST) fastScanUntil = now + FAST_SCAN_IDLE_MS;
         if (pendingLockRetry != null && (!sampleFresh(now)
                 || !engine.inDepartureFarRun()
@@ -955,7 +955,8 @@ public final class GalaxyProximityService extends Service {
             waitFor(direction, "等待系统复核已绑定车机的蓝牙连接");
             return;
         }
-        ActionRouter.ProximityLockCheck check = app.actions.checkGalaxyProximityLock(selected, direction);
+        boolean widgetOnly = proposal.approachFallback();
+        ActionRouter.ProximityLockCheck check = app.actions.checkGalaxyProximityLock(selected, direction, widgetOnly);
         if (check.needsRefresh()) {
             if (engine.isRefreshTimedOut(lastEvaluatedAt, GalaxyCapabilityPack.INSTANCE.policy().refreshFallbackTimeoutMs())) {
                 engine.consumeProposal(direction);
@@ -977,7 +978,7 @@ public final class GalaxyProximityService extends Service {
         long preDispatchWallMs = System.currentTimeMillis();
         ActionRouter.DispatchResult result = !check.ready()
                 ? new ActionRouter.DispatchResult("blocked", check.reason())
-                : app.actions.executeGalaxyProximityLock(selected, direction, this::hasLiveKeyLink,
+                : app.actions.executeGalaxyProximityLock(selected, direction, widgetOnly, this::hasLiveKeyLink,
                         () -> engine.isProposalValid(direction, proximity.revision(), SystemClock.elapsedRealtime(),
                                 proposal, LocalDateTime.now())
                          && (direction == ControlDirection.LOCK ? canDispatchLock() : engine.unlockSelectionRevision()

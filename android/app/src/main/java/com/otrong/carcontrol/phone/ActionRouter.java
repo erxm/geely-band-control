@@ -439,7 +439,8 @@ final class ActionRouter {
     private long nextLynkKeyActionAt;
     private Dispatch lastLynkAutoDispatch;
 
-    DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction, BooleanSupplier stillEligible) {
+    DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
+                                       boolean requireConfirmedLock, BooleanSupplier stillEligible) {
         if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或本车距离证据已失效");
         }
@@ -460,6 +461,9 @@ final class ActionRouter {
         if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "顶部卡片已显示闭锁" : "顶部卡片已显示解锁");
         }
+        if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked())) {
+            return new DispatchResult("blocked", "领克小组件尚未确认车辆已锁");
+        }
         if (check.direction() != direction || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或本车距离证据已变化" : check.reason());
         }
@@ -476,6 +480,11 @@ final class ActionRouter {
     }
 
     ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction) {
+        return checkGalaxyProximityLock(selected, direction, false);
+    }
+
+    ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
+                                               boolean widgetOnly) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !proximity.running() || !proximity.enabled(direction)
                 || !proximity.matchesAuthorizedCard(selected)) {
@@ -487,7 +496,7 @@ final class ActionRouter {
             return new ProximityLockCheck("已有语音车控在等待确认");
         }
         long now = System.currentTimeMillis();
-        OfficialKeyNotifications.Button notice = proximity.prefersNotification()
+        OfficialKeyNotifications.Button notice = !widgetOnly && proximity.prefersNotification()
                 ? app.galaxyKeyNotifications.button(direction) : null;
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck(null, notice, "", false);
@@ -500,12 +509,12 @@ final class ActionRouter {
     }
 
     DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
-                                              BooleanSupplier stillConnected, BooleanSupplier stillInRange) {
+                                              boolean widgetOnly, BooleanSupplier stillConnected, BooleanSupplier stillInRange) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !stillConnected.getAsBoolean()) {
             return new DispatchResult("blocked", "系统未能复核已绑定车机的蓝牙连接");
         }
-        ProximityLockCheck check = checkGalaxyProximityLock(selected, direction);
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, direction, widgetOnly);
         if (!check.ready()) return new DispatchResult("blocked", check.reason());
         BrandAdapter.Target target = check.widget();
         if (target != null && target.direction() != direction) {

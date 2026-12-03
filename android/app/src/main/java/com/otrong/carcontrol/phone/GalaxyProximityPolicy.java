@@ -35,6 +35,7 @@ final class GalaxyProximityPolicy {
     static final long SAMPLE_AGE_MS = Tuning.DEFAULT.sampleAgeMs();
     private static final double APPROACH_TIME_CONSTANT_MS = 350.0;
     private static final double DEPARTURE_TIME_CONSTANT_MS = 750.0;
+    private static final long APPROACH_WINDOW_MS = 8_000L;
     private static final long RELOCK_RECOVERY_MIN_NEAR_AGE_MS = 3_000L;
 
     enum Visit { WAITING, AWAY, NEAR, LEFT }
@@ -46,7 +47,9 @@ final class GalaxyProximityPolicy {
         Band(String label) { this.label = label; }
     }
     private record Sample(long at, int rssi) {}
-    record Proposal(ControlDirection direction, long at) {}
+    record Proposal(ControlDirection direction, long at, boolean approachFallback) {
+        Proposal(ControlDirection direction, long at) { this(direction, at, false); }
+    }
 
     private final Tuning tuning;
     private final ArrayDeque<Sample> samples;
@@ -64,6 +67,9 @@ final class GalaxyProximityPolicy {
     private double smoothDbm;
     private boolean relockRecoveryUsed;
     private boolean unlockedThisVisit;
+    private long approachWeakSince = -1;
+    private long approachWeakAt = -1;
+    private boolean approachCrossedMiddle;
     private static final GalaxyUnlockProfiles.Choice STANDARD = GalaxyUnlockProfiles.fallback(NEAR_DBM);
     private GalaxyUnlockProfiles.Choice sensitivity = STANDARD;
 
@@ -117,8 +123,18 @@ final class GalaxyProximityPolicy {
     }
 
     void receive(int rssi, long at, long now, GalaxyUnlockProfiles.Choice nextSensitivity) {
+        receive(rssi, at, now, nextSensitivity, false);
+    }
+
+    void receive(int rssi, long at, long now, GalaxyUnlockProfiles.Choice nextSensitivity,
+                 boolean allowApproachFallback) {
         if (at <= lastSampleAt || at > now || now - at > tuning.sampleAgeMs() || rssi <= -127 || rssi >= 0) return;
         if (lastSampleAt >= 0 && at - lastSampleAt > tuning.sampleAgeMs()) resetEvidence();
+        boolean trackApproach = allowApproachFallback && visit == Visit.WAITING;
+        if (trackApproach && !sensitivity.equals(nextSensitivity)) {
+            clearSampleWindow();
+            sensitivity = nextSensitivity;
+        }
         long prevSampleAt = lastSampleAt;
         lastSampleAt = at;
         while (!samples.isEmpty() && at - samples.getFirst().at() > tuning.filterWindowMs()) samples.removeFirst();
@@ -140,6 +156,9 @@ final class GalaxyProximityPolicy {
         boolean far = strongest <= Math.min(farThreshold(sensitivity), farThreshold(nextSensitivity));
         if (far) sensitivity = nextSensitivity;
         int nearDbm = sensitivity.dbm();
+        if (!trackApproach || prevSampleAt < 0 || at - prevSampleAt > SAMPLE_AGE_MS
+                || approachWeakAt >= 0 && at - approachWeakAt > APPROACH_WINDOW_MS) clearApproach();
+        if (trackApproach) observeApproach(rssi, Math.max(smoothed, values[values.length - 1]), nearDbm, at);
         Band next = rssi >= nearDbm && smoothed >= nearDbm && median >= nearDbm ? Band.NEAR
                 : far ? Band.FAR : Band.MIDDLE;
 
@@ -157,6 +176,8 @@ final class GalaxyProximityPolicy {
 
         if (band == Band.NEAR && visit != Visit.NEAR && at - bandSince >= tuning.nearDwellMs()) {
             if (visit == Visit.AWAY) pending = new Proposal(ControlDirection.UNLOCK, at);
+            else if (trackApproach && approachCrossedMiddle) pending = new Proposal(ControlDirection.UNLOCK, at, true);
+            clearApproach();
             visit = Visit.NEAR;
             nearEnteredAt = at;
         } else if (band == Band.FAR && at - bandSince >= tuning.farDwellMs()) {
@@ -173,6 +194,30 @@ final class GalaxyProximityPolicy {
                 unlockedThisVisit = false;
             }
         }
+    }
+
+    private void observeApproach(int rssi, int strongest, int nearDbm, long at) {
+        int weakDbm = nearDbm - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM;
+        if (rssi <= weakDbm) {
+            approachCrossedMiddle = false;
+            if (strongest > weakDbm) {
+                approachWeakSince = -1;
+                return;
+            }
+            if (approachWeakSince < 0) approachWeakSince = at;
+            if (samples.size() >= tuning.minSamples() && at - approachWeakSince >= tuning.nearDwellMs()) {
+                approachWeakAt = at;
+            }
+        } else {
+            approachWeakSince = -1;
+            if (rssi < nearDbm && approachWeakAt >= 0) approachCrossedMiddle = true;
+        }
+    }
+
+    void clearApproach() {
+        approachWeakSince = -1;
+        approachWeakAt = -1;
+        approachCrossedMiddle = false;
     }
 
     Proposal pending(long now) {
@@ -209,7 +254,8 @@ final class GalaxyProximityPolicy {
 
     /** A new source must establish its own dwell. Keep the confirmed visit for the same vehicle. */
     void changeSampleSource() {
-        if (pending != null) visit = pending.direction() == ControlDirection.UNLOCK ? Visit.AWAY : Visit.NEAR;
+        if (pending != null && pending.approachFallback()) visit = Visit.WAITING;
+        else if (pending != null) visit = pending.direction() == ControlDirection.UNLOCK ? Visit.AWAY : Visit.NEAR;
         clearSampleWindow();
     }
 
@@ -223,6 +269,7 @@ final class GalaxyProximityPolicy {
     }
 
     private void clearSampleWindow() {
+        clearApproach();
         samples.clear();
         lastSampleAt = -1;
         smoothInitialized = false;

@@ -39,7 +39,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.ViewOutlineProvider;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
@@ -130,7 +129,7 @@ public final class MainActivity extends Activity {
     private ReorderableRows homeFeatureSettings;
     private final Map<HomeFeature, View> homeFeaturePanels = new EnumMap<>(HomeFeature.class);
     private int pendingBind = NO_WIDGET;
-    private WidgetPreview preview;
+    private GalaxyWidgets.Card shownWidget;
     private FrameLayout widgetContainer;
     private Button lynkSample;
     private LinearLayout setupPanel;
@@ -1075,7 +1074,6 @@ public final class MainActivity extends Activity {
         } else if (app.brand.recognizedIconsOnly() && app.widgets.showsSetup(card)) {
             mappingStatus.setText("请在" + app.brand.appName + " App 绑定车辆并配置小组件");
         }
-        preview.updateAccessibility();
     }
 
     private void updateVoiceControls() {
@@ -1496,8 +1494,7 @@ public final class MainActivity extends Activity {
         }
         lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
         if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
-        String setupHint = app.brand.recognizedIconsOnly() ? "请刷新车况或在" + app.brand.appName + " App 核对小组件按钮"
-                : "请先刷新车况或点按上方预览卡片补标按钮";
+        String setupHint = "请刷新车况或在" + app.brand.appName + " App 核对小组件按钮";
         String armedHint = app.brand == BrandConfig.ZEEKR ? "车控已授权 · 可用穿戴端控车"
                 : "车控已授权 · 可用米家语音或穿戴端控车";
         controlStatus.setText(armed ? armedHint
@@ -2438,19 +2435,18 @@ public final class MainActivity extends Activity {
         widgetContainer.setVisibility(card == null ? View.GONE : View.VISIBLE);
         lynkSample.setVisibility(card != null && app.brand == BrandConfig.LYNKCO ? View.VISIBLE : View.GONE);
         setupPanel.setVisibility(card == null ? View.VISIBLE : View.GONE);
-        if (card == (preview == null ? null : preview.card)) return;
+        if (card == shownWidget && (card == null || card.view.getParent() == widgetContainer)) return;
         widgetContainer.removeAllViews();
-        preview = null;
+        shownWidget = card;
         if (card == null) return;
         if (card.view.getParent() instanceof ViewGroup parent) parent.removeView(card.view);
-        preview = new WidgetPreview(card);
-        widgetContainer.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+        widgetContainer.addView(card.view, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private void showLynkSample() {
-        if (preview == null || app.brand != BrandConfig.LYNKCO) return;
+        if (shownWidget == null || app.brand != BrandConfig.LYNKCO) return;
         try {
-            var report = app.lynkSample(preview.card);
+            var report = app.lynkSample(shownWidget);
             if (report == null) return;
             String text = report.toString(2);
             dialogs.builder().setTitle("领克卡片采样").setMessage(text)
@@ -2462,119 +2458,6 @@ public final class MainActivity extends Activity {
         } catch (org.json.JSONException invalid) {
             toast("暂时无法生成领克卡片采样");
         }
-    }
-
-    private void configure(GalaxyWidgets.Card card) {
-        if (app.brand == BrandConfig.LYNKCO) {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(app.brand.packageName);
-            if (launch != null) startActivity(launch);
-            else toast("请安装中国版领克 App");
-            return;
-        }
-        app.disarm();
-        try {
-            if (app.widgets.configure(this, card)) return;
-        } catch (RuntimeException unavailable) {
-            android.util.Log.w("GarageActivity", "Widget configuration did not open");
-        }
-        dialogs.builder().setTitle("在" + app.brand.appName + "里配置")
-                .setMessage("打开官方 App 配置小组件，选择车辆和需要的按钮，保存后返回这里查看卡片。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("打开" + app.brand.appName, (dialog, which) -> {
-                    Intent launch = getPackageManager().getLaunchIntentForPackage(app.brand.packageName);
-                    if (launch != null) {
-                        app.widgets.recheckAfterConfiguration();
-                        startActivity(launch);
-                    }
-                }).show();
-    }
-
-    private void labelButton(GalaxyWidgets.Card card, WidgetTree.Button target) {
-        if (app.brand == BrandConfig.LYNKCO && target.role().isEmpty()) {
-            String[] choices = java.util.stream.Stream.concat(LynkMark.CATEGORIES.stream(), java.util.stream.Stream.of("清除标记")).toArray(String[]::new);
-            String detected = target.lynkIcon() == null ? "" : "自动识别：" + target.lynkIcon().label() + "\n";
-            dialogs.builder().setTitle(detected + "车主明确标记：" + target.slot() + "\n描述：" + target.label() + "\n签名：" + target.fingerprint())
-                    .setItems(choices, (dialog, index) -> {
-                        if (index == LynkMark.CATEGORIES.size()) { saveBinding(card, target, "", ""); return; }
-                        String category = choices[index];
-                        if ("寻车".equals(category) || "充电口".equals(category)) {
-                            saveBinding(card, target, LynkWidgets.binding(target).action(), category + ":");
-                            return;
-                        }
-                        String[] directions = category.equals("锁") ? new String[]{"当前已解锁 → 上锁", "当前已上锁 → 解锁", "未知"}
-                                : new String[]{"当前关闭 → 打开（须已验证点按）", "当前开启 → 关闭（须已验证点按）", "未知"};
-                        dialogs.builder().setTitle("核对卡片当前状态及真机点按方向")
-                                .setItems(directions, (d, i) -> saveBinding(card, target, LynkWidgets.binding(target).action(),
-                                        category + ":" + (i == 2 ? "" : category.equals("锁") ? (i == 0 ? "lock" : "unlock") : (i == 0 ? "open" : "close"))))
-                                .setNegativeButton("取消", null).show();
-                    }).setNegativeButton("取消", null).show();
-            return;
-        }
-        if (target.role().equals(app.brand.settings)) {
-            configure(card);
-            return;
-        }
-        if (target.role().equals(app.brand.refresh)) {
-            app.refreshOnPhone();
-            return;
-        }
-        if (target.match() != null) {
-            dialogs.builder().setTitle(buttonLabel(card, target))
-                    .setMessage("修改功能请到这张卡片的银河官方配置页面。".replace("银河", app.brand.name))
-                    .setPositiveButton("知道了", null).show();
-            return;
-        }
-        if (app.brand.recognizedIconsOnly()) {
-            toast("此按钮尚未识别，请在" + app.brand.appName + " App 核对");
-            return;
-        }
-        CarAction[] actions = Arrays.stream(CarAction.values()).filter(action -> !action.id.startsWith("lynk_")).toArray(CarAction[]::new);
-        String[] choices = Arrays.copyOf(Arrays.stream(actions).map(action -> action.label).toArray(String[]::new),
-                actions.length + 1);
-        choices[actions.length] = "清除标记";
-        dialogs.builder().setTitle("补标卡片按钮")
-                .setItems(choices, (dialog, index) -> {
-                    if (index == actions.length) {
-                        saveBinding(card, target, "", "");
-                    } else {
-                        CarAction action = actions[index];
-                        if (action == CarAction.LOCK) chooseLockState(card, target);
-                        else saveBinding(card, target, action.id, "");
-                    }
-                }).setNegativeButton("取消", null).show();
-    }
-
-    private void chooseLockState(GalaxyWidgets.Card card, WidgetTree.Button target) {
-        dialogs.builder().setTitle("此时的车门锁态")
-                .setMessage("请先对照" + app.brand.appName + " App 的当前锁态。手环确认时会显示切换后的目标状态。")
-                .setNeutralButton("取消", null)
-                .setNegativeButton("当前已解锁", (dialog, which) ->
-                        saveBinding(card, target, CarAction.LOCK.id, WidgetTree.UNLOCKED))
-                .setPositiveButton("当前已上锁", (dialog, which) ->
-                        saveBinding(card, target, CarAction.LOCK.id, WidgetTree.LOCKED)).show();
-    }
-
-    private void saveBinding(GalaxyWidgets.Card card, WidgetTree.Button target, String action, String lockState) {
-        app.disarm();
-        if (app.widgets.bindButton(card, target, action, lockState)) toast("已更新按钮标记");
-        else toast("官方卡片刚刚更新，请重新选择按钮");
-    }
-
-    private String buttonLabel(GalaxyWidgets.Card card, WidgetTree.Button target) {
-        if (!target.role().isEmpty()) return target.label();
-        GalaxyWidgets.Binding binding = card.binding(target);
-        if (binding == null && app.brand == BrandConfig.LYNKCO) binding = LynkWidgets.binding(target);
-        CarAction action = binding == null ? null : CarAction.fromId(binding.action());
-        if (action == null) return target.label().isEmpty() ? "待标记" : target.label() + "（待标记）";
-        if (binding.mark() != null) return action.label + " · 车主标记：" + binding.mark().category() + " · " + binding.mark().direction();
-        if (target.lynkIcon() != null) return target.lynkIcon().label() + " · 请核对方向";
-        String source = target.match() != null ? "自动识别" : "手动标记";
-        String state = switch (binding.lockState()) {
-            case WidgetTree.LOCKED -> "，已上锁";
-            case WidgetTree.UNLOCKED -> "，已解锁";
-            default -> "";
-        };
-        return action.label + "（" + source + state + "）";
     }
 
     private int dp(int size) { return Math.round(getResources().getDisplayMetrics().density * size); }
@@ -2724,76 +2607,4 @@ public final class MainActivity extends Activity {
         return background;
     }
 
-    private final class WidgetPreview extends FrameLayout {
-        private final GalaxyWidgets.Card card;
-
-        WidgetPreview(GalaxyWidgets.Card card) {
-            super(MainActivity.this);
-            this.card = card;
-            addView(card.view, new FrameLayout.LayoutParams(-1, -1));
-            updateAccessibility();
-        }
-
-        void updateAccessibility() {
-            boolean setup = app.widgets.showsSetup(card);
-            setImportantForAccessibility(setup ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            card.view.setImportantForAccessibility(setup
-                    ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        }
-
-        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
-            super.onInitializeAccessibilityNodeInfo(info);
-            if (app.widgets.showsSetup(card)) return;
-            VehicleStatus reading = app.widgets.read();
-            StringBuilder label = new StringBuilder("银河官方小组件".replace("银河", app.brand.name));
-            if (reading.totalKm() != null) label.append("，总续航 ").append(reading.totalKm()).append(" 公里");
-            if (reading.electricKm() != null) label.append("，纯电 ").append(reading.electricKm()).append(" 公里");
-            if (reading.fuelKm() != null) label.append("，燃油 ").append(reading.fuelKm()).append(" 公里");
-            if (!reading.motion().isEmpty()) label.append("，").append(reading.motion());
-            info.setContentDescription(label);
-            info.setClickable(true);
-            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "小组件操作"));
-        }
-
-        @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
-            if (action != AccessibilityNodeInfo.ACTION_CLICK || app.widgets.showsSetup(card)) {
-                return super.performAccessibilityAction(action, arguments);
-            }
-            List<WidgetTree.Button> choices = app.widgets.buttons(card);
-            if (choices.isEmpty()) return false;
-            String[] names = choices.stream().map(target -> buttonLabel(card, target)).toArray(String[]::new);
-            dialogs.builder().setTitle("小组件操作")
-                    .setItems(names, (dialog, index) -> labelButton(card, choices.get(index))).show();
-            return true;
-        }
-
-        @Override public boolean onInterceptTouchEvent(MotionEvent event) {
-            return !app.widgets.showsSetup(card);
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent event) {
-            if (app.widgets.showsSetup(card)) return super.onTouchEvent(event);
-            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                WidgetTree.Button selected = null;
-                long smallest = Long.MAX_VALUE;
-                int x = (int) event.getX();
-                int y = (int) event.getY();
-                for (WidgetTree.Button target : app.widgets.buttons(card)) {
-                    Rect box = target.bounds();
-                    long area = (long) box.width() * box.height();
-                    if (box.contains(x, y) && area < smallest) {
-                        selected = target;
-                        smallest = area;
-                    }
-                }
-                if (selected != null) {
-                    performClick();
-                    labelButton(card, selected);
-                }
-            }
-            return true;
-        }
-
-        @Override public boolean performClick() { return super.performClick(); }
-    }
 }

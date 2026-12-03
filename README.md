@@ -15,17 +15,17 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机端为 **v0.5.37**（构建号 125），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端为 **v0.5.41**（构建号 129），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.37/pocket-car-control.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.41/pocket-car-control.apk) |
 | 小米手环 10 Pro、其他支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control.rpk) |
 | 小米手环 9 Pro / 8 Pro、手环 10、小米 Watch S4 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-lite.rpk) |
 | 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-watch.apk) |
 | Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.22 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.22/wrist-car-control-installer.apk) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.37) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.37/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.41) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.41/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端和 Watch 5 都可从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -86,9 +86,11 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 同一个伴侣 App 与穿戴包支持**吉利银河**、**吉利汽车**、**中国版领克**和**极氪**。全新安装时可选择品牌，之后可打开手机端「设置 → 车辆品牌」切换。切换后会重新核对目标品牌卡片，暂挂或清理原待确认动作并关闭米家语音开关，各品牌卡片配置与绑定状态独立保存。
 
-- **吉利银河**（`com.geelygalaxy.customer`，适配 1.59.0 中号卡）：支持 4 个动态功能槽，自动识别并支持补标 11 项功能——**车锁、空调、车窗微开、后备箱、寻车、车窗全开、极速升温、极速降温、净化、除霜、哨兵模式**。车锁、车窗与开关类功能均直接依据官方卡片槽内识别出的图标方向判断动作（例如「解锁／上锁」「窗微开／窗全开／关窗」「开空调／关空调」），实际车辆条件由官方服务端校验；无法识别图标方向时按钮显示暂不可用。实机验证顺序与协议细节见 [腕上车况与车控实现方案](docs/galaxy-app-1.59.0-widget-integration.md)。
+首页顶部卡片的按钮由对应的官方小组件处理，官方小组件也负责显示它要求的确认。
+
+- **吉利银河**（`com.geelygalaxy.customer`，适配 1.59.0 中号卡）：支持 4 个动态功能槽，自动识别**车锁、空调、车窗微开、后备箱、寻车、车窗全开、极速升温、极速降温、净化、除霜、哨兵模式**。穿戴与自动控车根据卡片图标确认车锁、车窗和开关类动作的方向。官方服务端校验车辆条件。实机验证顺序与协议细节见 [腕上车况与车控实现方案](docs/galaxy-app-1.59.0-widget-integration.md)。
 - **吉利汽车**（`com.geely.consumer`，适配 3.58.0 中号卡）：同步卡片提供的总续航、油电百分比、状态提示与更新时间；首版自动识别**车锁、空调、寻车**，米家语音使用独立指令码 `GEELY_V1:TEST`、`LOCK`、`UNLOCK`、`CLIMATE`、`FIND`。详情见 [吉利汽车 3.58.0 调研](docs/geely-auto-3.58.0-integration-review.md)。
-- **中国版领克**（`com.lynkco.customer`，适配 4.2.9 / 4.3.0 中型卡）：提供 3 个可配置槽位（同时兼容布局中的隐藏节点），按控件描述或已安装领克 App 图标轮廓自动识别**车锁、车窗、后备箱、寻车、发动机、天窗、快速升温、快速降温、充电口**，并支持车主手动核对标记与方向绑定；识别为车锁、车窗或后备箱的按钮可在穿戴端直接切换，伴侣会自动提交紧随派发后 5 秒内、出现在同一卡片且标题匹配的官方确认，其余弹窗在手机处理。语音使用 `LYNKCO_V1` 命名空间，详见 [领克语音](docs/lynkco/voice.md)、[领克调研评审](docs/lynk-integration-review.md) 与 [领克适配说明](docs/lynkco/compatibility.md)。
+- **中国版领克**（`com.lynkco.customer`，适配 4.2.9 / 4.3.0 中型卡）：提供 3 个可配置槽位（同时兼容布局中的隐藏节点），按控件描述或已安装领克 App 图标轮廓自动识别**车锁、车窗、后备箱、寻车、发动机、天窗、快速升温、快速降温、充电口**。识别为车锁、车窗或后备箱的按钮可在穿戴端直接切换，伴侣会自动提交紧随派发后 5 秒内、出现在同一卡片且标题匹配的官方确认，其余弹窗在手机处理。语音使用 `LYNKCO_V1` 命名空间，详见 [领克语音](docs/lynkco/voice.md)、[领克调研评审](docs/lynk-integration-review.md) 与 [领克适配说明](docs/lynkco/compatibility.md)。
 - **极氪**（`com.zeekrlife.mobile`，适配 5.1.0 大号卡）：同步卡片提供的总续航、油电分项续航、带百分号的电量、充电提示与更新时间；自动识别**车锁、空调、寻车**及部分**后备箱**图标，当前仅执行已自动识别的图标。米家语音目前提供 `ZEEKR_V1:TEST` 连接测试。
 
 > [!NOTE]
@@ -147,7 +149,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 #### 按地点和时段设置自动车锁
 
-在「蓝牙钥匙 → 自动车锁方案」中编辑默认方案，或添加家里、公司等地点。每个方案可以分别启用靠近解锁和离开上锁，并独立设置 RSSI 阈值。解锁范围为 `−85 至 −55 dBm`，上锁范围为 `−100 至 −80 dBm`。两个动作同时生效时，上锁信号至少比解锁弱 `5 dBm`。例如解锁阈值为 `−85 dBm` 时，上锁需设为 `−90 dBm` 或更远，靠近流程也需先在 `−90 dBm` 或更弱的信号下确认远场。保存的地点和时段只在手机本机使用。
+在「蓝牙钥匙 → 自动车锁方案」中编辑默认方案，或添加家里、公司等地点。每个方案可以分别启用靠近解锁和离开上锁，并独立设置 RSSI 阈值。解锁范围为 `−90 至 −55 dBm`，上锁范围为 `−100 至 −80 dBm`。两个动作同时生效时，上锁信号至少比解锁弱 `5 dB`。例如解锁阈值为 `−90 dBm` 时，上锁需设为 `−95 dBm` 或更远，常规靠近流程也需先在 `−95 dBm` 或更弱的信号下确认远场。保存的地点和时段只在手机本机使用。
 
 - 新建方案保存后可勾选启用。取消勾选会保留设置并重新判定下一次靠近，已有方案升级后继续启用。每条方案可添加多个时段，未设置时段时全天生效。结束早于开始时延续到次日，例如周一 `22:00–次日 02:00` 在周二凌晨仍生效。
 - 位置用于选择动作和距离。位置不可用、地点或时段未匹配、或者同一个动作同时匹配多个地点时，使用该动作的默认方案。可分别关闭两个默认动作。已有地点方案升级后继续用于解锁，默认上锁沿用原有设置。地点是约 1.5 公里的粗略匹配区，接近的地点可以用时段区分。 [Android 近似定位](https://developer.android.com/develop/sensors-and-location/location/permissions#accuracy)

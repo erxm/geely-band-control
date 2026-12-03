@@ -36,6 +36,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private boolean requireOfficial;
     private Bundle themeSmoke;
     private boolean keyPanelSmoke;
+    private boolean widgetClickSmoke;
     private boolean wakeSmoke;
     private boolean wakeCallbacks;
 
@@ -43,6 +44,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
         keyPanelSmoke = arguments != null && "true".equals(arguments.getString("keyPanel"));
+        widgetClickSmoke = arguments != null && "true".equals(arguments.getString("widgetClick"));
         wakeSmoke = arguments != null && "true".equals(arguments.getString("keyWake"));
         wakeCallbacks = arguments != null && "true".equals(arguments.getString("wakeCallbacks"));
         if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
@@ -51,11 +53,12 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
-        if (keyPanelSmoke || wakeSmoke || themeSmoke != null) {
+        if (keyPanelSmoke || widgetClickSmoke || wakeSmoke || themeSmoke != null) {
             try {
                 String output;
                 if (wakeSmoke) output = KeyPanelSmoke.exerciseWake(this);
                 else if (keyPanelSmoke) output = KeyPanelSmoke.exercise(this);
+                else if (widgetClickSmoke) output = NativeWidgetSmoke.exercise(this);
                 else output = OnlineThemeSmoke.exercise(getTargetContext(), themeSmoke.getString("theme"),
                         Integer.parseInt(themeSmoke.getString("count", "2")));
                 result.putString("stream", "\n" + output + "\n");
@@ -108,6 +111,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         show(real, resources, BRAND.packageName, "fr_sx", false);
         scan(real, resources, BRAND.packageName, pkg.getLongVersionCode() + ":test");
         officialSelectors(real, resources, pkg.getLongVersionCode() + ":test");
+        officialQuickControlLockIcons(real, resources, pkg.getLongVersionCode() + ":test");
         if (wakeCallbacks) KeyPanelSmoke.checkWakeCallbacks(context);
         return "PASS fixture and installed official Lynk " + pkg.versionName + " resources."
                 + (wakeCallbacks ? " PASS wake callback and cleanup fixtures." : "");
@@ -225,12 +229,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
                 expect(evidence.source() == LynkWidgetIcons.Source.SILHOUETTE, selector.suffix() + " source");
                 expect(evidence.icon().resources().contains(selected ? selector.selected() : selector.unselected()), selector.suffix() + " resource");
                 if ("lock".equals(selector.suffix())) {
-                    var appearance = selected ? LynkWidgetIcons.LockAppearance.UNLOCKED : LynkWidgetIcons.LockAppearance.LOCKED;
-                    expect(scan.button() != null && scan.button().lynkLockAppearance() == appearance, "exact official lock pixels");
-                    var reading = LynkWidgets.automaticLockReading(null, "", scan.button().lynkLockAppearance());
-                    expect(Boolean.valueOf(!selected).equals(reading.locked())
-                            && reading.direction() == (selected ? ControlDirection.LOCK : ControlDirection.UNLOCK),
-                            "official icon identifies the next lock action");
+                    expectLockReading(scan, !selected, "official lock selector");
                 } else {
                     expect(evidence.lockAppearance() == LynkWidgetIcons.LockAppearance.UNKNOWN, "non-lock icon never decides lock state");
                 }
@@ -239,6 +238,27 @@ public final class LynkCardInstrumentation extends Instrumentation {
         first.setContentDescription("关闭车窗");
         var conflict = sample(root, version, UNLOCK);
         expect(conflict.evidence().conflict() && conflict.button().lynkIcon() == null, "icon and description conflict");
+    }
+
+    private void officialQuickControlLockIcons(ViewGroup root, Resources resources, String version) {
+        String owner = BRAND.packageName;
+        String slot = "fr_kjck";
+        ImageView image = enableSlot(root, resources, owner, slot, null, Color.WHITE);
+        for (boolean locked : new boolean[]{true, false}) {
+            String icon = locked ? "ic_kjck_js_off" : "ic_kjck_js_on";
+            image.setImageDrawable(resources.getDrawable(id(resources, owner, icon, "mipmap"), null));
+            layout(root);
+            expectLockReading(sample(root, version, slot), locked, icon);
+        }
+    }
+
+    private static void expectLockReading(WidgetTree.LynkSlotScan scan, boolean locked, String label) {
+        var appearance = locked ? LynkWidgetIcons.LockAppearance.LOCKED : LynkWidgetIcons.LockAppearance.UNLOCKED;
+        expect(scan.button() != null && scan.button().lynkLockAppearance() == appearance, label + " lock appearance");
+        var reading = LynkWidgets.automaticLockReading(null, "", scan.button().lynkLockAppearance());
+        expect(Boolean.valueOf(locked).equals(reading.locked())
+                && reading.direction() == (locked ? ControlDirection.UNLOCK : ControlDirection.LOCK),
+                label + " control direction");
     }
 
     private WidgetTree.LynkSlotScan sample(ViewGroup root, String version, String slot) {

@@ -610,7 +610,7 @@ class GalaxyWidgets implements BrandAdapter {
             ControlDirection direction = mark == null ? null : ControlDirection.fromId(mark.direction());
             String title = mark != null
                     ? action.label + " · 车主标记：" + category + (direction == null ? " · 请核对方向" : " · " + direction.id)
-                    : button.lynkIcon() == null ? action.label : button.lynkIcon().label() + " · 请核对方向";
+                    : button.lynkIcon() == null ? action.label : button.lynkIcon().label();
             Target target = target(card, button, title, category, direction, history == null ? 0 : history.generation);
             String label = target.lynkShortLabel();
             if (update) history.label = label;

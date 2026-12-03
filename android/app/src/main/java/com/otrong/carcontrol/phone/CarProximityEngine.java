@@ -246,6 +246,11 @@ final class CarProximityEngine {
 
     boolean recordSample(CarTransport.Sample sample, boolean lockEnabled, boolean unlockEnabled,
                          Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
+        return recordSample(sample, lockEnabled, unlockEnabled, false, profileChooser);
+    }
+
+    boolean recordSample(CarTransport.Sample sample, boolean lockEnabled, boolean unlockEnabled,
+                         boolean allowApproachFallback, Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
         if (!acceptsSample(sample)) return false;
         long at = sample.atElapsedMs();
         long now = sample.nowElapsedMs();
@@ -256,21 +261,27 @@ final class CarProximityEngine {
             restoreFarAfterAddressChange(now, profileChooser);
         } else {
             addressChangeFar = null;
+            unlockPolicy.clearApproach();
         }
         GalaxyProximityPolicy.Visit prevLockVisit = lockPolicy.visit();
         GalaxyProximityPolicy.Visit prevUnlockVisit = unlockPolicy.visit();
         int rssi = sample.rssi();
         if (lockEnabled) lockPolicy.receive(rssi, at, now);
+        boolean approachFallback = false;
         if (unlockEnabled) {
-            if (upcoming == null || rssi <= tuning.farDbm()) {
+            boolean trackApproach = allowApproachFallback && !unlockPathChosenThisApproach()
+                    && prevUnlockVisit == GalaxyProximityPolicy.Visit.WAITING;
+            if (upcoming == null || rssi <= tuning.farDbm() || trackApproach) {
                 selectUnlockProfile(profileChooser);
             }
             if (upcoming != null) {
-                unlockPolicy.receive(rssi, at, now, upcoming);
+                unlockPolicy.receive(rssi, at, now, upcoming, trackApproach);
                 observeUnlockPath(at, prevUnlockVisit);
-                if (prevUnlockVisit == GalaxyProximityPolicy.Visit.AWAY
-                        && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR) {
-                    // A returning owner can meet the widest unlock threshold during the old departure run.
+                GalaxyProximityPolicy.Proposal proposal = unlockPolicy.pending(now);
+                approachFallback = proposal != null && proposal.approachFallback();
+                if (approachFallback || (prevUnlockVisit == GalaxyProximityPolicy.Visit.AWAY
+                        && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR)) {
+                    // A returning owner can meet the unlock threshold during the old departure run.
                     lockPolicy.consume();
                     departureFarRun = false;
                 }
@@ -288,7 +299,8 @@ final class CarProximityEngine {
             departureFarRun = false;
         }
         if (unlockEnabled && unlockPolicy.visit() != prevUnlockVisit) {
-            recordTransition("UNLOCK:" + prevUnlockVisit, "UNLOCK:" + unlockPolicy.visit(), "rssi=" + rssi);
+            String reason = approachFallback ? "approach_fallback, " : "";
+            recordTransition("UNLOCK:" + prevUnlockVisit, "UNLOCK:" + unlockPolicy.visit(), reason + "rssi=" + rssi);
         }
         lastSampleAtMs = at;
         lastRssi = rssi;
