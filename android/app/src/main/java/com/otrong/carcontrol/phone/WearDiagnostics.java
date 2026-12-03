@@ -219,7 +219,7 @@ final class WearDiagnostics {
             }
         }
 
-        out.append("--- 最近 GalaxyKey 状态机转移（最多 20 条） ---\n");
+        out.append("--- 最近蓝牙钥匙状态机转移（最多 20 条） ---\n");
         if (transitions == null || transitions.isEmpty()) {
             out.append("暂无状态机转移记录\n");
         } else {

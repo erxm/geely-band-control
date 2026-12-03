@@ -735,7 +735,9 @@ public final class GalaxyProximityService extends Service {
             status = "等待 " + resume.format(format) + " 解锁时段";
         }
         updateScanNotice("蓝牙扫描已暂停 · " + status);
-        proximity.showStatus(session, status, "", ScanState.PAUSED, unlockMatchStatus(now.toLocalDateTime()), null);
+        String profile = BluetoothKeyDisplay.unlockMatchStatus(proximity.enabled(ControlDirection.UNLOCK),
+                proximity.unlockProfiles(), engine.upcoming(), location, this, now.toLocalDateTime());
+        proximity.showStatus(session, status, "", ScanState.PAUSED, profile, null);
         scheduleEvaluation(now, Long.MAX_VALUE);
     }
 
@@ -886,7 +888,7 @@ public final class GalaxyProximityService extends Service {
             app.note(actionLabel(previous.direction()) + "已取消", cancelled + " · 距离证据已变化或已超时", true);
         }
         if (proposal == null) {
-            showStatus(distanceStatus(lastEvaluatedAt, lock, unlock));
+            showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock));
         } else if (cardState == GalaxyProximity.SignatureState.LOADING) {
             waitFor(proposal.direction(), "官方卡片加载中，等待恢复车况");
         } else if (!proximity.enabled(proposal.direction())
@@ -905,35 +907,6 @@ public final class GalaxyProximityService extends Service {
             }
             scheduleEvaluation(now, delay);
         }
-    }
-
-    private String distanceStatus(long now, boolean monitorLock, boolean monitorUnlock) {
-        boolean locationMatched = engine.upcoming() != null;
-        if (monitorLock && !monitorUnlock) return "仅监测离开上锁 · " + lockDistanceStatus(now);
-        if (monitorUnlock && !locationMatched && sampleFresh(now)) {
-            return monitorLock ? "靠近解锁 · 等待地点匹配\n离开上锁 · " + lockDistanceStatus(now) : "靠近解锁 · 等待地点匹配";
-        }
-        if (!sampleFresh(now)) return "等待车机测距信号";
-        String unlock = "";
-        if (monitorUnlock) {
-            unlock = "靠近解锁 · " + switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
-                case WAITING, LEFT -> "等待连续远场";
-                case AWAY -> "已确认远场，等待稳定靠近";
-                case NEAR -> "已到近场，等待离开后重新判定";
-            };
-        }
-        if (!monitorLock) return unlock;
-        String lock = "离开上锁 · " + lockDistanceStatus(now);
-        return unlock.isEmpty() ? lock : unlock + "\n" + lock;
-    }
-
-    private String lockDistanceStatus(long now) {
-        if (!sampleFresh(now)) return "等待车机测距信号";
-        return switch (engine.activePolicy(ControlDirection.LOCK).visit()) {
-            case WAITING, AWAY -> "等待确认近场";
-            case NEAR -> "已确认近场，等待持续远场";
-            case LEFT -> "已确认远场，等待再次靠近";
-        };
     }
 
     private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal) {
@@ -1157,23 +1130,6 @@ public final class GalaxyProximityService extends Service {
         return details + "\n官方通知 · " + notice;
     }
 
-    private String unlockMatchStatus(LocalDateTime now) {
-        if (!proximity.enabled(ControlDirection.UNLOCK)) return "自动解锁已关闭";
-        GalaxyUnlockProfiles profiles = proximity.unlockProfiles();
-        if (!profiles.canUnlockAt(now)) {
-            return profiles.hasEnabledPlaces() ? "时段外，暂无生效方案" : "暂无启用的方案";
-        }
-        GalaxyUnlockProfiles.Choice match = engine.upcoming();
-        if (match != null) return profileLabel(match);
-        if (!GalaxyUnlockLocation.allowed(this)) return "等待定位权限";
-        if (location.locating()) return "正在定位";
-        return location.current() == null ? "等待可用位置" : "无唯一匹配的地点方案";
-    }
-
-    private static String profileLabel(GalaxyUnlockProfiles.Choice choice) {
-        return (choice.fallback() ? "默认方案" : choice.name()) + " · " + choice.dbm() + " dBm";
-    }
-
     private void showStatus(String status) {
         long now = SystemClock.elapsedRealtime();
         LocalDateTime localTime = LocalDateTime.now();
@@ -1192,20 +1148,13 @@ public final class GalaxyProximityService extends Service {
         if (connectedRssi.measuring() && !recentSignal(lastConnectedSampleAtMs, now)) {
             details.add(connectedRssi.connected() ? "车机已连接，等待测距样本" : "连接态测距 · " + connectedRssi.status());
         }
-        String profile = unlockMatchStatus(localTime);
+        String profile = BluetoothKeyDisplay.unlockMatchStatus(proximity.enabled(ControlDirection.UNLOCK),
+                proximity.unlockProfiles(), engine.upcoming(), location, this, localTime);
         if (location.locating() && !"正在定位".equals(profile)) details.add("正在定位");
         GalaxyUnlockProfiles.Choice effective = engine.effectiveUnlockProfile();
-        if (effective != null && !effective.equals(engine.upcoming())) details.add("本轮使用 · " + profileLabel(effective));
-        GalaxyProximity.Signal signal = null;
-        if (fresh) {
-            GalaxyProximityPolicy.Band band = null;
-            if (effective != null && canMonitorUnlock(localTime)) {
-                band = engine.activePolicy(ControlDirection.UNLOCK).signalBand();
-            } else if (proximity.enabled(ControlDirection.LOCK)) {
-                band = engine.activePolicy(ControlDirection.LOCK).signalBand();
-            }
-            signal = new GalaxyProximity.Signal(connectedSample, engine.lastRssi(), band);
-        }
+        if (effective != null && !effective.equals(engine.upcoming())) details.add("本轮使用 · " + BluetoothKeyDisplay.profileLabel(effective));
+        var signal = BluetoothKeyDisplay.signal(engine, now, connectedSample, canMonitorUnlock(localTime),
+                proximity.enabled(ControlDirection.LOCK));
         proximity.updateTransitions(session, engine.recentTransitions());
         ScanState state = callback != null ? (fastScan ? ScanState.FAST : ScanState.BALANCED)
                 : scanErrorCode != 0 || scanStartedAtMs != 0L ? ScanState.RECOVERING : ScanState.STARTING;

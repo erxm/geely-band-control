@@ -35,19 +35,28 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
     private Bundle themeSmoke;
+    private boolean keyPanelSmoke;
+    private boolean wakeSmoke;
+    private boolean wakeCallbacks;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
+        keyPanelSmoke = arguments != null && "true".equals(arguments.getString("keyPanel"));
+        wakeSmoke = arguments != null && "true".equals(arguments.getString("keyWake"));
+        wakeCallbacks = arguments != null && "true".equals(arguments.getString("wakeCallbacks"));
         if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
-        if (themeSmoke != null) {
+        if (keyPanelSmoke || wakeSmoke || themeSmoke != null) {
             try {
-                String output = OnlineThemeSmoke.exercise(getTargetContext(), themeSmoke.getString("theme"),
+                String output;
+                if (wakeSmoke) output = KeyPanelSmoke.exerciseWake(this);
+                else if (keyPanelSmoke) output = KeyPanelSmoke.exercise(this);
+                else output = OnlineThemeSmoke.exercise(getTargetContext(), themeSmoke.getString("theme"),
                         Integer.parseInt(themeSmoke.getString("count", "2")));
                 result.putString("stream", "\n" + output + "\n");
                 finish(Activity.RESULT_OK, result);
@@ -99,7 +108,9 @@ public final class LynkCardInstrumentation extends Instrumentation {
         show(real, resources, BRAND.packageName, "fr_sx", false);
         scan(real, resources, BRAND.packageName, pkg.getLongVersionCode() + ":test");
         officialSelectors(real, resources, pkg.getLongVersionCode() + ":test");
-        return "PASS fixture and installed official Lynk " + pkg.versionName + " resources.";
+        if (wakeCallbacks) KeyPanelSmoke.checkWakeCallbacks(context);
+        return "PASS fixture and installed official Lynk " + pkg.versionName + " resources."
+                + (wakeCallbacks ? " PASS wake callback and cleanup fixtures." : "");
     }
 
     private void scan(ViewGroup root, Resources resources, String owner, String version) {

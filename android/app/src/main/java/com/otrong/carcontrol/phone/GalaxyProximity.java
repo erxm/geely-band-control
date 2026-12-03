@@ -36,7 +36,7 @@ final class GalaxyProximity {
     }
 
     enum ScanState {
-        STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"),
+        STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"), CONNECTED("连接态测距"),
         RECOVERING("扫描恢复中"), BALANCED("平衡扫描"), FAST("快速扫描");
 
         final String label;
