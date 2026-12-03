@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-/** Owner-confirmed card and vehicle address for the single-car trial, with no automatic restarts. */
+/** Owner-confirmed card and vehicle address for single-car monitoring. */
 final class GalaxyProximity {
     private static final String CARD = "galaxyProximity.card";
     private static final String SIGNATURE = "galaxyProximity.signature";
@@ -348,9 +348,9 @@ final class GalaxyProximity {
     }
 
     String start(Activity activity) {
-        if (!supported()) return "后台自动试用需要 Android 12 或更新版本";
+        if (!supported()) return "后台蓝牙钥匙监测需要 Android 12 或更新版本";
         if (running()) return "监测已启动";
-        if (!hasEnabledAction()) return "请先开启要试用的自动动作";
+        if (!hasEnabledAction()) return "请先开启需要的自动动作";
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
         session = ++nextSession;

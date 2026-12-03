@@ -114,6 +114,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     }
 
     private void scan(ViewGroup root, Resources resources, String owner, String version) {
+        checkRefreshLoading(root, resources, owner);
         show(root, resources, owner, BRAND.confirm, false);
         ImageView first = enableSlot(root, resources, owner, UNLOCK, "打开后备箱", Color.WHITE);
         ImageView second = enableSlot(root, resources, owner, WINDOW, "关闭车窗", Color.GRAY);
@@ -256,6 +257,8 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private static ViewGroup fixture(Context context, Resources resources, String owner) {
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
+        add(root, new View(context), resources, owner, "fr_sx");
+        add(root, new View(context), resources, owner, "ll_loading_auth");
         for (String name : List.of(UNLOCK, WINDOW)) {
             BrandConfig.Slot slot = BRAND.slot(name);
             FrameLayout container = new FrameLayout(context);
@@ -275,6 +278,20 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private static void add(ViewGroup parent, View child, Resources resources, String owner, String name) {
         child.setId(id(resources, owner, name, "id"));
         parent.addView(child, new ViewGroup.LayoutParams(-1, 52));
+    }
+
+    private static void checkRefreshLoading(View root, Resources resources, String owner) {
+        WidgetTree tree = new WidgetTree(BRAND);
+        show(root, resources, owner, "fr_sx", false);
+        show(root, resources, owner, "ll_loading_auth", false);
+        expect(!tree.refreshLoading(root), "a normal card has no refresh progress");
+        show(root, resources, owner, "fr_sx", true);
+        expect(tree.refreshLoading(root), "the refresh progress is recognized");
+        show(root, resources, owner, "ll_loading_auth", true);
+        expect(!tree.refreshLoading(root), "authentication loading invalidates refresh progress");
+        show(root, resources, owner, "fr_sx", false);
+        expect(!tree.refreshLoading(root), "authentication loading alone does not count as a refresh");
+        show(root, resources, owner, "ll_loading_auth", false);
     }
 
     private static ImageView enableSlot(View root, Resources resources, String owner, String name, String label, int color) {

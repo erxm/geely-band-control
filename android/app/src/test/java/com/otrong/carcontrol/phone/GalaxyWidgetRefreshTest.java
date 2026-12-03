@@ -15,14 +15,14 @@ public final class GalaxyWidgetRefreshTest {
     }
 
     @Test public void confirmedResponseKeepsAnOldReportedTimeUsableForFortyFiveSeconds() {
-        assertTrue(GalaxyWidgets.galaxyLockReadingFresh(60_000, 10_000, 120_000, 55_000));
-        assertFalse(GalaxyWidgets.galaxyLockReadingFresh(60_000, 10_000, 120_000, 55_001));
-        assertFalse(GalaxyWidgets.galaxyLockReadingFresh(60_000, -1, 120_000, 10_000));
-        assertFalse(GalaxyWidgets.galaxyLockReadingFresh(0, 10_000, 120_000, 10_000));
+        assertTrue(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 120_000, 55_000));
+        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 120_000, 55_001));
+        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, -1, 120_000, 10_000));
+        assertFalse(GalaxyWidgets.lockReadingFresh(0, 10_000, 120_000, 10_000));
     }
 
     @Test public void independentlyFreshOfficialTimeIsStillUsable() {
-        assertTrue(GalaxyWidgets.galaxyLockReadingFresh(60_000, -1, 90_000, 10_000));
-        assertFalse(GalaxyWidgets.galaxyLockReadingFresh(60_000, -1, 59_999, 10_000));
+        assertTrue(GalaxyWidgets.lockReadingFresh(60_000, -1, 90_000, 10_000));
+        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, -1, 59_999, 10_000));
     }
 }

@@ -23,6 +23,11 @@ final class GalaxyProximityPolicy {
         static final Tuning VEHICLE_TUNED = new Tuning(
                 3_000, 3_000, 1_000, 2_500, 6_000, 8_000, 12_000, 3, -85
         );
+
+        Tuning withFarDbm(int limit) {
+            return new Tuning(sampleAgeMs, filterWindowMs, nearDwellMs, farDwellMs, leaveGuardMs,
+                    returnDwellMs, requestAgeMs, minSamples, limit);
+        }
     }
 
     static final int NEAR_DBM = GalaxyUnlockProfiles.DEFAULT_DBM;
@@ -51,6 +56,7 @@ final class GalaxyProximityPolicy {
     private long bandSince;
     private long rearmAfter;
     private int bandCount;
+    private int strongestFarDbm;
     private Band band = Band.MIDDLE;
     private Visit visit = Visit.WAITING;
     private Proposal pending;
@@ -87,6 +93,16 @@ final class GalaxyProximityPolicy {
                 && lastSampleAt - bandSince >= tuning.returnDwellMs();
     }
 
+    boolean confirmedFarFor(long now, GalaxyUnlockProfiles.Choice choice) {
+        int requiredFar = farThreshold(choice);
+        if (requiredFar >= farThreshold(sensitivity)) return confirmedFarAt(now);
+        return sustainedFarAt(now) && strongestFarDbm <= requiredFar;
+    }
+
+    private int farThreshold(GalaxyUnlockProfiles.Choice choice) {
+        return Math.min(tuning.farDbm(), choice.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM);
+    }
+
     void armFromConfirmedFar(GalaxyUnlockProfiles.Choice profile) {
         visit = Visit.AWAY;
         sensitivity = profile;
@@ -120,7 +136,8 @@ final class GalaxyProximityPolicy {
             smoothDbm += alpha * (median - smoothDbm);
         }
         int smoothed = (int) Math.round(smoothDbm);
-        boolean far = rssi <= tuning.farDbm() && smoothed <= tuning.farDbm() && median <= tuning.farDbm();
+        int strongest = Math.max(rssi, Math.max(smoothed, median));
+        boolean far = strongest <= Math.min(farThreshold(sensitivity), farThreshold(nextSensitivity));
         if (far) sensitivity = nextSensitivity;
         int nearDbm = sensitivity.dbm();
         Band next = rssi >= nearDbm && smoothed >= nearDbm && median >= nearDbm ? Band.NEAR
@@ -131,8 +148,10 @@ final class GalaxyProximityPolicy {
             band = next;
             bandCount = 0;
             bandSince = at;
+            strongestFarDbm = strongest;
             pending = null;
         }
+        if (band == Band.FAR) strongestFarDbm = Math.max(strongestFarDbm, strongest);
         if (bandCount < tuning.minSamples()) bandCount++;
         if (bandCount < tuning.minSamples()) return;
 

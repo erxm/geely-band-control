@@ -60,6 +60,46 @@ public final class CarProximityEngineTest {
         assertFalse(pack.supportsProximity(CarAction.FIND, null));
     }
 
+    @Test public void longestRangeUnlockGivesAConfirmedReturnPriorityOverOldDeparture() {
+        CarProximityEngine engine = new CarProximityEngine();
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        samples(engine, profile, -65, 1_000, 4_000);
+        samples(engine, profile, -94, 5_000, 18_000);
+        assertEquals(ControlDirection.LOCK, engine.nextProposal(18_000).direction());
+        engine.beginDepartureFarRun();
+
+        samples(engine, profile, -85, 19_000, 21_000);
+        assertFalse(engine.inDepartureFarRun());
+        assertNull(engine.activePolicy(ControlDirection.LOCK).pending(21_000));
+        samples(engine, profile, -85, 22_000, 24_000);
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(24_000).direction());
+    }
+
+    @Test public void aLockPlanUsesItsOwnThresholdAndExpiresWhenNoPlanMatches() {
+        CarProximityEngine engine = new CarProximityEngine();
+        var lock = new GalaxyUnlockProfiles.Choice("上锁", -92, java.util.List.of());
+        engine.selectLockProfile(lock);
+        assertEquals(-92, engine.farDbm());
+        samples(engine, -65, 1_000, 4_000);
+        samples(engine, -88, 5_000, 14_000);
+        assertNull(engine.nextProposal(14_000));
+        samples(engine, -96, 15_000, 21_000);
+        assertEquals(ControlDirection.LOCK, engine.nextProposal(21_000).direction());
+        engine.selectLockProfile(null);
+        assertNull(engine.nextProposal(21_000));
+    }
+
+    @Test public void longestRangeUnlockStillRequiresMovingFarEnoughFirst() {
+        CarProximityEngine engine = new CarProximityEngine();
+        var profile = GalaxyUnlockProfiles.fallback(-85);
+        samples(engine, profile, -88, 1_000, 11_000);
+        samples(engine, profile, -84, 12_000, 16_000);
+        assertNull(engine.nextProposal(16_000));
+        samples(engine, profile, -93, 17_000, 32_000);
+        samples(engine, profile, -85, 33_000, 37_000);
+        assertEquals(ControlDirection.UNLOCK, engine.nextProposal(37_000).direction());
+    }
+
     @Test public void verifiedAddressChangeAfterDisconnectRequiresFreshStableNearSamples() {
         CarProximityEngine engine = confirmedFar();
         engine.setAclConnected(false, 11_000);
@@ -316,6 +356,11 @@ public final class CarProximityEngineTest {
 
     private static void samples(CarProximityEngine engine, int dbm, long from, long through) {
         var profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
+        samples(engine, profile, dbm, from, through);
+    }
+
+    private static void samples(CarProximityEngine engine, GalaxyUnlockProfiles.Choice profile, int dbm,
+                                long from, long through) {
         for (long at = from; at <= through; at += 1_000) {
             assertTrue(engine.recordSample(new CarTransport.Sample("bound", dbm, at, at, "ble_scan"),
                     true, true, () -> profile));

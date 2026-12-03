@@ -413,7 +413,7 @@ final class ActionRouter {
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
         if (!canUseGalaxyPhoneKey()) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开蓝牙钥匙试用页");
+            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开口袋车控的蓝牙钥匙页面");
         }
         String blocked = liveControlNotice(controlPause(), false);
         if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);

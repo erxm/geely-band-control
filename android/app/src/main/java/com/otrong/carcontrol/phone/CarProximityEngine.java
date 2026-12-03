@@ -30,6 +30,7 @@ final class CarProximityEngine {
     private int lastRssi;
     private long lastSampleAtMs = -1;
     private GalaxyUnlockProfiles.Choice upcoming;
+    private GalaxyUnlockProfiles.Choice lockProfile;
     private GalaxyProximityPolicy.Proposal observed;
     private boolean refreshRequested;
     private long refreshRequestedAtMs = -1;
@@ -75,7 +76,7 @@ final class CarProximityEngine {
     long unlockSelectionRevision() { return unlockSelectionRevision; }
 
     void resetDistanceEvidence() {
-        lockPolicy = new GalaxyProximityPolicy(tuning);
+        lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         lastSampleAtMs = -1;
         departureFarRun = false;
@@ -128,7 +129,16 @@ final class CarProximityEngine {
         return smoothed == Integer.MIN_VALUE ? lastRssi : smoothed;
     }
 
-    int farDbm() { return tuning.farDbm(); }
+    int farDbm() { return lockProfile == null ? tuning.farDbm() : lockProfile.dbm(); }
+
+    GalaxyUnlockProfiles.Choice lockProfile() { return lockProfile; }
+
+    void selectLockProfile(GalaxyUnlockProfiles.Choice choice) {
+        if (java.util.Objects.equals(lockProfile, choice)) return;
+        lockProfile = choice;
+        lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
+        departureFarRun = false;
+    }
 
     void markUnlocked() {
         unlockPolicy.markUnlocked();
@@ -258,6 +268,12 @@ final class CarProximityEngine {
             if (upcoming != null) {
                 unlockPolicy.receive(rssi, at, now, upcoming);
                 observeUnlockPath(at, prevUnlockVisit);
+                if (prevUnlockVisit == GalaxyProximityPolicy.Visit.AWAY
+                        && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR) {
+                    // A returning owner can meet the widest unlock threshold during the old departure run.
+                    lockPolicy.consume();
+                    departureFarRun = false;
+                }
                 if (unlockPolicy.sustainedFarAt(now) && !unlockPathChosenThisApproach()) {
                     addressChangeFar = new FarEvidence(at, unlockPolicy.sensitivity(), false);
                 } else if (unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR) {
@@ -268,7 +284,7 @@ final class CarProximityEngine {
         if (lockPolicy.visit() != prevLockVisit) {
             recordTransition("LOCK:" + prevLockVisit, "LOCK:" + lockPolicy.visit(), "rssi=" + rssi);
         }
-        if (lockPolicy.signalBand() != GalaxyProximityPolicy.Band.FAR || rssi > tuning.farDbm()) {
+        if (lockPolicy.signalBand() != GalaxyProximityPolicy.Band.FAR || rssi > farDbm()) {
             departureFarRun = false;
         }
         if (unlockEnabled && unlockPolicy.visit() != prevUnlockVisit) {
@@ -381,6 +397,7 @@ final class CarProximityEngine {
         revision = -1;
         unlockSelectionRevision = -1;
         upcoming = null;
+        lockProfile = null;
         addressChangeFar = null;
         resetDistanceEvidence();
         observed = null;
