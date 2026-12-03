@@ -660,7 +660,7 @@ final class ActionRouter {
     private boolean canDispatchLynkWidget(AuthorizedTarget authorized) {
         var run = app.lynkKey.run();
         if (!app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
-                || !app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) return false;
+                || !app.lynkKey.connectedForControl(run) || !(app.widgets instanceof LynkWidgets widgets)) return false;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis());
         return check.direction() == authorized.proximityDirection() && check.action() == authorized.action()
                 && authorized.target().equals(check.target());

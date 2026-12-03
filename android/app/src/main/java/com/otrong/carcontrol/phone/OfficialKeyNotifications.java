@@ -25,7 +25,9 @@ import java.util.Set;
 
 /** Tracks current official key notifications only. All calls run on the main thread. */
 final class OfficialKeyNotifications {
-    private static final String PACKAGE = BrandConfig.GALAXY.packageName;
+    private final String officialPackage;
+    OfficialKeyNotifications() { this(BrandConfig.GALAXY.packageName); }
+    OfficialKeyNotifications(String officialPackage) { this.officialPackage = officialPackage; }
     private final Map<String, KeyNotice> notices = new LinkedHashMap<>();
     private final Set<String> officialPosts = new LinkedHashSet<>();
 
@@ -72,12 +74,12 @@ final class OfficialKeyNotifications {
 
     @SuppressWarnings("deprecation")
     void update(Context context, StatusBarNotification posted) {
-        if (!PACKAGE.equals(posted.getPackageName())) return;
+        if (!officialPackage.equals(posted.getPackageName())) return;
         remove(posted.getKey());
         if (!Process.myUserHandle().equals(posted.getUser())
-                || Build.VERSION.SDK_INT >= 29 && !PACKAGE.equals(posted.getOpPkg())) return;
+                || Build.VERSION.SDK_INT >= 29 && !officialPackage.equals(posted.getOpPkg())) return;
         try {
-            int uid = context.getPackageManager().getPackageUid(PACKAGE, 0);
+            int uid = context.getPackageManager().getPackageUid(officialPackage, 0);
             if (posted.getUid() != uid) return;
             Notification notification = posted.getNotification();
             officialPosts.add(posted.getKey());
@@ -95,7 +97,7 @@ final class OfficialKeyNotifications {
             if (notification.actions != null) {
                 for (Notification.Action action : notification.actions) {
                     if (action == null || action.actionIntent == null || action.actionIntent.getCreatorUid() != uid
-                            || !PACKAGE.equals(action.actionIntent.getCreatorPackage())) continue;
+                            || !officialPackage.equals(action.actionIntent.getCreatorPackage())) continue;
                     add(actions, direction(action.title), new Button(action.actionIntent, null));
                 }
             }
@@ -119,7 +121,7 @@ final class OfficialKeyNotifications {
                 fields.observeText(extras.getCharSequence(key));
             }
         }
-        if (remote != null && PACKAGE.equals(remote.getPackage())) {
+        if (remote != null && officialPackage.equals(remote.getPackage())) {
             try {
                 fields.visit(remote.apply(context, new FrameLayout(context)));
             } catch (RuntimeException incompatibleView) {

@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
@@ -77,7 +78,6 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
@@ -165,11 +165,11 @@ public final class MainActivity extends Activity {
     private LinearLayout lynkAutomationControls;
     private TextView lynkAutomationStatus;
     private Button lynkBindVehicle;
-    private Button lynkCancelLearning;
     private Button lynkMonitor;
     private Switch lynkAutoUnlock;
     private Switch lynkAutoLock;
-    private LynkKeyLink lynkLearning;
+    private record LynkBindingReview(String previous, LynkKeyAutomation.ReviewedWidget card, long expiresAt) {}
+    private LynkBindingReview pendingLynkReturn;
     private boolean updatingLynkAutomation;
     private Runnable galaxyKeyStatusObserver;
     private GalaxyKeyBindingReturn pendingGalaxyKeyReturn;
@@ -329,6 +329,7 @@ public final class MainActivity extends Activity {
         if (app.wearServiceEnabled() && !app.hasService() && canConnectBluetooth()) startBandService();
         continueGalaxyPermissionAction();
         resumeGalaxyKeyBinding();
+        resumeLynkKeyBinding();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -1710,11 +1711,6 @@ public final class MainActivity extends Activity {
         add(card, lynkAutomationStatus, 6);
         lynkBindVehicle = button("识别本车", this::learnLynkVehicle);
         add(lynkAutomationControls, lynkBindVehicle, 0);
-        lynkCancelLearning = button("取消识别", () -> {
-            lynkLearning = null;
-            updateLynkAutomation();
-        });
-        add(lynkAutomationControls, lynkCancelLearning, 6);
         addSettingsRow(lynkAutomationControls, "解锁方案", "地点、时段和灵敏度", this::showLynkUnlockProfiles);
         lynkAutoUnlock = addLynkKeySwitch("靠近解锁");
         lynkAutoLock = addLynkKeySwitch("离开闭锁");
@@ -1736,17 +1732,18 @@ public final class MainActivity extends Activity {
         return toggle;
     }
 
-    private void openLynkApp() {
+    private boolean openLynkApp() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(BrandConfig.LYNKCO.packageName);
         if (launch != null) {
             try {
                 startActivity(launch);
-                return;
+                return true;
             } catch (ActivityNotFoundException | SecurityException unavailable) {
                 // The app may have changed since lookup.
             }
         }
         toast("请安装并打开中国版领克 App");
+        return false;
     }
 
     private void saveLynkAutomation() {
@@ -1761,21 +1758,9 @@ public final class MainActivity extends Activity {
             lynkAutomationStatus.setText("自动控锁需要支持低功耗蓝牙的 Android 12 或更高版本手机");
             return;
         }
-        if (lynkLearning != null && lynkLearning.expired(SystemClock.elapsedRealtime())) lynkLearning = null;
         boolean bound = !key.address().isEmpty();
         boolean running = key.run() != null;
-        String bindLabel = bound ? "核对本车" : "识别本车";
-        String learningHint = "";
-        if (lynkLearning != null) {
-            switch (lynkLearning.step()) {
-                case CONNECT -> { bindLabel = "已连接，检查设备"; learningHint = "请在领克 App 连接本车钥匙后返回。"; }
-                case DISCONNECT -> { bindLabel = "已断开，继续核对"; learningHint = "请在领克 App 暂时断开刚识别的钥匙，并保持其他设备的连接状态。"; }
-                case RECONNECT, CONFIRM -> { bindLabel = "完成本车识别"; learningHint = "请重新连接同一辆车的钥匙，返回后完成识别。"; }
-                case INVALID -> { }
-            }
-        }
-        lynkCancelLearning.setVisibility(lynkLearning == null ? View.GONE : View.VISIBLE);
-        lynkBindVehicle.setText(bindLabel);
+        lynkBindVehicle.setText(bound ? "核对本车" : "识别本车");
         lynkBindVehicle.setEnabled(!running);
         updatingLynkAutomation = true;
         lynkAutoUnlock.setChecked(key.unlock());
@@ -1785,15 +1770,14 @@ public final class MainActivity extends Activity {
         lynkAutoLock.setEnabled(bound && !running);
         var card = key.cardState();
         lynkMonitor.setText(running ? "停止息屏监测" : "启动息屏监测");
-        lynkMonitor.setEnabled(running || lynkLearning == null && key.addressReviewed()
+        lynkMonitor.setEnabled(running || key.addressReviewed()
                 && card == LynkKeyAutomation.CardState.READY && (key.unlock() || key.lock()));
         String status;
-        if (!learningHint.isEmpty()) status = learningHint;
-        else if (!bound) status = "识别本车后，可通过首页顶部小组件自动控锁。";
+        if (!bound) status = "识别本车后，可通过首页顶部小组件自动控锁。";
         else if (!key.addressReviewed()) status = "请重新识别本车以核对旧版保存的设备";
         else if (!running && card != LynkKeyAutomation.CardState.READY) status = card.hint;
         else status = key.status().isEmpty() ? "已核对本车，等待开启息屏监测" : key.status();
-        if (bound && !running && lynkLearning == null) {
+        if (bound && !running && BluetoothAdapter.checkBluetoothAddress(key.address())) {
             String address = key.address();
             status += " · 设备尾号 " + address.substring(address.length() - 5);
         }
@@ -1809,87 +1793,92 @@ public final class MainActivity extends Activity {
 
     private void learnLynkVehicle() {
         var key = app.lynkKey;
-        if (app.brand != BrandConfig.LYNKCO || !resumed || !key.supported() || key.run() != null) return;
+        pendingLynkReturn = null;
+        if (app.brand != BrandConfig.LYNKCO || !resumed || !lynkKeyPanel.isShown() || key.run() != null) return;
         if (!hasGalaxyProximityPermissions(this::learnLynkVehicle)) return;
-        Set<String> connected = BleCarTransport.connectedAddresses(this);
-        if (connected == null) {
-            lynkLearning = null;
-            updateLynkAutomation();
-            toast("请开启蓝牙并允许访问附近设备");
-            return;
-        }
-        if (lynkLearning == null || lynkLearning.expired(SystemClock.elapsedRealtime())) {
-            lynkLearning = null;
-            if (key.addressReviewed() && connected.contains(key.address()) && BleCarTransport.bondedLe(this, key.address())) {
-                confirmLynkVehicle(key.address(), connected, null);
-            } else {
-                beginLynkEnrollment();
-            }
-            return;
-        }
-        switch (lynkLearning.observe(connected, address -> BleCarTransport.bondedLe(this, address), SystemClock.elapsedRealtime())) {
-            case CONFIRM -> confirmLynkVehicle(lynkLearning.candidate(), connected, lynkLearning);
-            case INVALID -> {
-                lynkLearning = null;
-                toast("两次连接无法唯一匹配同一台已配对设备，请重新识别本车");
-            }
-            case CONNECT, RECONNECT -> toast("请在领克 App 连接本车钥匙后返回");
-            case DISCONNECT -> toast("请在领克 App 断开本车钥匙后返回");
-        }
-        updateLynkAutomation();
-    }
-
-    private void beginLynkEnrollment() {
-        dialogs.builder().setTitle("识别本车")
-                .setMessage("请先在领克 App 断开本车钥匙，回到这里点「已断开」。接下来会核对两次连接期间唯一新增的已配对设备。")
-                .setNegativeButton("取消", null)
-                .setNeutralButton("打开领克 App", (dialog, which) -> openLynkApp())
-                .setPositiveButton("已断开", (dialog, which) -> {
-                    if (!resumed || app.brand != BrandConfig.LYNKCO || app.lynkKey.run() != null) return;
-                    Set<String> before = BleCarTransport.connectedAddresses(this);
-                    if (before == null) {
-                        toast("无法读取已连接设备，请核对蓝牙权限");
-                        return;
-                    }
-                    lynkLearning = new LynkKeyLink(before, SystemClock.elapsedRealtime());
-                    updateLynkAutomation();
-                }).show();
-    }
-
-    private void confirmLynkVehicle(String address, Set<String> connected, LynkKeyLink enrollment) {
-        var key = app.lynkKey;
         var card = key.topCard();
-        String previous = key.address();
-        String name = BleCarTransport.bondedLeName(this, address);
-        String device = name.isEmpty() ? "已配对设备" : name;
-        String message = device + " · 尾号 " + address.substring(address.length() - 5)
-                + (card == null ? "\n\n本次只记录蓝牙设备。自动控车前请在首页授权顶部小组件并核对本车。"
-                : "\n\n请确认当前只使用这一辆车，首页顶部的领克小组件属于本车。自动车锁将使用这张卡片。");
-        boolean same = previous.equals(address);
-        boolean mayKeep = !previous.isEmpty() && !same && card != null && key.matchesWidget() && !connected.contains(previous);
-        var dialog = dialogs.builder().setTitle("确认本车").setMessage(message).setNegativeButton("取消", null)
-                .setPositiveButton(mayKeep ? "确认同车更新" : "确认本车", (ignored, which) ->
-                        saveLynkVehicle(previous, address, card, enrollment, same || mayKeep));
-        if (mayKeep) dialog.setNeutralButton("更换车辆", (ignored, which) -> saveLynkVehicle(previous, address, card, enrollment, false));
-        else if (enrollment == null) dialog.setNeutralButton("重新识别设备", (ignored, which) -> beginLynkEnrollment());
-        dialog.show();
+        if (card == null) {
+            toast("请先在首页授权顶部领克小组件，等待车辆信息加载");
+            return;
+        }
+        key.clearObservation();
+        checkLynkVehicle(new LynkBindingReview(key.address(), card,
+                SystemClock.elapsedRealtime() + GALAXY_KEY_RETURN_TIMEOUT_MS));
     }
 
-    private void saveLynkVehicle(String previous, String candidate, LynkKeyAutomation.ReviewedWidget card,
-                                 LynkKeyLink enrollment, boolean keepSettings) {
-        if (!resumed || !lynkKeyPanel.isShown() || app.brand != BrandConfig.LYNKCO) return;
+    private boolean currentLynkReview(LynkBindingReview review) {
         var key = app.lynkKey;
-        Set<String> connected = BleCarTransport.connectedAddresses(this);
-        boolean samePeer = connected != null && connected.contains(candidate) && BleCarTransport.bondedLe(this, candidate);
-        boolean verified = enrollment == null ? key.addressReviewed() && previous.equals(candidate)
-                : lynkLearning == enrollment && enrollment.observe(connected, peer -> BleCarTransport.bondedLe(this, peer),
-                        SystemClock.elapsedRealtime()) == LynkKeyLink.Step.CONFIRM;
-        boolean updatingAddress = keepSettings && !previous.equals(candidate);
-        if (!samePeer || !verified || updatingAddress && (connected.contains(previous) || !key.matchesWidget())
-                || !key.bind(previous, candidate, card, keepSettings)) {
-            toast("设备或顶部小组件已变化，请重新核对本车");
+        return resumed && lynkKeyPanel.isShown() && app.brand == BrandConfig.LYNKCO && key.run() == null
+                && SystemClock.elapsedRealtime() <= review.expiresAt() && review.previous().equals(key.address())
+                && review.card().equals(key.topCard());
+    }
+
+    private void resumeLynkKeyBinding() {
+        var review = pendingLynkReturn;
+        if (review == null) return;
+        lynkKeyPanel.postDelayed(() -> {
+            if (pendingLynkReturn == review && resumed) {
+                pendingLynkReturn = null;
+                if (currentLynkReview(review)) checkLynkVehicle(review);
+            }
+        }, GALAXY_KEY_RECHECK_DELAY_MS);
+    }
+
+    private void checkLynkVehicle(LynkBindingReview review) {
+        if (!currentLynkReview(review)) return;
+        var key = app.lynkKey;
+        var snapshot = CarKeyConnections.read(this);
+        var candidate = key.candidateForReview(snapshot);
+        var peer = candidate.peer();
+        if (peer == null) {
+            var help = dialogs.builder().setTitle("识别本车").setMessage(candidate.state().lynkHint())
+                    .setNegativeButton("返回", null)
+                    .setPositiveButton("重新检测", (dialog, which) -> checkLynkVehicle(review));
+            if (candidate.state().canOpenOfficialApp()) {
+                help.setMessage(candidate.state().lynkHint() + "\n请在领克 App 连接本车钥匙，返回后会自动检测。")
+                        .setNeutralButton("打开领克 App", (dialog, which) -> {
+                            if (currentLynkReview(review) && openLynkApp()) pendingLynkReturn = review;
+                        });
+            }
+            help.show();
+            return;
         }
-        lynkLearning = null;
+        if (!review.previous().isEmpty() && !review.previous().equals(peer.address())) {
+            var match = key.checkAddress(snapshot, SystemClock.elapsedRealtime());
+            if (match == LynkKeyLink.Match.RESTORED) {
+                app.changed();
+                if (key.verifiedAddress(peer.address())) toast(key.status());
+                else checkLynkVehicle(new LynkBindingReview(key.address(), review.card(), review.expiresAt()));
+                return;
+            }
+            if (match == LynkKeyLink.Match.CHECKING_NAME) {
+                pendingLynkReturn = review;
+                lynkKeyPanel.postDelayed(() -> {
+                    if (pendingLynkReturn == review) {
+                        pendingLynkReturn = null;
+                        checkLynkVehicle(review);
+                    }
+                }, KeyAddressObservation.RECHECK_MS);
+                return;
+            }
+        }
+        boolean sameCard = key.matchesWidget();
+        boolean keep = sameCard && !key.nameConflicts(peer) && !review.previous().isEmpty() && (review.previous().equals(peer.address())
+                || !snapshot.includes(review.previous()));
+        var confirm = dialogs.builder().setTitle("确认本车")
+                .setMessage(peer.label() + "\n请核对首页顶部的领克小组件属于这辆车。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认本车", (dialog, which) -> saveLynkVehicle(review, peer, keep));
+        if (keep && !review.previous().equals(peer.address())) {
+            confirm.setNeutralButton("更换车辆", (dialog, which) -> saveLynkVehicle(review, peer, false));
+        }
+        confirm.show();
+    }
+
+    private void saveLynkVehicle(LynkBindingReview review, GalaxyKeyPeer peer, boolean keepSettings) {
+        if (!currentLynkReview(review) || !app.lynkKey.bind(review.previous(), peer, review.card(), keepSettings)) {
+            toast("设备、车卡或授权已变化，请重新识别本车");
+        }
         updateLynkAutomation();
     }
 
@@ -2186,7 +2175,7 @@ public final class MainActivity extends Activity {
         }
         if (!hasGalaxyProximityPermissions(() -> checkGalaxyKeyBinding(review, retriedNameCheck))) return;
         GalaxyProximity proximity = review.proximity();
-        GalaxyProximity.KeyCandidate candidate = proximity.findKeyCandidate();
+        CarKeyConnections.Candidate candidate = proximity.findKeyCandidate();
         if (candidate.peer() != null) {
             if (proximity.isSameNamedNewAddress(review.previousBinding(), candidate.peer())) {
                 GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(review.previousBinding(), SystemClock.elapsedRealtime());
@@ -2196,7 +2185,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (check.checkingName() && !retriedNameCheck) {
-                    galaxyKeyPanel.postDelayed(() -> checkGalaxyKeyBinding(review, true), GalaxyProximity.NAME_RECHECK_MS);
+                    galaxyKeyPanel.postDelayed(() -> checkGalaxyKeyBinding(review, true), KeyAddressObservation.RECHECK_MS);
                     return;
                 }
             }
@@ -2204,14 +2193,14 @@ public final class MainActivity extends Activity {
             return;
         }
         String guide = candidate.state().detail
-                + (candidate.state().canOpenGalaxy()
+                + (candidate.state().canOpenOfficialApp()
                 ? "\n\n首次连接建议：\n1. 点「打开银河 App」靠近车辆等待钥匙显示已连接；\n2. 返回本页面后会自动复检并完成身份绑定。"
                 : "");
         AlertDialog.Builder help = dialogs.builder().setTitle("首次连接引导 · 暂无法绑定钥匙")
                 .setMessage(guide)
                 .setNegativeButton("返回", null)
                 .setPositiveButton("重新检测", (dialog, which) -> checkGalaxyKeyBinding(review));
-        if (candidate.state().canOpenGalaxy()) {
+        if (candidate.state().canOpenOfficialApp()) {
             help.setNeutralButton("打开银河 App", (dialog, which) -> {
                 if (isCurrentGalaxyKeyReview(review) && openGalaxyApp()) {
                     pendingGalaxyKeyReturn = new GalaxyKeyBindingReturn(review,
