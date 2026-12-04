@@ -110,7 +110,10 @@ final class GalaxyProximity {
     }
 
     GalaxyUnlockProfiles unlockProfiles() {
-        if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs, prefs.getInt(POCKET_UNLOCK, 0));
+        if (unlockProfiles == null) {
+            unlockProfiles = new GalaxyUnlockProfiles(prefs, prefs.getInt(POCKET_UNLOCK, 0),
+                    prefs.getBoolean(WAKE_OFFICIAL, false), prefs.getBoolean(PREFER_NOTIFICATION, false));
+        }
         return unlockProfiles;
     }
 
@@ -124,26 +127,9 @@ final class GalaxyProximity {
 
     boolean hasEnabledAction() { return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK); }
 
-    boolean prefersNotification() { return prefs.getBoolean(PREFER_NOTIFICATION, false); }
-
-    boolean allowsOfficialWake() {
-        return binding != null && enabled(ControlDirection.UNLOCK) && prefs.getBoolean(WAKE_OFFICIAL, false);
-    }
-
-    void setAllowsOfficialWake(boolean allowed) {
-        if (binding == null || prefs.getBoolean(WAKE_OFFICIAL, false) == allowed) return;
-        prefs.edit().putBoolean(WAKE_OFFICIAL, allowed).apply();
-        revision++;
-        recheckMonitoring();
-        app.galaxyProximityChanged();
-    }
-
-    void setPrefersNotification(boolean preferred) {
-        if (prefersNotification() == preferred) return;
-        prefs.edit().putBoolean(PREFER_NOTIFICATION, preferred).apply();
-        revision++;
-        recheckMonitoring();
-        app.galaxyProximityChanged();
+    boolean canUseOfficialNotifications() {
+        return unlockProfiles().canUseOfficialNotifications(
+                enabled(ControlDirection.UNLOCK), enabled(ControlDirection.LOCK));
     }
 
     boolean hasUniqueConnectedVehicle(Binding selected) {
@@ -198,7 +184,7 @@ final class GalaxyProximity {
     void clearAddressObservation() { nameObservation = null; }
 
     /** A foreground review or an eligible monitoring tick can check actual system connections. */
-    AddressCheck checkConnectedAddress(Binding selected, long now) {
+    AddressCheck checkConnectedAddress(Binding selected, long now, boolean preferNotification) {
         KeyAddressObservation previousName = nameObservation;
         clearAddressObservation();
         if (!matchesAuthorizedCard(selected)) return new AddressCheck("车辆授权已变化，请重新核对绑定");
@@ -218,7 +204,7 @@ final class GalaxyProximity {
         }
         if (peer == null) return new AddressCheck("等待绑定车机连接", GalaxyKeyAcl.GattState.ABSENT);
         if (conflictsWithBoundName(peer.name())) return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
-        boolean officialConfirmsAddress = prefersNotification() && app.voiceListenerConnected()
+        boolean officialConfirmsAddress = preferNotification && app.voiceListenerConnected()
                 && app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis());
         boolean knownAddress = addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress);
         boolean sameName = peer.matchesFullVehicleName(savedDeviceName());
@@ -226,7 +212,7 @@ final class GalaxyProximity {
             if (hasSystemBond(selected.address())) {
                 return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address(), false);
             }
-            return new AddressCheck("发现新连接「" + peer.label() + "」，请在钥匙设置中核对车机", GalaxyKeyAcl.GattState.ABSENT);
+            return new AddressCheck("发现新连接「" + peer.label() + "」，请在「自动车锁方案」中核对车机", GalaxyKeyAcl.GattState.ABSENT);
         }
         if (!matchesCardSignature(selected)) return new AddressCheck("车辆卡片已变化，请重新核对绑定");
         if (hasConnectedKey(selected.address())) return new AddressCheck("原车机仍在线，等待唯一的本车连接");
@@ -308,7 +294,7 @@ final class GalaxyProximity {
                 .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).putBoolean(WAKE_OFFICIAL, false)
                 .remove(POCKET_UNLOCK).apply();
-        unlockProfiles().clearPocketUnlock();
+        unlockProfiles().clearUnlockOptions();
         revision++;
         app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
         return "钥匙档案已保存，选择要启用的自动动作";
@@ -394,7 +380,7 @@ final class GalaxyProximity {
         if (!prefs.contains(CARD)) return;
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(POCKET_UNLOCK).apply();
-        (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();
+        (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearUnlockOptions();
     }
 
     void ended(long id, String reason) {

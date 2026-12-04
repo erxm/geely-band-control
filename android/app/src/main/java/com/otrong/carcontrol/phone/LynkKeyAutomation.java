@@ -71,14 +71,6 @@ final class LynkKeyAutomation {
     String address() { return prefs.getString(ADDRESS, ""); }
     boolean unlock() { return prefs.getBoolean(UNLOCK, false); }
     boolean lock() { return prefs.getBoolean(LOCK, false); }
-    boolean allowsOfficialWake() { return unlock() && prefs.getBoolean(WAKE, false); }
-
-    void setAllowsOfficialWake(boolean allowed) {
-        if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || prefs.getBoolean(WAKE, false) == allowed) return;
-        prefs.edit().putBoolean(WAKE, allowed).apply();
-        recheckMonitoring();
-    }
-
     String status() { return status; }
     GalaxyProximity.Signal signal() { return signal; }
     GalaxyProximity.ScanState scanState() { return scanState; }
@@ -175,8 +167,7 @@ final class LynkKeyAutomation {
                 + " | 可读名称: " + named + " | 名称匹配: " + count
                 + " | 绑定地址在线: " + snapshot.includes(address()) + " | 本车地址已核对: " + verifiedAddress(address())
                 + " | 已启动监测: " + (run != null) + " | 扫描: " + scanState.label
-                + " | 信号: " + (signal == null ? "暂无有效样本" : signal.label())
-                + " | 允许唤醒官方钥匙: " + allowsOfficialWake() + "\n";
+                + " | 信号: " + (signal == null ? "暂无有效样本" : signal.label()) + "\n";
     }
 
     boolean matchesBroadcast(Run selected, String address, String observedName) {
@@ -192,7 +183,7 @@ final class LynkKeyAutomation {
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) {
             unlockProfiles = new GalaxyUnlockProfiles(app.getSharedPreferences("lynkUnlockProfiles", Context.MODE_PRIVATE),
-                    prefs.getInt(POCKET_UNLOCK, 0));
+                    prefs.getInt(POCKET_UNLOCK, 0), prefs.getBoolean(WAKE, false), false);
         }
         return unlockProfiles;
     }
@@ -217,7 +208,7 @@ final class LynkKeyAutomation {
     void revokeWidget() {
         link.clear();
         prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(POCKET_UNLOCK).apply();
-        unlockProfiles().clearPocketUnlock();
+        unlockProfiles().clearUnlockOptions();
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
 
@@ -235,7 +226,7 @@ final class LynkKeyAutomation {
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
         if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).remove(WAKE).remove(POCKET_UNLOCK);
         editor.apply();
-        if (!keepSettings) unlockProfiles().clearPocketUnlock();
+        if (!keepSettings) unlockProfiles().clearUnlockOptions();
         link.clear();
         status = "已核对本车和顶部小组件";
         app.changed();

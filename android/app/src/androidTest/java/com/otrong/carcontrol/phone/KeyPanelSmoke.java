@@ -180,33 +180,30 @@ final class KeyPanelSmoke {
                 context.getSharedPreferences("key_panel_display_fixture", Context.MODE_PRIVATE));
         String identity = "Lynk&CoVehicle007 · 地址尾号 10:01";
         var unbound = new MainActivity.KeyCardContent(MainActivity.KeyStep.KEY, "", "", GalaxyProximity.ScanState.STOPPED,
-                null, false, false, false, false);
+                null, false, false, false);
         var waiting = show(activity, null, unbound);
         require(find(waiting, "绑定蓝牙钥匙") != null && find(waiting, "靠近自动解锁") == null, "unbound actions");
         var ready = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
-                null, false, true, true, false);
+                null, false, true, true);
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
-        require(find(panel, identity) != null && find(panel, "钥匙设置") != null && find(panel, "自动车锁方案") != null, "key details");
+        require(find(panel, identity) != null && find(panel, "自动车锁方案") != null, "key details");
         checkPlanEntry(panel, "Lynk");
-        Switch optionalWake = find(panel, "允许唤醒官方钥匙", Switch.class);
-        require(optionalWake != null && !optionalWake.isChecked(), "optional wake default");
         require(find(panel, "收起蓝牙钥匙信息").performClick(), "collapse");
         require(find(panel, identity) == null && find(panel, "启用监测") != null, "collapsed content");
         require(find(panel, "展开蓝牙钥匙信息").performClick() && find(panel, identity) != null, "expand");
         save(panel, context, "key-ready-fixture.png");
         var lockOnly = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
-                null, false, false, true, false);
+                null, false, false, true);
         require(find(show(activity, null, lockOnly), "允许唤醒官方钥匙") == null, "lock-only wake switch");
         String status = "靠近解锁 · 已确认远场，等待稳定靠近\n离开上锁 · 等待确认近场\n解锁方案 · 默认方案 · -70 dBm"
                 + "\n官方唤醒 · 领克钥匙服务已响应\n蓝牙链路 · 等待已核对的本车连接";
         var radio = new MainActivity.KeyCardContent(MainActivity.KeyStep.MONITORING, identity, status,
                 GalaxyProximity.ScanState.BALANCED, new GalaxyProximity.Signal(false, -88, GalaxyProximityPolicy.Band.FAR),
-                false, true, true, true);
+                false, true, true);
         panel = show(activity, null, radio);
         require(find(panel, "监测中 · 平衡扫描") != null && find(panel, "广播信号 · -88 dBm · 远场") != null, "broadcast status");
         require(find(panel, "停止监测") != null && find(panel, status) != null, "progress and profile");
-        require(find(panel, "允许唤醒官方钥匙", Switch.class).isChecked(), "saved wake switch");
         save(panel, context, "key-monitoring-fixture.png");
         TextView progress = find(panel, status, TextView.class);
         ScrollView viewport = (ScrollView) progress.getParent().getParent();
@@ -215,41 +212,45 @@ final class KeyPanelSmoke {
         require(viewport.getScrollY() > 0, "could not scroll to the link status");
         var connected = new MainActivity.KeyCardContent(MainActivity.KeyStep.MONITORING, identity, status,
                 GalaxyProximity.ScanState.CONNECTED, new GalaxyProximity.Signal(true, -62, GalaxyProximityPolicy.Band.NEAR),
-                false, true, true, false);
+                false, true, true);
         require(find(show(activity, null, connected), "连接态信号 · -62 dBm · 近场") != null, "connection sample");
         panel = show(activity, galaxy, radio);
-        require(find(panel, "广播信号 · -88 dBm · 远场") != null && find(panel, "钥匙设置") != null
-                && find(panel, "离开自动上锁") != null && find(panel, "允许唤醒官方钥匙") != null, "Galaxy regression");
+        require(find(panel, "广播信号 · -88 dBm · 远场") != null
+                && find(panel, "离开自动上锁") != null, "Galaxy regression");
         checkPlanEntry(panel, "Galaxy");
-        checkPlanDialog(activity, context);
+        checkPlanDialog(activity, context, true);
+        checkPlanDialog(activity, context, false);
         checkPocketMigration(context);
     }
 
     private static void checkPlanEntry(View panel, String brand) {
         var title = find(panel, "自动车锁方案", TextView.class);
-        var subtitle = find(panel, "地点、时段和距离", TextView.class);
+        var subtitle = find(panel, "地点、时段和控锁设置", TextView.class);
         require(leftAligned(title), brand + " plan entry title");
         require(leftAligned(subtitle), brand + " plan entry subtitle");
-        require(find(panel, "口袋补偿", Switch.class) == null, brand + " pocket switch belongs in the plan editor");
+        require(find(panel, "口袋补偿", Switch.class) == null && find(panel, "允许唤醒官方钥匙", Switch.class) == null,
+                brand + " unlock options belong in the plan editor");
     }
 
-    private static void checkPlanDialog(MainActivity activity, Context context) {
-        var prefs = context.getSharedPreferences("key_plan_display_fixture", Context.MODE_PRIVATE);
+    private static void checkPlanDialog(MainActivity activity, Context context, boolean galaxy) {
+        var prefs = context.getSharedPreferences("key_plan_display_fixture_" + galaxy, Context.MODE_PRIVATE);
         prefs.edit().clear().apply();
         var profiles = new GalaxyUnlockProfiles(prefs);
         profiles.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false));
         var place = new GalaxyUnlockProfiles.Profile("pocket-on", "试验地点",
                 new GalaxyUnlockProfiles.Point(31, 120, 20),
-                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true), List.of(), "附近小区", true);
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true, true, galaxy), List.of(), "附近小区", true);
         profiles.save(place);
         var plans = new GalaxyUnlockProfileDialogs(activity, new ThemeDialogs(activity, new ThemeStyles()), profiles,
-                () -> {});
+                () -> {}, galaxy, () -> {}, () -> {});
         var list = plans.show();
         try {
             var root = list.getWindow().getDecorView();
             require(leftAligned(find(root, "自动车锁方案", TextView.class)), "plan dialog heading");
             require(leftAligned(find(root, "未匹配地点或时段时使用", TextView.class)), "plan dialog caption");
             require(find(root, "口袋补偿", Switch.class) == null, "no shared switch on the plan list");
+            require(find(root, "核对车机") != null && find(root, galaxy ? "通知授权" : "打开领克 App") != null,
+                    "shared vehicle actions are available from the plan list");
         } finally {
             list.dismiss();
         }
@@ -260,6 +261,10 @@ final class KeyPanelSmoke {
             var toggle = find(root, "口袋补偿", Switch.class);
             require(leftAligned(find(root, "口袋补偿", TextView.class)), "pocket switch label alignment");
             require(toggle != null && toggle.isChecked(), "place plan shows its saved pocket switch");
+            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
+            require(wake != null && wake.isChecked(), "place plan shows its saved wake switch");
+            var route = find(root, "优先官方通知", Switch.class);
+            require(galaxy ? route != null && route.isChecked() : route == null, "notification route is Galaxy-only");
         } finally {
             placeEditor.dismiss();
         }
@@ -269,6 +274,10 @@ final class KeyPanelSmoke {
             require(leftAligned(find(root, "默认方案", TextView.class)), "default editor heading");
             var toggle = find(root, "口袋补偿", Switch.class);
             require(toggle != null && !toggle.isChecked(), "default switch is independent of the place plan");
+            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
+            require(wake != null && !wake.isChecked(), "default wake switch is independent of the place plan");
+            var route = find(root, "优先官方通知", Switch.class);
+            require(galaxy ? route != null && !route.isChecked() : route == null, "default delivery is independent");
             require(toggle.isEnabled() == PocketDetector.supported(context), "pocket sensor availability");
             if (toggle.isEnabled()) {
                 toggle.performClick();
@@ -287,21 +296,26 @@ final class KeyPanelSmoke {
             prefs.edit().clear().putString("galaxyUnlock.placeProfiles", """
                     [{"id":"home","name":"家里","lat":31,"lon":120,"accuracy":20,"dbm":-72}]
                     """).apply();
-            var migrated = new GalaxyUnlockProfiles(prefs, legacyMode);
+            var migrated = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
             boolean enabled = legacyMode == 2;
             require(migrated.defaults().pocketUnlock() == enabled, "migrated default pocket switch");
+            require(migrated.defaults().officialWake() && migrated.defaults().preferNotification(), "migrated default route");
             var place = migrated.profiles().get(0);
+            require(place.actions().officialWake() && place.actions().preferNotification(), "migrated place route");
             require(place.actions().pocketUnlock() == enabled && place.actions().unlockDbm() == -72,
                     "migrated place switch and saved distance");
             migrated.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, false, -85, false));
-            var reloaded = new GalaxyUnlockProfiles(prefs, legacyMode);
+            var reloaded = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
             require(!reloaded.defaults().pocketUnlock(), "migration preserves later default edits");
             require(reloaded.profiles().get(0).actions().pocketUnlock() == enabled,
                     "default edits do not change the place switch");
-            reloaded.clearPocketUnlock();
-            var reset = new GalaxyUnlockProfiles(prefs, legacyMode);
+            require(!reloaded.defaults().officialWake() && reloaded.profiles().get(0).actions().officialWake(),
+                    "editing default wake leaves the place switch enabled");
+            reloaded.clearUnlockOptions();
+            var reset = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
             require(!reset.profiles().get(0).actions().pocketUnlock()
-                    && reset.profiles().get(0).actions().unlockDbm() == -72,
+                    && reset.profiles().get(0).actions().unlockDbm() == -72
+                    && !reset.profiles().get(0).actions().officialWake() && reset.profiles().get(0).actions().preferNotification(),
                     "reset clears the opt-in while preserving the original plan");
         }
     }

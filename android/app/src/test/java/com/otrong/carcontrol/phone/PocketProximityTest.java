@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
 public class PocketProximityTest {
     private static final long DISPATCH_WALL = 100_000L;
     private static final GalaxyUnlockProfiles.Choice UNLOCK =
-            new GalaxyUnlockProfiles.Choice("其他地点", -75, List.of(), true, "");
+            new GalaxyUnlockProfiles.Choice("其他地点", -75, List.of(), true, "", true, false, false);
     private static final GalaxyUnlockProfiles.Choice LOCK = new GalaxyUnlockProfiles.Choice("上锁", -85, List.of());
     private static final GalaxyProximityPolicy.Tuning LYNK = new GalaxyProximityPolicy.Tuning(
             4_000L, 3_000L, 1_000L, 2_500L, 6_000L, 3_500L,
@@ -45,11 +45,11 @@ public class PocketProximityTest {
 
     @Test public void changingPlansRevokesACompensatedUnlockEvenAtTheSameDistance() {
         var rig = new Ranging(true);
-        var first = new GalaxyUnlockProfiles.Choice("家里", -75, List.of(), false, "first");
+        var first = new GalaxyUnlockProfiles.Choice("家里", -75, List.of(), false, "first", true, false, false);
         rig.selectUnlockPlan(first);
         assertNotNull(rig.approach());
         assertTrue(rig.engine.matchesPocketApproach(first, rig.coveredAt));
-        var another = new GalaxyUnlockProfiles.Choice(first.name(), first.dbm(), List.of(), false, "another");
+        var another = new GalaxyUnlockProfiles.Choice(first.name(), first.dbm(), List.of(), false, "another", true, false, false);
         assertFalse(rig.engine.matchesPocketApproach(another, rig.coveredAt));
         rig.selectUnlockPlan(another);
         assertNull(rig.engine.nextProposal(rig.now));

@@ -1900,8 +1900,7 @@ public final class MainActivity extends Activity {
     }
 
     record KeyCardContent(KeyStep step, String identity, String detail, GalaxyProximity.ScanState scan,
-                          GalaxyProximity.Signal signal, boolean missingOfficialApp, boolean unlock, boolean lock,
-                          boolean wake) {}
+                          GalaxyProximity.Signal signal, boolean missingOfficialApp, boolean unlock, boolean lock) {}
 
     private KeyCardContent keyCardContent(GalaxyProximity proximity) {
         boolean lynk = proximity == null;
@@ -1923,7 +1922,7 @@ public final class MainActivity extends Activity {
         var scan = lynk ? app.lynkKey.scanState() : proximity.scanState();
         return new KeyCardContent(step, bound ? (lynk ? app.lynkKey.savedKeyLabel() : proximity.savedKeyLabel()) : "",
                 detail, scan, lynk ? app.lynkKey.signal() : proximity.signal(), missingOfficialApp,
-                unlockOn, lockOn, lynk ? app.lynkKey.allowsOfficialWake() : proximity.allowsOfficialWake());
+                unlockOn, lockOn);
     }
 
     LinearLayout buildKeyPanelViews(GalaxyProximity proximity, java.util.function.Supplier<KeyCardContent> source) {
@@ -1990,18 +1989,8 @@ public final class MainActivity extends Activity {
         LinearLayout switches = column();
         switches.setPadding(dp(12), dp(2), dp(12), dp(2));
         bindSurface(switches, CONTROL, 14);
-        addSettingsRow(switches, "自动车锁方案", "地点、时段和距离", () -> showUnlockProfiles(proximity));
+        addSettingsRow(switches, "自动车锁方案", "地点、时段和控锁设置", () -> showUnlockProfiles(proximity));
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
-        LinearLayout wakeRow = row();
-        wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-        Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
-        wakeOfficial.setOnCheckedChangeListener((button, checked) -> {
-            if (renderingKeySwitches) return;
-            if (lynk && app.brand == BrandConfig.LYNKCO) app.lynkKey.setAllowsOfficialWake(checked);
-            else if (!lynk && app.loadedCarKey() == proximity) proximity.setAllowsOfficialWake(checked);
-        });
-        wakeRow.addView(wakeOfficial, new LinearLayout.LayoutParams(-2, dp(48)));
-        add(switches, wakeRow, 0);
         View divider = new View(this);
         themeStyles.bind(divider, (view, palette) -> view.setBackgroundColor(
                 palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
@@ -2012,8 +2001,8 @@ public final class MainActivity extends Activity {
 
         Button next = button("", () -> runKeyAction(proximity));
         add(card, next, 10);
-        Button settings = button("钥匙设置", () -> showKeySettings(proximity), true);
-        add(card, settings, 4);
+        Button configure = button("自动车锁方案", () -> showUnlockProfiles(proximity), true);
+        add(card, configure, 4);
 
         renderKeyPanel = () -> {
             if (!showsHomeFeature(HomeFeature.BLUETOOTH_KEY)) {
@@ -2059,7 +2048,7 @@ public final class MainActivity extends Activity {
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
             next.setEnabled((step != KeyStep.READY || unlockOn || lockOn)
                     && (step != KeyStep.CARD || pendingBind == NO_WIDGET));
-            settings.setVisibility(step == KeyStep.UNSUPPORTED ? View.GONE : View.VISIBLE);
+            configure.setVisibility(!bound && step != KeyStep.UNSUPPORTED ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
             int switchesTopMargin = dp(collapsed ? 6 : 10);
             if (switchesBounds.topMargin != switchesTopMargin) {
@@ -2070,8 +2059,6 @@ public final class MainActivity extends Activity {
             try {
                 unlock.setChecked(bound && unlockOn);
                 lock.setChecked(bound && lockOn);
-                wakeRow.setVisibility(bound && unlockOn ? View.VISIBLE : View.GONE);
-                wakeOfficial.setChecked(bound && content.wake());
             } finally {
                 renderingKeySwitches = false;
             }
@@ -2084,61 +2071,21 @@ public final class MainActivity extends Activity {
         if (!TextUtils.equals(view.getText(), next)) view.setText(next);
     }
 
-    private void showKeySettings(GalaxyProximity proximity) {
-        KeyStep step = keyStep(proximity);
-        if (step == KeyStep.INACTIVE) return;
-        boolean bound = step == KeyStep.READY || step == KeyStep.MONITORING;
-        AlertDialog.Builder builder = dialogs.builder().setNegativeButton("关闭", null);
-        if (proximity == null) {
-            builder.setMessage("控锁方式 · 首页顶部的领克官方小组件")
-                    .setNeutralButton("打开领克 App", (dialog, which) -> openLynkApp());
-        } else {
-            builder.setSingleChoiceItems(new String[]{"官方小组件", "优先官方通知"}, proximity.prefersNotification() ? 1 : 0,
-                            (dialog, index) -> {
-                                if (app.loadedCarKey() != proximity) return;
-                                proximity.setPrefersNotification(index == 1);
-                                updateGalaxyNotificationAccess((AlertDialog) dialog, proximity);
-                            })
-                    .setNeutralButton("通知授权", (dialog, which) -> openNotificationAccess());
-        }
-        LinearLayout header = null;
-        if (bound) {
-            builder.setTitle("钥匙设置")
-                    .setPositiveButton("核对车机", (dialog, which) -> {
-                        dialog.dismiss();
-                        if (proximity == null) learnLynkVehicle();
-                        else chooseGalaxyProximityKey(proximity);
-                    });
-        } else {
-            header = row();
-            header.setPaddingRelative(dp(24), dp(12), dp(14), dp(4));
-            TextView title = text("钥匙设置", 22, INK, true);
-            title.setAccessibilityHeading(true);
-            header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-            builder.setCustomTitle(header);
-        }
-        AlertDialog settings = builder.show();
-        if (header != null) {
-            Button profiles = button("自动车锁方案", () -> {
-                settings.dismiss();
-                showUnlockProfiles(proximity);
-            }, true);
-            themeStyles.bind(profiles, (view, palette) -> ((Button) view).setTextColor(foreground(MINT, palette)));
-            header.addView(profiles, new LinearLayout.LayoutParams(-2, -2));
-        }
-        if (proximity != null) updateGalaxyNotificationAccess(settings, proximity);
-    }
-
-    private void updateGalaxyNotificationAccess(AlertDialog dialog, GalaxyProximity proximity) {
-        boolean needsAccess = proximity.prefersNotification() && !MiHomeNotificationListener.hasAccess(this);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(needsAccess ? View.VISIBLE : View.GONE);
-    }
-
     private void showUnlockProfiles(GalaxyProximity proximity) {
-        if (keyStep(proximity) == KeyStep.INACTIVE) return;
-        unlockProfileDialogs = proximity == null
-                ? new GalaxyUnlockProfileDialogs(this, dialogs, app.lynkKey.unlockProfiles(), app.lynkKey::recheckMonitoring)
-                : new GalaxyUnlockProfileDialogs(this, dialogs, proximity.unlockProfiles(), proximity::recheckMonitoring);
+        KeyStep step = keyStep(proximity);
+        if (step == KeyStep.INACTIVE || step == KeyStep.UNSUPPORTED) return;
+        boolean bound = step == KeyStep.READY || step == KeyStep.MONITORING;
+        if (proximity != null) {
+            unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, proximity.unlockProfiles(),
+                    () -> {
+                        proximity.recheckMonitoring();
+                        app.galaxyProximityChanged();
+                    }, true, bound ? () -> chooseGalaxyProximityKey(proximity) : null,
+                    this::openNotificationAccess);
+        } else {
+            unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, app.lynkKey.unlockProfiles(),
+                    app.lynkKey::recheckMonitoring, false, bound ? this::learnLynkVehicle : null, this::openLynkApp);
+        }
         unlockProfileDialogs.show();
     }
 
@@ -2225,7 +2172,8 @@ public final class MainActivity extends Activity {
         CarKeyConnections.Candidate candidate = proximity.findKeyCandidate();
         if (candidate.peer() != null) {
             if (proximity.isSameNamedNewAddress(review.previousBinding(), candidate.peer())) {
-                GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(review.previousBinding(), SystemClock.elapsedRealtime());
+                GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(review.previousBinding(), SystemClock.elapsedRealtime(),
+                        proximity.canUseOfficialNotifications());
                 if (proximity.binding() != review.previousBinding()) {
                     proximity.recheckMonitoring();
                     Toast.makeText(this, check.detail(), Toast.LENGTH_SHORT).show();
