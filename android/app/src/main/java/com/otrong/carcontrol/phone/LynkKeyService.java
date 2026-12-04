@@ -457,6 +457,8 @@ public final class LynkKeyService extends Service {
         if (manualDispatchSeq != app.actions.nonProximityDispatchSeq()) {
             manualDispatchSeq = app.actions.nonProximityDispatchSeq();
             manualOverride = true;
+            var inProgress = engine.observed();
+            if (inProgress != null) engine.recordUnlockEnd(inProgress, "其他车控操作已中断本轮解锁");
             engine.consumeProposal(ControlDirection.UNLOCK);
             engine.consumeProposal(ControlDirection.LOCK);
             engine.suppressPocketVisit(now);
@@ -472,7 +474,7 @@ public final class LynkKeyService extends Service {
             engine.updatePocketDepartureEvidence(pocketLockEvidence(wall), wall);
         }
         var proposal = engine.nextProposal(now);
-        engine.observeProposal(proposal);
+        engine.observeProposal(proposal, now);
         if (refreshOutcome != null && refreshOutcome.proposal() != proposal) refreshOutcome = null;
         if (proposal != null) evaluateProposal(proposal, now);
         publishStatus(now);
@@ -532,6 +534,9 @@ public final class LynkKeyService extends Service {
         ControlDirection direction = proposal.direction();
         if (manualOverride || (direction == ControlDirection.LOCK ? !lockChoiceStillMatches()
                 : engine.blocksUnlockProposal(proposal) || !unlockChoiceStillMatches(proposal.pocketUnlock()))) {
+            if (!engine.blocksUnlockProposal(proposal)) {
+                engine.recordUnlockEnd(proposal, manualOverride ? "其他车控操作已中断本轮解锁" : "当前解锁方案已变化");
+            }
             engine.consumeProposal(proposal);
             return;
         }
@@ -539,8 +544,10 @@ public final class LynkKeyService extends Service {
         String action = direction == ControlDirection.LOCK ? "离开上锁"
                 : proposal.lateConnection() ? "到车补解锁" : "靠近解锁";
         if (vehicleDriving()) {
+            String reason = "车辆显示行驶中，已跳过";
+            engine.recordUnlockEnd(proposal, reason);
             engine.consumeProposal(proposal);
-            reportAction(action, new ActionRouter.DispatchResult("blocked", "车辆显示行驶中，已跳过"));
+            reportAction(action, new ActionRouter.DispatchResult("blocked", reason));
             return;
         }
         var requestedRun = run;
@@ -566,6 +573,7 @@ public final class LynkKeyService extends Service {
         }
         if ("refresh".equals(result.state())) {
             engine.setWaitingReason(result.note());
+            engine.markWaitingForLockReadback();
             if (refreshOutcome == null || refreshOutcome.proposal() != proposal) {
                 if (engine.beginRefreshIfNeeded(now)) {
                     app.actions.refresh((state, note) -> {
@@ -582,6 +590,7 @@ public final class LynkKeyService extends Service {
             result = new ActionRouter.DispatchResult("blocked", reason);
         }
         boolean delivered = "dispatched".equals(result.state());
+        if (!delivered) engine.recordUnlockEnd(proposal, result.note());
         if (delivered && proposal.pocketUnlock()) {
             engine.markPocketUnlocked(proposal, SystemClock.elapsedRealtime(), dispatchWall, true);
         } else {

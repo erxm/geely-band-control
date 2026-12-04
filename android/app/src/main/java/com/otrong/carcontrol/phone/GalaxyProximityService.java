@@ -980,7 +980,7 @@ public final class GalaxyProximityService extends Service {
         }
         GalaxyProximityPolicy.Proposal proposal = engine.nextProposal(lastEvaluatedAt);
         GalaxyProximityPolicy.Proposal previous = engine.observed();
-        String cancelled = engine.observeProposal(proposal);
+        String cancelled = engine.observeProposal(proposal, lastEvaluatedAt);
         if (previous != null && !cancelled.isEmpty()) {
             app.note(actionLabel(previous.direction()) + "已取消", cancelled + " · 距离证据已变化或已超时", true);
         }
@@ -990,6 +990,7 @@ public final class GalaxyProximityService extends Service {
             waitFor(proposal.direction(), "官方卡片加载中，等待恢复车况");
         } else if (!proximity.enabled(proposal.direction())
                 || !GalaxyCapabilityPack.INSTANCE.supportsProximity(CarAction.LOCK, proposal.direction())) {
+            engine.recordUnlockEnd(proposal, "解锁动作已关闭或当前车控入口不可用");
             engine.consumeProposal(proposal);
         } else {
             evaluateProposal(proposal);
@@ -1065,6 +1066,7 @@ public final class GalaxyProximityService extends Service {
         if (direction == ControlDirection.LOCK ? !canDispatchLock()
                 : proposal.pocketUnlock() ? !pocketUnlockRangeValid()
                 : !canDispatchUnlock(policy.sensitivity(), LocalDateTime.now())) {
+            engine.recordUnlockEnd(proposal, "当前地点、时段或距离方案已变化");
             engine.consumeProposal(proposal);
             app.note(actionLabel(direction) + "未点按", "当前地点、时段或距离方案已变化", false);
             return;
@@ -1083,20 +1085,23 @@ public final class GalaxyProximityService extends Service {
             var evidence = readLockEvidence(wall, lastEvaluatedAt, true);
             long minimum = proposal.minimumLockObservedAt(wall, lastEvaluatedAt);
             if (evidence.conflict() || evidence.known() && evidence.observedWallMs() >= minimum && !evidence.locked()) {
+                String reason = evidence.conflict() ? "官方车锁状态有冲突" : "官方车况显示车辆已解锁";
+                engine.recordUnlockEnd(proposal, reason);
                 engine.consumeProposal(proposal);
-                app.note(proposal.lateConnection() ? "补解锁已取消" : "口袋靠近解锁已取消",
-                        evidence.conflict() ? "官方车锁状态有冲突" : "车辆已解锁", false);
+                app.note(proposal.lateConnection() ? "补解锁已取消" : "口袋靠近解锁已取消", reason, false);
                 return;
             }
             needsLockReading = !evidence.known() || evidence.observedWallMs() < minimum;
         }
         if (check.needsRefresh() || needsLockReading) {
             if (engine.isRefreshTimedOut(lastEvaluatedAt, GalaxyCapabilityPack.INSTANCE.policy().refreshFallbackTimeoutMs())) {
+                engine.recordUnlockEnd(proposal, "等待官方锁态回传超时");
                 engine.consumeProposal(proposal);
                 app.note(actionLabel(direction) + "未点按", "等待官方卡片回传超时", true);
                 return;
             }
             waitFor(direction, "等待官方卡片返回新鲜车况");
+            engine.markWaitingForLockReadback();
             if (engine.beginRefreshIfNeeded(lastEvaluatedAt)) {
                 app.actions.refresh((state, note) -> {
                     if (proximity.current(session) && engine.observed() == proposal) {
@@ -1150,6 +1155,7 @@ public final class GalaxyProximityService extends Service {
                 }
             }
         } else if (direction == ControlDirection.UNLOCK) {
+            engine.recordUnlockEnd(proposal, result.note());
             cancelLockRetry();
         }
         finishDispatchOutcome(proposal.lateConnection() ? "到车补解锁" : actionLabel(direction), result);

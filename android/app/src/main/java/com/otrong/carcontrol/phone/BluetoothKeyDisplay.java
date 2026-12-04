@@ -46,10 +46,16 @@ final class BluetoothKeyDisplay {
         return switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
             case WAITING, LEFT -> "等待连续远场";
             case AWAY -> "已确认远场，等待稳定靠近";
-            case NEAR -> engine.unlockDispatchedThisApproach() ? "已发出解锁请求，等待车况确认"
-                    : engine.officialWakeChosen() ? "已唤醒官方钥匙，等待车辆响应"
-                    : "已到近场，等待下一次靠近";
+            case NEAR -> nearUnlockStatus(engine);
         };
+    }
+
+    private static String nearUnlockStatus(CarProximityEngine engine) {
+        if (engine.unlockDispatchedThisApproach()) return "已发出解锁请求，等待车况确认";
+        if (!engine.unlockEndReason().isEmpty()) return engine.unlockEndReason() + "，等待下一次靠近";
+        if (engine.officialWakeChosen()) return "已唤醒官方钥匙，等待车辆响应";
+        String reason = engine.lateHandoffEndReason();
+        return reason.isEmpty() ? "已到近场，等待下一次靠近" : reason + "，等待下一次靠近";
     }
 
     private static String lockDistanceStatus(CarProximityEngine engine, long now) {
