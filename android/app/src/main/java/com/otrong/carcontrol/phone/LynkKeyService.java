@@ -261,8 +261,9 @@ public final class LynkKeyService extends Service {
         }
     }
 
-    private boolean officialWakeAllowed() {
+    private boolean officialWakeAllowed(LocalDateTime now) {
         return window.phase() == KeyRangingWindow.Phase.ACTIVE && app.lynkKey.allowsOfficialWake() && !manualOverride
+                && profiles.canUnlockAt(now)
                 && manualDispatchSeq == app.actions.nonProximityDispatchSeq();
     }
 
@@ -271,7 +272,7 @@ public final class LynkKeyService extends Service {
         var time = ZonedDateTime.now();
         window.update(time, run.unlock(), run.lock(), profiles);
         var choice = chooseUnlockProfile(time.toLocalDateTime());
-        if (!officialWakeAllowed() || choice == null) return;
+        if (!officialWakeAllowed(time.toLocalDateTime()) || choice == null) return;
         long now = SystemClock.elapsedRealtime();
         if (reconnectDiscovery.observe(sample.address(), sample.rssi(), sample.atElapsedMs(), now)) {
             maybeWake(sample, now, time, choice, true);
@@ -280,7 +281,7 @@ public final class LynkKeyService extends Service {
 
     private void maybeWake(CarTransport.Sample sample, long now, ZonedDateTime time,
                            GalaxyUnlockProfiles.Choice choice, boolean discoveredByName) {
-        boolean allowWake = officialWakeAllowed() && choice != null
+        boolean allowWake = officialWakeAllowed(time.toLocalDateTime()) && choice != null
                 && choice.activeAt(time.minus(now - sample.atElapsedMs(), java.time.temporal.ChronoUnit.MILLIS).toLocalDateTime());
         if (wakeVisit.observe(allowWake, sameVehicle || transport.aclConnected(), sample.rssi(), sample.atElapsedMs(), now)
                 && !boundPeerConnected() && !vehicleDriving()) {
@@ -371,7 +372,7 @@ public final class LynkKeyService extends Service {
             keepAwakeForRanging();
         }
         sameVehicle = verified;
-        boolean discoverByName = !verified && officialWakeAllowed();
+        boolean discoverByName = !verified && officialWakeAllowed(LocalDateTime.now());
         if (!discoverByName) reconnectDiscovery.clear();
         if (verified && engine.sampleFresh(now)) broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
         else if (snapshot.state() == CarKeyConnections.State.BLUETOOTH_OFF) broadcast.pause(GalaxyProximity.ScanState.PAUSED);
