@@ -129,6 +129,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         return "PASS fixture and installed official Lynk " + pkg.versionName + " resources."
                 + " PASS Bluetooth name and reviewed address scan filters."
                 + " PASS same-minute official refresh and matching automatic lock confirmation."
+                + " PASS official refresh before layout and after a delayed click binding."
                 + (wakeCallbacks ? " PASS wake callback and cleanup fixtures." : "");
     }
 
@@ -176,6 +177,45 @@ public final class LynkCardInstrumentation extends Instrumentation {
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(result.equals(List.of("refreshed")) && widgets.read().updatedAt() == reading
                 && widgets.freshLockObservedAt(card, System.currentTimeMillis()) > 0, "same-minute official response");
+
+        View icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
+        expect(icon != null && icon.getVisibility() == View.VISIBLE && !icon.hasOnClickListeners(),
+                "official refresh icon is visible before a click binding arrives");
+        int[] clicks = {0};
+        icon.setOnClickListener(ignored -> clicks[0]++);
+        icon.layout(0, 0, 0, 0);
+        var offscreen = new ArrayList<String>();
+        widgets.refresh((state, note) -> offscreen.add(state));
+        expect(clicks[0] == 1 && offscreen.isEmpty(), "dispatch official click before layout");
+        view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
+        expect(offscreen.isEmpty(), "loading frame must not complete refresh");
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(offscreen.equals(List.of("refreshed")), "use the valid response to the offscreen click");
+
+        icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
+        icon.setOnClickListener(null);
+        var delayed = new ArrayList<String>();
+        widgets.refresh((state, note) -> delayed.add(state));
+        expect(delayed.isEmpty() && clicks[0] == 1, "wait briefly for the provider's refresh click binding");
+        icon.setOnClickListener(ignored -> clicks[0]++);
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(delayed.isEmpty() && clicks[0] == 2, "click once when the same card provides the binding");
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(delayed.isEmpty() && clicks[0] == 2, "do not click twice or accept an unchanged idle frame");
+        view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(delayed.equals(List.of("refreshed")), "use the completed refresh after the delayed click binding");
+
+        icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
+        icon.setOnClickListener(ignored -> clicks[0]++);
+        var errors = new ArrayList<String>();
+        widgets.refresh((state, note) -> errors.add(state + "|" + note));
+        var error = refreshFrame(resources, oldTime, false, false);
+        error.setViewVisibility(id(resources, BRAND.packageName, "ll_loading_error", "id"), View.VISIBLE);
+        view.updateAppWidget(error);
+        expect(errors.equals(List.of("cached|领克卡片返回车况读取失败"))
+                && widgets.freshLockObservedAt(card, System.currentTimeMillis()) == 0,
+                "official failure is reported without making the old lock reading fresh");
     }
 
     private static RemoteViews refreshFrame(Resources resources, String reading, boolean loading, boolean authLoading) {

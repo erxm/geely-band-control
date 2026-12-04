@@ -38,6 +38,7 @@ class GalaxyWidgets implements BrandAdapter {
     static final int BIND_REQUEST = 71;
     static final int CONFIGURE_REQUEST = 72;
     private static final long REFRESH_TIMEOUT_MS = 9_000;
+    private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     private static final Control WAITING_FOR_WIDGET = new Control(null, "等待官方卡片更新");
 
@@ -104,6 +105,7 @@ class GalaxyWidgets implements BrandAdapter {
         final List<RefreshResult> waiters = new ArrayList<>();
         boolean receivedSameTime;
         boolean sawLoading;
+        boolean waitingForButton;
 
         Refresh(Card card) {
             this.card = card;
@@ -449,13 +451,23 @@ class GalaxyWidgets implements BrandAdapter {
         boolean normal = hasNormalLayout(card);
         if (normal && card == primary()) watchLynkRefresh(card);
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
+        if (normal && config == BrandConfig.LYNKCO && tree.lynkRefreshError(card.view)) {
+            card.validReading = false;
+            card.refreshCompletedAt = -1;
+            if (responding) finishRefresh("cached", "领克卡片返回车况读取失败");
+            return;
+        }
         if (responding && normal && tree.loading(card.view)) {
             refresh.sawLoading = tree.refreshLoading(card.view);
+            if (refresh.waitingForButton && refresh.sawLoading) waitForRefreshResult();
         }
         VehicleStatus update = normal ? tree.read(card.view, System.currentTimeMillis(), ZoneId.systemDefault())
                 : VehicleStatus.EMPTY;
         card.validReading = update.updatedAt() != 0 && update.updatedAt() >= card.latest.updatedAt();
-        if (!card.validReading) return;
+        if (!card.validReading) {
+            if (responding) retryLynkRefreshButton(card);
+            return;
+        }
         card.latest = update;
         if (!responding) return;
         if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(), refresh.sawLoading)) {
@@ -466,6 +478,7 @@ class GalaxyWidgets implements BrandAdapter {
                     ? "已收到更新的车况" : "官方车况刷新已完成");
         } else {
             refresh.receivedSameTime = true;
+            retryLynkRefreshButton(card);
         }
     }
 
@@ -784,34 +797,65 @@ class GalaxyWidgets implements BrandAdapter {
             refresh.waiters.add(result);
             return;
         }
-        if (hasOfficialConfirmation()) {
+        boolean lynk = config == BrandConfig.LYNKCO;
+        if (hasOfficialConfirmation() || lynk && tree.confirmationVisible(card.view)) {
             result.accept("phone_confirm", "请先在手机处理" + config.name + "官方确认");
             return;
         }
-        WidgetTree.Button button = uniqueRole(card, config.refresh);
+        View button = refreshButton(card);
         if (button == null) {
+            if (lynk && hasNormalLayout(card) && !tree.loading(card.view) && !tree.lynkRefreshError(card.view)) {
+                var waiting = startRefresh(card, LYNK_REFRESH_BUTTON_WAIT_MS);
+                waiting.waitingForButton = true;
+                waiting.waiters.add(result);
+                return;
+            }
             result.accept("cached", tree.loading(card.view)
                     ? config.name + "卡片正在获取车况" : "当前卡片没有可用的刷新按钮");
             return;
         }
-        startRefresh(card).waiters.add(result);
+        startRefresh(card, REFRESH_TIMEOUT_MS).waiters.add(result);
+        clickRefresh(button);
+    }
+
+    private View refreshButton(Card card) {
+        if (config == BrandConfig.LYNKCO) return hasNormalLayout(card) ? tree.lynkRefreshTarget(card.view) : null;
+        var button = uniqueRole(card, config.refresh);
+        return button == null ? null : button.view();
+    }
+
+    private void retryLynkRefreshButton(Card card) {
+        if (refresh == null || refresh.card != card || !refresh.waitingForButton || card != primary()) return;
+        View button = refreshButton(card);
+        if (button == null) return;
+        waitForRefreshResult();
+        clickRefresh(button);
+    }
+
+    private void waitForRefreshResult() {
+        refresh.waitingForButton = false;
+        main.removeCallbacks(refreshTimeout);
+        main.postDelayed(refreshTimeout, REFRESH_TIMEOUT_MS);
+    }
+
+    private void clickRefresh(View button) {
         try {
-            if (!button.view().performClick()) finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
+            if (!button.performClick()) finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
         } catch (RuntimeException unavailable) {
             finishRefresh("cached", config.name + "卡片刷新暂不可用");
         }
     }
 
-    private Refresh startRefresh(Card card) {
+    private Refresh startRefresh(Card card, long timeoutMs) {
         refresh = new Refresh(card);
-        main.postDelayed(refreshTimeout, REFRESH_TIMEOUT_MS);
+        main.postDelayed(refreshTimeout, timeoutMs);
         return refresh;
     }
 
     private void watchLynkRefresh(Card card) {
         if (refresh == null && config == BrandConfig.LYNKCO && card.latest.updatedAt() > 0 && hasNormalLayout(card)
-                && tree.refreshLoading(card.view) && !tree.confirmationVisible(card.view)) {
-            startRefresh(card).sawLoading = true;
+                && tree.refreshLoading(card.view)) {
+            startRefresh(card, REFRESH_TIMEOUT_MS).sawLoading = true;
         }
     }
 
@@ -827,7 +871,9 @@ class GalaxyWidgets implements BrandAdapter {
     private void finishTimedOutRefresh() {
         if (refresh == null) return;
         String note = "刷新超时，尚未取得真实车况";
-        if (refresh.receivedSameTime) {
+        if (refresh.waitingForButton) {
+            note = "领克右上角刷新控件未提供可点击动作";
+        } else if (refresh.receivedSameTime) {
             note = "卡片已回传，车况时间仍为 " + refresh.card.latest.updatedLabel();
         } else if (refresh.card.latest.updatedAt() != 0) {
             note = "刷新超时，仍显示上次车况";

@@ -99,9 +99,20 @@ final class WidgetTree {
 
     boolean refreshLoading(View root) {
         if (config == BrandConfig.LYNKCO) {
-            return named(root, "fr_sx") != null && named(root, "ll_loading_auth") == null;
+            return named(root, "fr_sx") != null && named(root, "ll_loading_auth") == null
+                    && !confirmationVisible(root) && !lynkRefreshError(root);
         }
         return config == BrandConfig.GALAXY && loading(root);
+    }
+
+    View lynkRefreshTarget(ViewGroup root) {
+        if (loading(root) || confirmationVisible(root)) return null;
+        // The authorized RemoteViews click belongs to this icon even before layout gives it bounds.
+        return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
+    }
+
+    boolean lynkRefreshError(View root) {
+        return named(root, "ll_loading_error") != null;
     }
 
     boolean slotLoading(View root, String slotName) {
@@ -403,10 +414,14 @@ final class WidgetTree {
     }
 
     private boolean clickable(View view, View root) {
+        return clickable(view, root, true);
+    }
+
+    private boolean clickable(View view, View root, boolean requireBounds) {
         if (view == null || !view.isClickable() || !view.hasOnClickListeners()) return false;
         for (View current = view; current != null; ) {
             if (!current.isEnabled() || current.getVisibility() != View.VISIBLE
-                    || current.getWidth() <= 0 || current.getHeight() <= 0) return false;
+                    || requireBounds && (current.getWidth() <= 0 || current.getHeight() <= 0)) return false;
             if (current == root) return true;
             current = current.getParent() instanceof View parent ? parent : null;
         }
