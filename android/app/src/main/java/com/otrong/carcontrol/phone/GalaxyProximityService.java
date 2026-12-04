@@ -279,12 +279,13 @@ public final class GalaxyProximityService extends Service {
                 || !proximity.current(session)
                 || selected != proximity.binding()
                 || !canMonitorUnlock(localNow)
+                || !proximity.officialWakeEnabled()
                 || !proximity.matchesAuthorizedCard(selected)) {
             return false;
         }
         GalaxyUnlockProfiles.Choice liveChoice = proximity.unlockProfiles()
                 .choose(location != null ? location.current() : null, localNow);
-        return liveChoice != null && liveChoice.officialWake() && liveChoice.activeAt(localNow);
+        return liveChoice != null && liveChoice.activeAt(localNow);
     }
 
     private boolean canWakeOfficialKey(LocalDateTime localNow) {

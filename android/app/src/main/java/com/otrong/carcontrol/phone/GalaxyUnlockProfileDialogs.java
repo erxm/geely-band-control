@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class GalaxyUnlockProfileDialogs {
@@ -47,11 +48,14 @@ final class GalaxyUnlockProfileDialogs {
     private final boolean galaxy;
     private final Runnable reviewVehicle;
     private final Runnable keyUtility;
+    private final BooleanSupplier officialWakeEnabled;
+    private final Consumer<Boolean> setOfficialWakeEnabled;
     private Runnable afterLocationPermission;
     private int listScrollY;
 
     GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles, Runnable onChanged,
-                              boolean galaxy, Runnable reviewVehicle, Runnable keyUtility) {
+                              boolean galaxy, Runnable reviewVehicle, Runnable keyUtility,
+                              BooleanSupplier officialWakeEnabled, Consumer<Boolean> setOfficialWakeEnabled) {
         this.activity = activity;
         this.dialogs = dialogs;
         this.profiles = profiles;
@@ -59,10 +63,18 @@ final class GalaxyUnlockProfileDialogs {
         this.galaxy = galaxy;
         this.reviewVehicle = reviewVehicle;
         this.keyUtility = keyUtility;
+        this.officialWakeEnabled = officialWakeEnabled;
+        this.setOfficialWakeEnabled = setOfficialWakeEnabled;
     }
 
     AlertDialog show() {
         LinearLayout content = column();
+        LinearLayout keyWake = surface();
+        Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
+        wake.setEnabled(reviewVehicle != null);
+        wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        add(content, keyWake, 0);
+
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
         LinearLayout fallbackEdit = group();
@@ -71,7 +83,7 @@ final class GalaxyUnlockProfileDialogs {
         add(fallbackEdit, summary("编辑  ›"), 7);
         fallbackRow.addView(fallbackEdit, new LinearLayout.LayoutParams(0, -2, 1));
         add(fallback, fallbackRow, 0);
-        add(content, heading("默认方案"), 0);
+        add(content, heading("默认方案"), 16);
         add(content, fallback, 8);
 
         List<GalaxyUnlockProfiles.Profile> places = profiles.profiles();
@@ -461,11 +473,11 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance,
-                                Switch pocket, Switch wake, Switch notification) {
+                                Switch pocket, Switch notification) {
         GalaxyUnlockProfiles.Actions value() {
             return new GalaxyUnlockProfiles.Actions(unlock.isChecked(), GalaxyUnlockProfiles.MIN_DBM + unlockDistance.getProgress(),
                     lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress(),
-                    pocket.isChecked(), wake.isChecked(), notification != null && notification.isChecked());
+                    pocket.isChecked(), notification != null && notification.isChecked());
         }
     }
 
@@ -480,7 +492,6 @@ final class GalaxyUnlockProfileDialogs {
             pocket.setEnabled(false);
             add(unlockDistance, label("此设备无接近传感器"), 2);
         }
-        Switch wake = addActionToggle(unlockDistance, "允许唤醒官方钥匙", settings.officialWake());
         add(content, unlockDistance, 0);
         Switch lock = addActionToggle(content, "离开上锁", settings.lock());
         LinearLayout lockDistance = group();
@@ -506,7 +517,7 @@ final class GalaxyUnlockProfileDialogs {
         unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         showDistances.run();
-        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, wake, notification);
+        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, notification);
     }
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
@@ -528,7 +539,6 @@ final class GalaxyUnlockProfileDialogs {
         if (actions.unlock()) {
             labels.add("解锁 " + thresholdLabel(actions.unlockDbm()));
             if (actions.pocketUnlock()) labels.add("口袋补偿");
-            if (actions.officialWake()) labels.add("唤醒官方钥匙");
         }
         if (actions.lock()) labels.add("上锁 " + thresholdLabel(actions.lockDbm()));
         if (!labels.isEmpty() && actions.preferNotification()) labels.add("优先官方通知");

@@ -76,6 +76,9 @@ public final class ModuleSettingsTest {
         saved.put("galaxyProximity.device", "existing device");
         saved.put("galaxyProximity.unlock", true);
         saved.put("galaxyProximity.lock", true);
+        saved.put("galaxyProximity.sharedWakeOfficial", true);
+        saved.put("galaxyProximity.wakeOfficial", true);
+        saved.put("galaxyUnlock.defaultOfficialWake", true);
         saved.put("galaxyUnlock.defaultDbm", -72);
         saved.put("galaxyUnlock.placeProfiles", "existing choices");
 
@@ -84,6 +87,7 @@ public final class ModuleSettingsTest {
         entry.revokeSavedBinding(preferences());
 
         assertFalse(saved.keySet().stream().anyMatch(key -> key.startsWith("galaxyProximity.")));
+        assertFalse(saved.containsKey("galaxyUnlock.defaultOfficialWake"));
         assertEquals(-72, saved.get("galaxyUnlock.defaultDbm"));
         assertEquals("existing choices", saved.get("galaxyUnlock.placeProfiles"));
     }

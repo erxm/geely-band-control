@@ -30,6 +30,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.List;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Emulator-only display fixtures, plus a receive-only, address-filtered Android scanner check. */
@@ -221,6 +222,7 @@ final class KeyPanelSmoke {
         checkPlanDialog(activity, context, true);
         checkPlanDialog(activity, context, false);
         checkPocketMigration(context);
+        checkSharedWakeMigration(context);
     }
 
     private static void checkPlanEntry(View panel, String brand) {
@@ -229,7 +231,7 @@ final class KeyPanelSmoke {
         require(leftAligned(title), brand + " plan entry title");
         require(leftAligned(subtitle), brand + " plan entry subtitle");
         require(find(panel, "口袋补偿", Switch.class) == null && find(panel, "允许唤醒官方钥匙", Switch.class) == null,
-                brand + " unlock options belong in the plan editor");
+                brand + " plan controls belong in the plan settings");
     }
 
     private static void checkPlanDialog(MainActivity activity, Context context, boolean galaxy) {
@@ -239,16 +241,22 @@ final class KeyPanelSmoke {
         profiles.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false));
         var place = new GalaxyUnlockProfiles.Profile("pocket-on", "试验地点",
                 new GalaxyUnlockProfiles.Point(31, 120, 20),
-                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true, true, galaxy), List.of(), "附近小区", true);
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true, galaxy), List.of(), "附近小区", true);
         profiles.save(place);
+        var sharedWake = new AtomicBoolean();
         var plans = new GalaxyUnlockProfileDialogs(activity, new ThemeDialogs(activity, new ThemeStyles()), profiles,
-                () -> {}, galaxy, () -> {}, () -> {});
+                () -> {}, galaxy, () -> {}, () -> {}, sharedWake::get, sharedWake::set);
         var list = plans.show();
         try {
             var root = list.getWindow().getDecorView();
             require(leftAligned(find(root, "自动车锁方案", TextView.class)), "plan dialog heading");
             require(leftAligned(find(root, "未匹配地点或时段时使用", TextView.class)), "plan dialog caption");
-            require(find(root, "口袋补偿", Switch.class) == null, "no shared switch on the plan list");
+            require(find(root, "口袋补偿", Switch.class) == null, "pocket switch belongs to an individual plan");
+            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
+            require(wake != null && wake.isEnabled() && !wake.isChecked(), "shared wake is available on the list");
+            require(leftAligned(find(root, "允许唤醒官方钥匙", TextView.class)), "shared wake label alignment");
+            wake.performClick();
+            require(sharedWake.get(), "shared wake saves immediately");
             require(find(root, "核对车机") != null && find(root, galaxy ? "通知授权" : "打开领克 App") != null,
                     "shared vehicle actions are available from the plan list");
         } finally {
@@ -261,8 +269,7 @@ final class KeyPanelSmoke {
             var toggle = find(root, "口袋补偿", Switch.class);
             require(leftAligned(find(root, "口袋补偿", TextView.class)), "pocket switch label alignment");
             require(toggle != null && toggle.isChecked(), "place plan shows its saved pocket switch");
-            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
-            require(wake != null && wake.isChecked(), "place plan shows its saved wake switch");
+            require(find(root, "允许唤醒官方钥匙", Switch.class) == null, "place plan shares the list wake switch");
             var route = find(root, "优先官方通知", Switch.class);
             require(galaxy ? route != null && route.isChecked() : route == null, "notification route is Galaxy-only");
         } finally {
@@ -274,8 +281,7 @@ final class KeyPanelSmoke {
             require(leftAligned(find(root, "默认方案", TextView.class)), "default editor heading");
             var toggle = find(root, "口袋补偿", Switch.class);
             require(toggle != null && !toggle.isChecked(), "default switch is independent of the place plan");
-            var wake = find(root, "允许唤醒官方钥匙", Switch.class);
-            require(wake != null && !wake.isChecked(), "default wake switch is independent of the place plan");
+            require(find(root, "允许唤醒官方钥匙", Switch.class) == null, "default plan shares the list wake switch");
             var route = find(root, "优先官方通知", Switch.class);
             require(galaxy ? route != null && !route.isChecked() : route == null, "default delivery is independent");
             require(toggle.isEnabled() == PocketDetector.supported(context), "pocket sensor availability");
@@ -288,6 +294,13 @@ final class KeyPanelSmoke {
         } finally {
             defaults.dismiss();
         }
+        var reopened = plans.show();
+        try {
+            var wake = find(reopened.getWindow().getDecorView(), "允许唤醒官方钥匙", Switch.class);
+            require(wake != null && wake.isChecked(), "list still reads the shared setting after editing plans");
+        } finally {
+            reopened.dismiss();
+        }
     }
 
     private static void checkPocketMigration(Context context) {
@@ -296,28 +309,50 @@ final class KeyPanelSmoke {
             prefs.edit().clear().putString("galaxyUnlock.placeProfiles", """
                     [{"id":"home","name":"家里","lat":31,"lon":120,"accuracy":20,"dbm":-72}]
                     """).apply();
-            var migrated = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
+            var migrated = new GalaxyUnlockProfiles(prefs, legacyMode, true);
             boolean enabled = legacyMode == 2;
             require(migrated.defaults().pocketUnlock() == enabled, "migrated default pocket switch");
-            require(migrated.defaults().officialWake() && migrated.defaults().preferNotification(), "migrated default route");
+            require(migrated.defaults().preferNotification(), "migrated default route");
             var place = migrated.profiles().get(0);
-            require(place.actions().officialWake() && place.actions().preferNotification(), "migrated place route");
+            require(place.actions().preferNotification(), "migrated place route");
             require(place.actions().pocketUnlock() == enabled && place.actions().unlockDbm() == -72,
                     "migrated place switch and saved distance");
             migrated.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, false, -85, false));
-            var reloaded = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
+            var reloaded = new GalaxyUnlockProfiles(prefs, legacyMode, true);
             require(!reloaded.defaults().pocketUnlock(), "migration preserves later default edits");
             require(reloaded.profiles().get(0).actions().pocketUnlock() == enabled,
                     "default edits do not change the place switch");
-            require(!reloaded.defaults().officialWake() && reloaded.profiles().get(0).actions().officialWake(),
-                    "editing default wake leaves the place switch enabled");
-            reloaded.clearUnlockOptions();
-            var reset = new GalaxyUnlockProfiles(prefs, legacyMode, true, true);
+            require(!reloaded.defaults().preferNotification() && reloaded.profiles().get(0).actions().preferNotification(),
+                    "editing the default delivery route leaves the place route independent");
+            reloaded.clearPocketUnlock();
+            var reset = new GalaxyUnlockProfiles(prefs, legacyMode, true);
             require(!reset.profiles().get(0).actions().pocketUnlock()
                     && reset.profiles().get(0).actions().unlockDbm() == -72
-                    && !reset.profiles().get(0).actions().officialWake() && reset.profiles().get(0).actions().preferNotification(),
+                    && reset.profiles().get(0).actions().preferNotification(),
                     "reset clears the opt-in while preserving the original plan");
         }
+    }
+
+    private static void checkSharedWakeMigration(Context context) {
+        var galaxy = context.getSharedPreferences("galaxy_shared_wake_fixture", Context.MODE_PRIVATE);
+        var lynk = context.getSharedPreferences("lynk_shared_wake_fixture", Context.MODE_PRIVATE);
+        var lynkPlans = context.getSharedPreferences("lynk_wake_plans_fixture", Context.MODE_PRIVATE);
+        String shared = "sharedWake";
+        String legacy = "legacyWake";
+        String previousDefault = "galaxyUnlock.defaultOfficialWake";
+        galaxy.edit().clear().putBoolean(legacy, true).putBoolean(previousDefault, false).apply();
+        lynk.edit().clear().putBoolean(legacy, false).apply();
+        lynkPlans.edit().clear().putBoolean(previousDefault, true).apply();
+        require(!GalaxyUnlockProfiles.sharedOfficialWake(galaxy, galaxy, shared, legacy),
+                "same-store migration respects an explicitly disabled default");
+        require(GalaxyUnlockProfiles.sharedOfficialWake(lynk, lynkPlans, shared, legacy),
+                "split-store migration reads the previous default");
+        lynk.edit().putBoolean(shared, false).apply();
+        require(!GalaxyUnlockProfiles.sharedOfficialWake(lynk, lynkPlans, shared, legacy),
+                "editing the shared switch overrides the previous plan");
+        galaxy.edit().clear().putBoolean(legacy, true).apply();
+        require(GalaxyUnlockProfiles.sharedOfficialWake(galaxy, galaxy, shared, legacy),
+                "legacy brand switch is restored for pre-0.5.45 upgrades");
     }
 
     private static boolean leftAligned(TextView view) {

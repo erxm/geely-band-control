@@ -49,7 +49,7 @@ public class LateConnectionApproachTest {
         engine = new CarProximityEngine();
         scanApproach(engine, new CarProximityEngine(), PLAN);
         var newPlan = new GalaxyUnlockProfiles.Choice("其他地点", -75, List.of(), false, "other",
-                false, false, false);
+                false, false);
         connect(engine, newPlan, BOUND, 14_000);
         assertNull(engine.nextProposal(16_000));
     }
