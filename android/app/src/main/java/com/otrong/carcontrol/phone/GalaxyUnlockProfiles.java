@@ -39,9 +39,8 @@ final class GalaxyUnlockProfiles {
     private static final String LOCK_FALLBACK = "galaxyUnlock.defaultLockDbm";
     private static final String LOCK_FALLBACK_ENABLED = "galaxyUnlock.defaultLockEnabled";
     private static final String POCKET = "pocketUnlock";
-    private static final String WAKE = "officialWake";
     private static final String NOTIFICATION = "preferNotification";
-    private static final String FALLBACK_WAKE = "galaxyUnlock.defaultOfficialWake";
+    static final String LEGACY_DEFAULT_WAKE = "galaxyUnlock.defaultOfficialWake";
     private static final String FALLBACK_NOTIFICATION = "galaxyUnlock.defaultPreferNotification";
 
     record Point(double latitude, double longitude, double accuracy) {
@@ -79,24 +78,22 @@ final class GalaxyUnlockProfiles {
     }
 
     record Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm, boolean pocketUnlock,
-                   boolean officialWake, boolean preferNotification) {
+                   boolean preferNotification) {
         Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
-            this(unlock, unlockDbm, lock, lockDbm, false, false, false);
+            this(unlock, unlockDbm, lock, lockDbm, false, false);
         }
 
         Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm, boolean pocketUnlock) {
-            this(unlock, unlockDbm, lock, lockDbm, pocketUnlock, false, false);
+            this(unlock, unlockDbm, lock, lockDbm, pocketUnlock, false);
         }
 
         Choice choice(String id, String name, List<Period> periods, ControlDirection direction) {
             boolean unlocking = direction == ControlDirection.UNLOCK;
             return new Choice(name, dbm(direction), periods, id.isEmpty(), id,
-                    unlocking && pocketUnlock, unlocking && officialWake, preferNotification);
+                    unlocking && pocketUnlock, preferNotification);
         }
 
-        boolean hasUnlockOptions() { return pocketUnlock || officialWake; }
-
-        Actions withoutUnlockOptions() { return new Actions(unlock, unlockDbm, lock, lockDbm, false, false, preferNotification); }
+        Actions withoutPocketUnlock() { return new Actions(unlock, unlockDbm, lock, lockDbm, false, preferNotification); }
 
         Actions {
             unlockDbm = clamp(unlockDbm);
@@ -137,9 +134,9 @@ final class GalaxyUnlockProfiles {
     }
 
     record Choice(String name, int dbm, List<Period> periods, boolean fallback, String planId,
-                  boolean pocketUnlock, boolean officialWake, boolean preferNotification) {
+                  boolean pocketUnlock, boolean preferNotification) {
         Choice(String name, int dbm, List<Period> periods, boolean fallback) {
-            this(name, dbm, periods, fallback, fallback ? "" : null, false, false, false);
+            this(name, dbm, periods, fallback, fallback ? "" : null, false, false);
         }
 
         Choice(String name, int dbm, List<Period> periods) { this(name, dbm, periods, false); }
@@ -161,36 +158,31 @@ final class GalaxyUnlockProfiles {
     }
 
     GalaxyUnlockProfiles(SharedPreferences prefs, int legacyPocketMode) {
-        this(prefs, legacyPocketMode, false, false);
+        this(prefs, legacyPocketMode, false);
     }
 
-    GalaxyUnlockProfiles(SharedPreferences prefs, int legacyPocketMode, boolean legacyWake, boolean legacyNotification) {
+    GalaxyUnlockProfiles(SharedPreferences prefs, int legacyPocketMode, boolean legacyNotification) {
         this.prefs = prefs;
         boolean migratePocket = !prefs.contains(FALLBACK_POCKET);
-        boolean migrateWake = !prefs.contains(FALLBACK_WAKE);
         boolean migrateNotification = !prefs.contains(FALLBACK_NOTIFICATION);
         // The former brand preference used 2 to opt in to unlock and 1 for diagnostics.
         boolean pocket = migratePocket && legacyPocketMode == 2;
-        boolean wake = migrateWake && legacyWake;
         boolean notification = migrateNotification && legacyNotification;
         defaults = restoredActions(prefs.getBoolean(FALLBACK_ENABLED, true), prefs.getInt(FALLBACK, DEFAULT_DBM),
                 prefs.getBoolean(LOCK_FALLBACK_ENABLED, true), prefs.getInt(LOCK_FALLBACK, DEFAULT_LOCK_DBM),
-                prefs.getBoolean(FALLBACK_POCKET, pocket), prefs.getBoolean(FALLBACK_WAKE, wake),
-                prefs.getBoolean(FALLBACK_NOTIFICATION, notification));
-        SharedPreferences.Editor migration = migratePocket || migrateWake || migrateNotification
+                prefs.getBoolean(FALLBACK_POCKET, pocket), prefs.getBoolean(FALLBACK_NOTIFICATION, notification));
+        SharedPreferences.Editor migration = migratePocket || migrateNotification
                 ? prefs.edit().putBoolean(FALLBACK_POCKET, defaults.pocketUnlock())
-                        .putBoolean(FALLBACK_WAKE, defaults.officialWake())
                         .putBoolean(FALLBACK_NOTIFICATION, defaults.preferNotification()) : null;
         try {
             JSONArray saved = new JSONArray(prefs.getString(PROFILES, "[]"));
             boolean changed = false;
             for (int index = 0; index < saved.length(); index++) {
                 JSONObject entry = saved.optJSONObject(index);
-                Profile profile = entry == null ? null : decode(entry, pocket, wake, notification);
+                Profile profile = entry == null ? null : decode(entry, pocket, notification);
                 if (profile == null) continue;
                 profiles.put(profile.id(), profile);
                 changed |= migrateOptIn(entry, POCKET, pocket);
-                changed |= migrateOptIn(entry, WAKE, wake);
                 changed |= migrateOptIn(entry, NOTIFICATION, notification);
             }
             if (migration != null && changed) migration.putString(PROFILES, saved.toString());
@@ -198,6 +190,14 @@ final class GalaxyUnlockProfiles {
             // Missing or unreadable settings fall back to the standard sensitivity.
         }
         if (migration != null) migration.apply();
+    }
+
+    static boolean sharedOfficialWake(SharedPreferences settings, SharedPreferences plans, String key, String legacyKey) {
+        if (settings.contains(key)) return settings.getBoolean(key, false);
+        // 0.5.45 stored this in the default plan. Older versions used the previous brand-wide key.
+        boolean initial = plans.getBoolean(LEGACY_DEFAULT_WAKE, settings.getBoolean(legacyKey, false));
+        settings.edit().putBoolean(key, initial).apply();
+        return initial;
     }
 
     private static boolean migrateOptIn(JSONObject entry, String key, boolean legacyEnabled) throws JSONException {
@@ -241,7 +241,7 @@ final class GalaxyUnlockProfiles {
         selectionRevision++;
         prefs.edit().putBoolean(FALLBACK_ENABLED, settings.unlock()).putInt(FALLBACK, settings.unlockDbm())
                 .putBoolean(LOCK_FALLBACK_ENABLED, settings.lock()).putInt(LOCK_FALLBACK, settings.lockDbm())
-                .putBoolean(FALLBACK_POCKET, settings.pocketUnlock()).putBoolean(FALLBACK_WAKE, settings.officialWake())
+                .putBoolean(FALLBACK_POCKET, settings.pocketUnlock())
                 .putBoolean(FALLBACK_NOTIFICATION, settings.preferNotification()).apply();
     }
 
@@ -259,20 +259,19 @@ final class GalaxyUnlockProfiles {
         save(profile.withEnabled(enabled));
     }
 
-    void clearUnlockOptions() {
-        boolean changed = defaults.hasUnlockOptions();
-        if (changed) defaults = defaults.withoutUnlockOptions();
+    void clearPocketUnlock() {
+        boolean changed = defaults.pocketUnlock();
+        if (changed) defaults = defaults.withoutPocketUnlock();
         for (var entry : profiles.entrySet()) {
             Profile profile = entry.getValue();
-            if (!profile.actions().hasUnlockOptions()) continue;
-            entry.setValue(new Profile(profile.id(), profile.name(), profile.point(), profile.actions().withoutUnlockOptions(),
+            if (!profile.actions().pocketUnlock()) continue;
+            entry.setValue(new Profile(profile.id(), profile.name(), profile.point(), profile.actions().withoutPocketUnlock(),
                     profile.periods(), profile.nearbyAddress(), profile.enabled()));
             changed = true;
         }
         if (!changed) return;
         selectionRevision++;
-        prefs.edit().putBoolean(FALLBACK_POCKET, false).putBoolean(FALLBACK_WAKE, false)
-                .putString(PROFILES, encodeProfiles()).apply();
+        prefs.edit().putBoolean(FALLBACK_POCKET, false).putString(PROFILES, encodeProfiles()).apply();
     }
 
     void remove(String id) {
@@ -335,7 +334,7 @@ final class GalaxyUnlockProfiles {
         if (plannedUnlock != null) dbm = Math.min(dbm, maxLockDbm(plannedUnlock.dbm()));
         if (activeUnlock != null) dbm = Math.min(dbm, maxLockDbm(activeUnlock.dbm()));
         return dbm == lock.dbm() ? lock : new Choice(lock.name(), dbm, lock.periods(), lock.fallback(),
-                lock.planId(), lock.pocketUnlock(), lock.officialWake(), lock.preferNotification());
+                lock.planId(), lock.pocketUnlock(), lock.preferNotification());
     }
 
     private Choice chooseFor(ControlDirection direction, Point location, LocalDateTime time) {
@@ -366,10 +365,10 @@ final class GalaxyUnlockProfiles {
     static int clamp(int dbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, dbm)); }
 
     private static Actions restoredActions(boolean unlock, int unlockDbm, boolean lock, int lockDbm, boolean pocket,
-                                           boolean wake, boolean notification) {
-        Actions actions = new Actions(unlock, unlockDbm, lock, lockDbm, pocket, wake, notification);
+                                           boolean notification) {
+        Actions actions = new Actions(unlock, unlockDbm, lock, lockDbm, pocket, notification);
         return actions.distancesValid() ? actions : new Actions(true, actions.unlockDbm(),
-                true, maxLockDbm(actions.unlockDbm()), pocket, wake, notification);
+                true, maxLockDbm(actions.unlockDbm()), pocket, notification);
     }
 
     private static void validateDistances(Actions actions) {
@@ -402,15 +401,15 @@ final class GalaxyUnlockProfiles {
                 .put("accuracy", profile.point().accuracy()).put("dbm", profile.actions().unlockDbm()).put("periods", periods)
                 .put("unlock", profile.actions().unlock()).put("lock", profile.actions().lock())
                 .put("lockDbm", profile.actions().lockDbm()).put(POCKET, profile.actions().pocketUnlock())
-                .put(WAKE, profile.actions().officialWake()).put(NOTIFICATION, profile.actions().preferNotification())
+                .put(NOTIFICATION, profile.actions().preferNotification())
                 .put("nearbyAddress", profile.nearbyAddress()).put("enabled", profile.enabled());
     }
 
     static Profile decode(JSONObject entry) {
-        return decode(entry, false, false, false);
+        return decode(entry, false, false);
     }
 
-    private static Profile decode(JSONObject entry, boolean pocket, boolean wake, boolean notification) {
+    private static Profile decode(JSONObject entry, boolean pocket, boolean notification) {
         String id = entry.optString("id");
         String name = entry.optString("name").trim();
         Point point = new Point(entry.optDouble("lat"), entry.optDouble("lon"), entry.optDouble("accuracy"));
@@ -428,7 +427,7 @@ final class GalaxyUnlockProfiles {
         }
         Actions actions = restoredActions(entry.optBoolean("unlock", true), entry.optInt("dbm", DEFAULT_DBM),
                 entry.optBoolean("lock", false), entry.optInt("lockDbm", DEFAULT_LOCK_DBM),
-                entry.optBoolean(POCKET, pocket), entry.optBoolean(WAKE, wake), entry.optBoolean(NOTIFICATION, notification));
+                entry.optBoolean(POCKET, pocket), entry.optBoolean(NOTIFICATION, notification));
         return new Profile(id, name, point, actions, periods,
                 entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true));
     }

@@ -25,6 +25,70 @@ public class LateConnectionApproachTest {
         assertLateUnlockOnce(engine, PLAN);
     }
 
+    @Test public void verifiedHandoffCanFinishNearDwellAfterTheBroadcastDeadline() {
+        var engine = new CarProximityEngine();
+        scanApproach(engine, engine, PLAN);
+        engine.resetDistanceEvidence();
+        // Last confirmed far at 9s. The first verified sample is still fresh at 20.5s.
+        connect(engine, PLAN, BOUND, 20_500);
+        var proposal = engine.nextProposal(22_500);
+        assertNotNull(proposal);
+        assertTrue(proposal.lateConnection());
+        assertEquals(21_500, proposal.at());
+    }
+
+    @Test public void connectionAfterTheBroadcastDeadlineDoesNotGetAnExtension() {
+        var engine = new CarProximityEngine();
+        scanApproach(engine, engine, PLAN);
+        engine.resetDistanceEvidence();
+        connect(engine, PLAN, BOUND, 21_500);
+        assertNull(engine.nextProposal(23_500));
+        assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 23_500, false, true)
+                .contains("连接前的靠近记录已过期"));
+    }
+
+    @Test public void interruptedConnectionCannotReuseTheVerifiedHandoff() {
+        var engine = new CarProximityEngine();
+        scanApproach(engine, engine, PLAN);
+        engine.resetDistanceEvidence();
+        recordConnected(engine, PLAN, BOUND, 20_500, -66);
+        engine.changeSampleSource();
+        connect(engine, PLAN, BOUND, 21_000);
+        assertNull(engine.nextProposal(23_000));
+        assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 23_000, false, true)
+                .contains("连接态测距中断"));
+    }
+
+    @Test public void slowNearConfirmationEndsEvenWhileTheConnectionRemainsFresh() {
+        var engine = new CarProximityEngine();
+        scanApproach(engine, engine, PLAN);
+        engine.resetDistanceEvidence();
+        for (long at = 20_500; at <= 23_500; at += 500) recordConnected(engine, PLAN, BOUND, at, -80);
+        connect(engine, PLAN, BOUND, 24_000);
+        assertNull(engine.nextProposal(26_000));
+        assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 26_000, false, true)
+                .contains("连接后确认近场超时"));
+    }
+
+    @Test public void lockReadbackTimeoutRemainsVisibleAfterTheProposalExpires() {
+        var engine = new CarProximityEngine();
+        scanApproach(engine, new CarProximityEngine(), PLAN);
+        connect(engine, PLAN, BOUND, 14_000);
+        var proposal = engine.nextProposal(16_000);
+        assertNotNull(proposal);
+        engine.observeProposal(proposal, 16_000);
+        engine.setWaitingReason("等待官方卡片返回新鲜车况");
+        engine.markWaitingForLockReadback();
+        for (long at = 16_500; at <= 29_000; at += 500) recordConnected(engine, PLAN, BOUND, at, -66);
+        var next = engine.nextProposal(29_000);
+        assertNull(next);
+        engine.observeProposal(next, 29_000);
+        assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 29_000, false, true)
+                .contains("等待官方锁态回传超时"));
+        engine.resetRanging(30_000);
+        assertEquals("", engine.unlockEndReason());
+    }
+
     @Test public void aStrongFirstConnectedReadingDoesNotCreateAnApproach() {
         var engine = new CarProximityEngine();
         for (long at = 0; at <= 10_000; at += 500) recordBroadcast(engine, engine, PLAN, -97, at);
@@ -32,7 +96,7 @@ public class LateConnectionApproachTest {
         connect(engine, PLAN, BOUND, 14_000);
         assertNull(engine.nextProposal(16_000));
         assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 16_000, false, true)
-                .contains("等待下一次靠近"));
+                .contains("连接前的靠近样本不足"));
     }
 
     @Test public void ignoresExpiredApproachesDifferentAddressesAndNewPlans() {
@@ -49,7 +113,7 @@ public class LateConnectionApproachTest {
         engine = new CarProximityEngine();
         scanApproach(engine, new CarProximityEngine(), PLAN);
         var newPlan = new GalaxyUnlockProfiles.Choice("其他地点", -75, List.of(), false, "other",
-                false, false, false);
+                false, false);
         connect(engine, newPlan, BOUND, 14_000);
         assertNull(engine.nextProposal(16_000));
     }
@@ -73,7 +137,7 @@ public class LateConnectionApproachTest {
         assertFalse(engine.blocksUnlockProposal(proposal));
         assertEquals(98_000 + proposal.at(), proposal.minimumLockObservedAt(114_000, 16_000));
         assertTrue(engine.isProposalValid(ControlDirection.UNLOCK, -1, 16_000, proposal, LocalDateTime.now()));
-        engine.observeProposal(proposal);
+        engine.observeProposal(proposal, 16_000);
         assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 16_000, false, true).contains("正在核对锁态"));
         engine.consumeProposal(proposal);
         connect(engine, choice, BOUND, 16_500);
@@ -100,9 +164,14 @@ public class LateConnectionApproachTest {
 
     private static void connect(CarProximityEngine engine, GalaxyUnlockProfiles.Choice choice, String address, long start) {
         for (long at = start; at <= start + 2_000; at += 500) {
-            var sample = new CarTransport.Sample(address, -66, at, at, "connection");
-            assertTrue(engine.recordSample(sample, false, true, true, () -> choice));
-            engine.offerLateConnectionUnlock(sample, choice);
+            recordConnected(engine, choice, address, at, -66);
         }
+    }
+
+    private static void recordConnected(CarProximityEngine engine, GalaxyUnlockProfiles.Choice choice,
+                                        String address, long at, int rssi) {
+        var sample = new CarTransport.Sample(address, rssi, at, at, "connection");
+        assertTrue(engine.recordSample(sample, false, true, true, () -> choice));
+        engine.offerLateConnectionUnlock(sample, choice);
     }
 }

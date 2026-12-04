@@ -38,6 +38,8 @@ final class CarProximityEngine {
     private enum UnlockPath { NONE, OFFICIAL_WAKE, REGULAR_UNLOCK, POCKET_UNLOCK }
 
     private String waitingReason = "";
+    private boolean waitingForLockReadback;
+    private String unlockEndReason = "";
     private GattState boundLink = GattState.UNKNOWN;
     private UnlockPath unlockPath = UnlockPath.NONE;
     private boolean unlockPathReachedNear;
@@ -72,6 +74,7 @@ final class CarProximityEngine {
         revision = nextRevision;
         acceptAfterElapsedMs = nowElapsedMs;
         lateConnection.clear();
+        unlockEndReason = "";
         addressChangeFar = null;
         cancelPocketDeparture();
         resetDistanceEvidence();
@@ -82,6 +85,7 @@ final class CarProximityEngine {
         if (unlockSelectionRevision == nextRevision) return;
         unlockSelectionRevision = nextRevision;
         lateConnection.clear();
+        unlockEndReason = "";
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         upcoming = null;
         addressChangeFar = null;
@@ -93,6 +97,7 @@ final class CarProximityEngine {
     long unlockSelectionRevision() { return unlockSelectionRevision; }
 
     void resetDistanceEvidence() {
+        lateConnection.interruptConnection();
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         lastSampleAtMs = -1;
@@ -102,6 +107,7 @@ final class CarProximityEngine {
 
     void resetRanging(long nowElapsedMs) {
         lateConnection.clear();
+        unlockEndReason = "";
         acceptAfterElapsedMs = nowElapsedMs;
         resetDistanceEvidence();
         upcoming = null;
@@ -132,6 +138,7 @@ final class CarProximityEngine {
     }
 
     void changeSampleSource() {
+        lateConnection.interruptConnection();
         lockPolicy.changeSampleSource();
         unlockPolicy.changeSampleSource();
         departureFarRun = false;
@@ -164,6 +171,7 @@ final class CarProximityEngine {
 
     void markUnlocked() {
         lateConnection.clear();
+        unlockEndReason = "";
         unlockPolicy.markUnlocked();
         unlockPath = UnlockPath.REGULAR_UNLOCK;
         unlockPathReachedNear = true;
@@ -338,6 +346,7 @@ final class CarProximityEngine {
             departureFarRun = false;
         }
         if (unlockEnabled && unlockPolicy.visit() != prevUnlockVisit) {
+            if (unlockPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY) unlockEndReason = "";
             String reason = approachFallback ? "approach_fallback, " : "";
             recordTransition("UNLOCK:" + prevUnlockVisit, "UNLOCK:" + unlockPolicy.visit(), reason + "rssi=" + rssi);
         }
@@ -352,6 +361,7 @@ final class CarProximityEngine {
                                        GalaxyUnlockProfiles.Choice choice) {
         var policy = radio.unlockPolicy;
         boolean far = choice != null && choice.equals(policy.sensitivity()) && policy.sustainedFarAt(sample.nowElapsedMs());
+        if (far) unlockEndReason = "";
         if (far && sample.atElapsedMs() - pocketRearmAfter >= tuning.returnDwellMs()) {
             if (unlockDispatchedThisApproach()) clearUnlockPath();
             pocketSuppressed = false;
@@ -361,9 +371,10 @@ final class CarProximityEngine {
     }
 
     void offerLateConnectionUnlock(CarTransport.Sample sample, GalaxyUnlockProfiles.Choice choice) {
-        if (choice == null || pocketSuppressed || unlockDispatchedThisApproach()
-                || !unlockPolicy.stableNearFor(choice, sample.nowElapsedMs())) return;
-        if (!lateConnection.take(sample, choice, tuning)) return;
+        if (choice == null || pocketSuppressed || unlockDispatchedThisApproach()) return;
+        boolean stableNear = unlockPolicy.stableNearFor(choice, sample.nowElapsedMs());
+        if (!lateConnection.confirm(sample, choice, stableNear, tuning)) return;
+        unlockEndReason = "";
         clearPocketApproach();
         pocketBroadcastFar = null;
         lockPolicy.consume();
@@ -420,7 +431,10 @@ final class CarProximityEngine {
     void suppressPocketVisit(long now) {
         lateConnection.clear();
         var proposal = unlockPolicy.pending(now);
-        if (proposal != null && proposal.lateConnection()) unlockPolicy.consume();
+        if (proposal != null && proposal.lateConnection()) {
+            recordUnlockEnd(proposal, "其他车控操作已中断本轮补解锁");
+            unlockPolicy.consume();
+        }
         clearPocketApproach();
         cancelPocketDeparture();
         pocketBroadcastFar = null;
@@ -441,6 +455,7 @@ final class CarProximityEngine {
 
     void markPocketUnlocked(GalaxyProximityPolicy.Proposal proposal, long now, long wall, boolean awaitConfirmation) {
         lateConnection.clear();
+        unlockEndReason = "";
         if (!pocketApproach.delivered(proposal, now, awaitConfirmation)) clearPocketApproach();
         unlockPath = UnlockPath.POCKET_UNLOCK;
         pocketFarSince = -1;
@@ -565,14 +580,32 @@ final class CarProximityEngine {
 
     String waitingReason() { return waitingReason; }
 
+    String unlockEndReason() { return unlockEndReason; }
+
+    String lateHandoffEndReason() { return lateConnection.endedReason(); }
+
     void setWaitingReason(String reason) {
         this.waitingReason = reason == null ? "" : reason;
+        waitingForLockReadback = false;
+    }
+
+    void markWaitingForLockReadback() { waitingForLockReadback = true; }
+
+    void recordUnlockEnd(GalaxyProximityPolicy.Proposal proposal, String reason) {
+        if (proposal.direction() != ControlDirection.UNLOCK || reason == null || reason.isEmpty()) return;
+        unlockEndReason = reason;
     }
 
     /** Returns the cancelled waiting reason if an observed proposal was dropped or changed, else empty. */
-    String observeProposal(GalaxyProximityPolicy.Proposal next) {
+    String observeProposal(GalaxyProximityPolicy.Proposal next, long now) {
         if (observed == next) return "";
         String cancelledReason = observed != null ? waitingReason : "";
+        if (observed != null && observed.direction() == ControlDirection.UNLOCK) {
+            boolean expired = now - observed.at() > tuning.requestAgeMs();
+            String reason = expired && waitingForLockReadback ? "等待官方锁态回传超时"
+                    : expired ? "本轮解锁请求已超时" : "靠近测距或方案已变化，本轮取消";
+            recordUnlockEnd(observed, reason);
+        }
         observed = next;
         clearRefreshState();
         return cancelledReason;
@@ -635,6 +668,7 @@ final class CarProximityEngine {
 
     void reset() {
         lateConnection.clear();
+        unlockEndReason = "";
         revision = -1;
         unlockSelectionRevision = -1;
         upcoming = null;
@@ -662,5 +696,6 @@ final class CarProximityEngine {
         refreshRequested = false;
         refreshRequestedAtMs = -1;
         waitingReason = "";
+        waitingForLockReadback = false;
     }
 }

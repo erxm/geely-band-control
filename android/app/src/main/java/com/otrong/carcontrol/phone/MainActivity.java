@@ -2081,10 +2081,11 @@ public final class MainActivity extends Activity {
                         proximity.recheckMonitoring();
                         app.galaxyProximityChanged();
                     }, true, bound ? () -> chooseGalaxyProximityKey(proximity) : null,
-                    this::openNotificationAccess);
+                    this::openNotificationAccess, proximity::officialWakeEnabled, proximity::setOfficialWakeEnabled);
         } else {
             unlockProfileDialogs = new GalaxyUnlockProfileDialogs(this, dialogs, app.lynkKey.unlockProfiles(),
-                    app.lynkKey::recheckMonitoring, false, bound ? this::learnLynkVehicle : null, this::openLynkApp);
+                    app.lynkKey::recheckMonitoring, false, bound ? this::learnLynkVehicle : null, this::openLynkApp,
+                    app.lynkKey::officialWakeEnabled, app.lynkKey::setOfficialWakeEnabled);
         }
         unlockProfileDialogs.show();
     }

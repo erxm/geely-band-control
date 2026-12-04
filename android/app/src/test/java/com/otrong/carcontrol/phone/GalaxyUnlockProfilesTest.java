@@ -48,7 +48,7 @@ public final class GalaxyUnlockProfilesTest {
         var home = new GalaxyUnlockProfiles.Profile("home", "家里", AREA,
                 new GalaxyUnlockProfiles.Actions(true, -78, true, -88, true),
                 List.of(new GalaxyUnlockProfiles.Period(1, 18 * 60, 23 * 60)), "", true);
-        var fallback = new GalaxyUnlockProfiles.Choice("其他地点", -78, List.of(), true, "", true, false, false);
+        var fallback = new GalaxyUnlockProfiles.Choice("其他地点", -78, List.of(), true, "", true, false);
         var storedHome = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(home));
         var plans = List.of(work, storedHome);
 
@@ -64,12 +64,12 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals(fallback, GalaxyUnlockProfiles.choose(plans, fallback, null, evening));
     }
 
-    @Test public void selectedActionsRetainTheirOwnWakeAndDeliverySettings() throws Exception {
+    @Test public void selectedActionsRetainTheirOwnDeliverySettings() throws Exception {
         var unlock = new GalaxyUnlockProfiles.Profile("approach", "回家", AREA,
-                new GalaxyUnlockProfiles.Actions(true, -90, false, -85, false, true, true),
+                new GalaxyUnlockProfiles.Actions(true, -90, false, -85, false, true),
                 List.of(), "", true);
         var lock = new GalaxyUnlockProfiles.Profile("departure", "离家", AREA,
-                new GalaxyUnlockProfiles.Actions(false, -75, true, -82, false, true, false),
+                new GalaxyUnlockProfiles.Actions(false, -75, true, -82, false, false),
                 List.of(), "", true);
         var storedUnlock = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(unlock));
         assertEquals(unlock, storedUnlock);
@@ -77,11 +77,9 @@ public final class GalaxyUnlockProfilesTest {
         var selectedLock = GalaxyUnlockProfiles.choose(List.of(storedUnlock, lock), null, AREA, MONDAY_NOON, ControlDirection.LOCK);
         selectedLock = GalaxyUnlockProfiles.limitLockDistance(selectedLock, selectedUnlock, null);
         assertEquals("approach", selectedUnlock.planId());
-        assertTrue(selectedUnlock.officialWake());
         assertTrue(selectedUnlock.preferNotification());
         assertEquals("departure", selectedLock.planId());
         assertEquals(-95, selectedLock.dbm());
-        assertFalse(selectedLock.officialWake());
         assertFalse(selectedLock.preferNotification());
     }
 
