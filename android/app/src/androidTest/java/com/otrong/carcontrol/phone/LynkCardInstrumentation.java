@@ -43,6 +43,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private boolean requireOfficial;
     private Bundle themeSmoke;
     private boolean keyPanelSmoke;
+    private boolean pocketDetectorSmoke;
     private boolean widgetClickSmoke;
     private boolean wakeSmoke;
     private boolean wakeCallbacks;
@@ -51,6 +52,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
         keyPanelSmoke = arguments != null && "true".equals(arguments.getString("keyPanel"));
+        pocketDetectorSmoke = arguments != null && "true".equals(arguments.getString("pocketDetector"));
         widgetClickSmoke = arguments != null && "true".equals(arguments.getString("widgetClick"));
         wakeSmoke = arguments != null && "true".equals(arguments.getString("keyWake"));
         wakeCallbacks = arguments != null && "true".equals(arguments.getString("wakeCallbacks"));
@@ -60,11 +62,12 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
-        if (keyPanelSmoke || widgetClickSmoke || wakeSmoke || themeSmoke != null) {
+        if (keyPanelSmoke || pocketDetectorSmoke || widgetClickSmoke || wakeSmoke || themeSmoke != null) {
             try {
                 String output;
                 if (wakeSmoke) output = KeyPanelSmoke.exerciseWake(this);
                 else if (keyPanelSmoke) output = KeyPanelSmoke.exercise(this);
+                else if (pocketDetectorSmoke) output = KeyPanelSmoke.exercisePocketDetector(this);
                 else if (widgetClickSmoke) output = NativeWidgetSmoke.exercise(this);
                 else output = OnlineThemeSmoke.exercise(getTargetContext(), themeSmoke.getString("theme"),
                         Integer.parseInt(themeSmoke.getString("count", "2")));

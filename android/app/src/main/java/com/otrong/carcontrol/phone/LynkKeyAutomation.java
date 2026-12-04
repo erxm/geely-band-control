@@ -17,6 +17,7 @@ final class LynkKeyAutomation {
     private static final String UNLOCK = "lynkKeyAutoUnlock";
     private static final String LOCK = "lynkKeyAutoLock";
     private static final String WAKE = "lynkReviewedKeyAllowWake";
+    private static final String POCKET_UNLOCK = "lynkKeyPocketUnlock";
     // Reuse the 0.5.29 top-card review so an upgrade does not require another widget binding.
     private static final String WIDGET_ID = "lynkKeyWidgetId";
     private static final String WIDGET_SIGNATURE = "lynkKeyWidgetSignature";
@@ -71,6 +72,16 @@ final class LynkKeyAutomation {
     boolean unlock() { return prefs.getBoolean(UNLOCK, false); }
     boolean lock() { return prefs.getBoolean(LOCK, false); }
     boolean allowsOfficialWake() { return unlock() && prefs.getBoolean(WAKE, false); }
+
+    PocketUnlockMode pocketUnlockMode() {
+        return PocketUnlockMode.fromPreference(prefs.getInt(POCKET_UNLOCK, 0));
+    }
+
+    void setPocketUnlockMode(PocketUnlockMode mode) {
+        if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || pocketUnlockMode() == mode) return;
+        prefs.edit().putInt(POCKET_UNLOCK, mode.value).apply();
+        recheckMonitoring();
+    }
 
     void setAllowsOfficialWake(boolean allowed) {
         if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || prefs.getBoolean(WAKE, false) == allowed) return;
@@ -214,7 +225,7 @@ final class LynkKeyAutomation {
 
     void revokeWidget() {
         link.clear();
-        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).apply();
+        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(POCKET_UNLOCK).apply();
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
 
@@ -230,7 +241,7 @@ final class LynkKeyAutomation {
         var editor = prefs.edit().putString(ADDRESS, peer.address()).putString(REVIEWED_NAME, peer.name())
                 .putString(REVIEWED_HISTORY, history.encode()).remove(CONFIRMED_ADDRESSES)
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
-        if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).remove(WAKE);
+        if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).remove(WAKE).remove(POCKET_UNLOCK);
         editor.apply();
         link.clear();
         status = "已核对本车和顶部小组件";

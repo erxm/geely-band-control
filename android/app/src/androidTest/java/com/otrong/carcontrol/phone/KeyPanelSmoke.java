@@ -12,6 +12,7 @@ import android.graphics.Canvas;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -97,6 +98,34 @@ final class KeyPanelSmoke {
         }
     }
 
+    /** Run with the emulator proximity value set below 3 cm and the screen asleep. */
+    static String exercisePocketDetector(Instrumentation runner) throws Exception {
+        var context = runner.getTargetContext();
+        var power = context.getSystemService(PowerManager.class);
+        require(power != null && !power.isInteractive(), "emulator screen must be asleep");
+        require(PocketDetector.supported(context), "emulator has no proximity sensor");
+        var changed = new AtomicInteger();
+        var detector = new PocketDetector(context, new Handler(Looper.getMainLooper()), changed::incrementAndGet);
+        long start = SystemClock.elapsedRealtime();
+        try {
+            runner.runOnMainSync(() -> detector.observe(true, start, start, false));
+            long deadline = start + 3_000;
+            while (changed.get() == 0 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(30);
+            require(changed.get() > 0, "missing Android proximity callback");
+            FutureTask<Long> covered = new FutureTask<>(detector::coveredSince);
+            runner.runOnMainSync(covered);
+            require(covered.get() >= start, "Android sensor did not report covered");
+
+            runner.runOnMainSync(() -> detector.update(true, start + 60_001));
+            FutureTask<Long> released = new FutureTask<>(detector::coveredSince);
+            runner.runOnMainSync(released);
+            require(released.get() < 0, "idle sensor listener still provides evidence");
+            return "PASS screen-off proximity callback and idle listener release.";
+        } finally {
+            runner.runOnMainSync(detector::reset);
+        }
+    }
+
     /** Uses the installed app for service resolution and a local callback fixture for deterministic lifecycle checks. */
     static void checkWakeCallbacks(Context target) {
         class BindingFixture extends ContextWrapper {
@@ -155,6 +184,7 @@ final class KeyPanelSmoke {
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
         require(find(panel, identity) != null && find(panel, "钥匙设置") != null && find(panel, "自动车锁方案") != null, "key details");
+        checkPocketSetting(panel, context, "Lynk");
         Switch optionalWake = find(panel, "允许唤醒官方钥匙", Switch.class);
         require(optionalWake != null && !optionalWake.isChecked(), "optional wake default");
         require(find(panel, "收起蓝牙钥匙信息").performClick(), "collapse");
@@ -186,6 +216,15 @@ final class KeyPanelSmoke {
         panel = show(activity, galaxy, radio);
         require(find(panel, "广播信号 · -88 dBm · 远场") != null && find(panel, "钥匙设置") != null
                 && find(panel, "离开自动上锁") != null && find(panel, "允许唤醒官方钥匙") != null, "Galaxy regression");
+        checkPocketSetting(panel, context, "Galaxy");
+    }
+
+    private static void checkPocketSetting(View panel, Context context, String brand) {
+        var title = find(panel, "口袋靠近解锁（实验）");
+        require(title != null && title.getParent() instanceof View, brand + " pocket setting");
+        var details = (View) title.getParent();
+        String initial = PocketDetector.supported(context) ? "关闭" : "此设备无接近传感器";
+        require(find(details, initial) != null, brand + " pocket defaults");
     }
 
     private static LinearLayout show(MainActivity activity, GalaxyProximity galaxy, MainActivity.KeyCardContent content) {
