@@ -317,7 +317,7 @@ final class CarProximityEngine {
         boolean approachFallback = false;
         if (unlockEnabled) {
             boolean trackApproach = allowApproachFallback && !unlockPathChosenThisApproach()
-                    && prevUnlockVisit == GalaxyProximityPolicy.Visit.WAITING;
+                    && unlockPolicy.canTrackApproach();
             if (upcoming == null || rssi <= tuning.farDbm() || trackApproach) {
                 selectUnlockProfile(profileChooser);
             }

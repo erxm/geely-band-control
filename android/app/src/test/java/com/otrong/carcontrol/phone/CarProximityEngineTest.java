@@ -351,6 +351,53 @@ public final class CarProximityEngineTest {
         assertNull(engine.nextProposal(9_000));
     }
 
+    @Test public void connectedReturnAfterDepartureCanReuseTheApproachFallback() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = leftWithCarAlreadyLocked(profile, false);
+
+        approachSamples(engine, profile, 10_000, true, -92, -92, -92, -78, -68, -68, -68, -68);
+        var proposal = engine.nextProposal(17_000);
+
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertNotNull(proposal);
+        assertEquals(ControlDirection.UNLOCK, proposal.direction());
+        assertTrue(proposal.approachFallback());
+    }
+
+    @Test public void returningSignalJumpOrBroadcastCannotOfferTheConnectedFallback() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var jumped = leftWithCarAlreadyLocked(profile, false);
+        approachSamples(jumped, profile, 10_000, true, -92, -92, -92, -68, -68, -68, -68);
+        assertNull(jumped.nextProposal(16_000));
+
+        var broadcast = leftWithCarAlreadyLocked(profile, false);
+        approachSamples(broadcast, profile, 10_000, false, -92, -92, -92, -78, -68, -68, -68, -68);
+        assertNull(broadcast.nextProposal(17_000));
+    }
+
+    @Test public void quickReturnCannotUnlockTwiceInAnAlreadyDispatchedApproach() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = leftWithCarAlreadyLocked(profile, true);
+
+        approachSamples(engine, profile, 10_000, true, -92, -92, -92, -78, -68, -68, -68, -68);
+        assertTrue(engine.unlockDispatchedThisApproach());
+        assertNull(engine.nextProposal(17_000));
+    }
+
+    private static CarProximityEngine leftWithCarAlreadyLocked(GalaxyUnlockProfiles.Choice profile, boolean previouslyUnlocked) {
+        var engine = new CarProximityEngine();
+        approachSamples(engine, profile, true, -68, -68, -68);
+        if (previouslyUnlocked) engine.markUnlocked();
+        approachSamples(engine, profile, 4_000, true, -92, -92, -92, -92, -92, -92);
+        assertEquals(GalaxyProximityPolicy.Visit.LEFT, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        var lock = engine.nextProposal(9_000);
+        assertNotNull(lock);
+        assertEquals(ControlDirection.LOCK, lock.direction());
+        engine.consumeProposal(lock);
+        engine.suppressPocketVisit(9_000);
+        return engine;
+    }
+
     @Test public void firstNearReadingOrInstantSignalJumpCannotOfferFallback() {
         var profile = GalaxyUnlockProfiles.fallback(-85);
         var nextToCar = new CarProximityEngine();
@@ -397,8 +444,13 @@ public final class CarProximityEngineTest {
 
     private static void approachSamples(CarProximityEngine engine, GalaxyUnlockProfiles.Choice profile,
                                         boolean connection, int... readings) {
+        approachSamples(engine, profile, 1_000, connection, readings);
+    }
+
+    private static void approachSamples(CarProximityEngine engine, GalaxyUnlockProfiles.Choice profile,
+                                        long firstAt, boolean connection, int... readings) {
         String source = connection ? "connection" : "ble_scan";
-        long at = 1_000;
+        long at = firstAt;
         for (int rssi : readings) {
             assertTrue(engine.recordSample(new CarTransport.Sample("bound", rssi, at, at, source),
                     true, true, connection, () -> profile));

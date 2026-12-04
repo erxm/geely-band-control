@@ -91,6 +91,8 @@ final class GalaxyProximityPolicy {
 
     Visit visit() { return visit; }
 
+    boolean canTrackApproach() { return visit == Visit.WAITING || visit == Visit.LEFT; }
+
     boolean unlockedThisVisit() { return unlockedThisVisit; }
 
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
@@ -148,7 +150,9 @@ final class GalaxyProximityPolicy {
                  boolean allowApproachFallback) {
         if (at <= lastSampleAt || at > now || now - at > tuning.sampleAgeMs() || rssi <= -127 || rssi >= 0) return;
         if (lastSampleAt >= 0 && at - lastSampleAt > tuning.sampleAgeMs()) resetEvidence();
-        boolean trackApproach = allowApproachFallback && visit == Visit.WAITING;
+        // An owner can return after a confirmed departure while the standard far rearm is still pending.
+        boolean trackApproach = allowApproachFallback && canTrackApproach()
+                && (visit == Visit.WAITING || sensitivity.equals(nextSensitivity));
         if (trackApproach && !sensitivity.equals(nextSensitivity)) {
             clearSampleWindow();
             sensitivity = nextSensitivity;
