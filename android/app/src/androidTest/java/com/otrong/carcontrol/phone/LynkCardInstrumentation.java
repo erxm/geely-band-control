@@ -13,6 +13,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -21,7 +23,12 @@ import android.widget.LinearLayout;
 import android.widget.RemoteViews;
 import android.widget.TextView;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 
@@ -89,6 +96,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         Context test = getContext();
         Resources resources = test.getResources();
         String owner = test.getPackageName();
+        checkReconnectFilters();
         scan(fixture(test, resources, owner), resources, owner, "fixture");
 
         PackageInfo pkg;
@@ -112,9 +120,129 @@ public final class LynkCardInstrumentation extends Instrumentation {
         scan(real, resources, BRAND.packageName, pkg.getLongVersionCode() + ":test");
         officialSelectors(real, resources, pkg.getLongVersionCode() + ":test");
         officialQuickControlLockIcons(real, resources, pkg.getLongVersionCode() + ":test");
+        checkObservedRefresh(context, resources);
+        checkProximityConfirmation((GarageApp) context.getApplicationContext());
         if (wakeCallbacks) KeyPanelSmoke.checkWakeCallbacks(context);
         return "PASS fixture and installed official Lynk " + pkg.versionName + " resources."
+                + " PASS Bluetooth name and reviewed address scan filters."
+                + " PASS same-minute official refresh and matching automatic lock confirmation."
                 + (wakeCallbacks ? " PASS wake callback and cleanup fixtures." : "");
+    }
+
+    private static void checkReconnectFilters() {
+        String reviewed = "02:00:00:00:10:01";
+        var addressOnly = BleCarTransport.scanFilters(reviewed, "");
+        expect(addressOnly.size() == 1 && reviewed.equals(addressOnly.get(0).getDeviceAddress()),
+                "ordinary ranging uses one reviewed address");
+        for (String name : List.of("GeelyAuto", "Lynk&CoVehicle007")) {
+            var recovery = BleCarTransport.scanFilters(reviewed, name);
+            expect(recovery.size() == 2 && reviewed.equals(recovery.get(0).getDeviceAddress()),
+                    "recovery keeps the reviewed address as an independent filter");
+            expect(name.equals(recovery.get(1).getDeviceName()) && recovery.get(1).getDeviceAddress() == null,
+                    "name discovery accepts new addresses");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void checkObservedRefresh(Context context, Resources resources) throws Exception {
+        var widgets = new LynkWidgets(context, context.getSharedPreferences("lynk_refresh_fixture", Context.MODE_PRIVATE),
+                new Handler(Looper.getMainLooper()), id -> {}, BRAND);
+        var view = widgets.new HostedView(context);
+        var card = new GalaxyWidgets.Card(view.getAppWidgetId(), view, new ArrayList<>());
+        var cards = GalaxyWidgets.class.getDeclaredField("cards");
+        cards.setAccessible(true);
+        ((Map<Integer, GalaxyWidgets.Card>) cards.get(widgets)).put(card.id, card);
+        String oldTime = LocalDateTime.now().minusMinutes(2)
+                .format(DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT));
+        view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
+        expect(!widgets.showingPrimaryRefresh(), "initial loading without a prior reading");
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        long reading = widgets.read().updatedAt();
+        expect(reading > 0 && widgets.freshLockObservedAt(card, System.currentTimeMillis()) == 0, "stale fixture");
+
+        view.updateAppWidget(refreshFrame(resources, oldTime, true, true));
+        expect(!widgets.showingPrimaryRefresh(), "login loading cannot start vehicle refresh");
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(widgets.freshLockObservedAt(card, System.currentTimeMillis()) == 0, "same minute without refresh");
+
+        view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
+        expect(widgets.showingPrimaryRefresh(), "watch real official loading");
+        var result = new ArrayList<String>();
+        widgets.refresh((state, note) -> result.add(state));
+        expect(result.isEmpty(), "join ongoing official refresh");
+        view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
+        expect(result.equals(List.of("refreshed")) && widgets.read().updatedAt() == reading
+                && widgets.freshLockObservedAt(card, System.currentTimeMillis()) > 0, "same-minute official response");
+    }
+
+    private static RemoteViews refreshFrame(Resources resources, String reading, boolean loading, boolean authLoading) {
+        String owner = BRAND.packageName;
+        var frame = new RemoteViews(owner, id(resources, owner, BRAND.normalLayout, "layout"));
+        frame.setViewVisibility(id(resources, owner, "rl_widget_state", "id"), View.GONE);
+        frame.setViewVisibility(id(resources, owner, "rl_widget_cal_state", "id"), View.VISIBLE);
+        frame.setViewVisibility(id(resources, owner, "fr_sx", "id"), loading ? View.VISIBLE : View.GONE);
+        frame.setViewVisibility(id(resources, owner, "ll_loading_auth", "id"), authLoading ? View.VISIBLE : View.GONE);
+        frame.setTextViewText(id(resources, owner, BRAND.mileageValue, "id"), "245");
+        frame.setTextViewText(id(resources, owner, BRAND.mileageUnit, "id"), "km");
+        frame.setTextViewText(id(resources, owner, BRAND.time, "id"), reading);
+        return frame;
+    }
+
+    private static void checkProximityConfirmation(GarageApp app) throws Exception {
+        var accept = new View(app);
+        int[] clicks = {0};
+        accept.setOnClickListener(v -> clicks[0]++);
+        var cancel = new View(app);
+        class Fixture extends GalaxyWidgets {
+            final Card card = new Card(91, new HostedView(app), new ArrayList<>());
+            WidgetTree.OfficialConfirmation prompt;
+            long revision = 2;
+            Fixture() {
+                super(app, app.getSharedPreferences("lynk_confirmation_fixture", Context.MODE_PRIVATE),
+                        new Handler(Looper.getMainLooper()), id -> {}, BRAND);
+            }
+            @Override Card primary() { return card; }
+            @Override boolean hasValidReading(int cardId) { return cardId == card.id; }
+            @Override boolean hasOfficialConfirmation(int cardId) { return cardId == card.id && prompt != null; }
+            @Override WidgetTree.OfficialConfirmation officialConfirmation(Card selected) {
+                return selected == card ? prompt : null;
+            }
+            @Override long revision(Card selected) { return selected == card ? revision : -1; }
+        }
+        var widget = new Fixture();
+        var armed = GarageApp.class.getDeclaredField("armedCardId");
+        armed.setAccessible(true);
+        int previousId = armed.getInt(app);
+        var previousWidgets = app.widgets;
+        var previousBrand = app.brand;
+        try {
+            app.widgets = widget;
+            app.brand = BRAND;
+            armed.setInt(app, widget.card.id);
+            var confirmation = new LegacyLynkConfirmation(app);
+            var target = new BrandAdapter.Target(BRAND.brand, widget.card.id, 2, "fr_kjck", "lock",
+                    "车锁", "", null, LynkWidgetIcons.Kind.CLOSED_LOCK, 0);
+            boolean[] inRange = {true};
+            var attempt = confirmation.prepare(target, LynkConfirmation.forLockDirection(ControlDirection.UNLOCK),
+                    () -> inRange[0]);
+            widget.prompt = new WidgetTree.OfficialConfirmation(accept, cancel, "确认解锁车门？");
+            expect(!confirmation.submit(widget.card.id, -1, attempt).isEmpty(), "older revision");
+            widget.revision++;
+            widget.prompt = new WidgetTree.OfficialConfirmation(accept, cancel, "确认闭锁车辆？");
+            expect(!confirmation.submit(widget.card.id, -1, attempt).isEmpty(), "opposite direction");
+            widget.prompt = new WidgetTree.OfficialConfirmation(accept, cancel, "确认解锁车门？");
+            inRange[0] = false;
+            expect(!confirmation.submit(widget.card.id, -1, attempt).isEmpty(), "loss of proximity");
+            inRange[0] = true;
+            expect(clicks[0] == 0 && confirmation.submit(widget.card.id, -1, attempt).isEmpty(), "verified unlock");
+            expect(!confirmation.submit(widget.card.id, widget.card.id, attempt).isEmpty(), "already handled");
+            confirmation.revoke();
+            expect(!confirmation.submit(widget.card.id, -1, attempt).isEmpty() && clicks[0] == 1, "revoked request");
+        } finally {
+            app.widgets = previousWidgets;
+            app.brand = previousBrand;
+            armed.setInt(app, previousId);
+        }
     }
 
     private void scan(ViewGroup root, Resources resources, String owner, String version) {

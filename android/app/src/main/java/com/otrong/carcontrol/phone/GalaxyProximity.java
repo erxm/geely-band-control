@@ -151,7 +151,7 @@ final class GalaxyProximity {
         return peer != null && selected.address().equals(peer.address()) && !conflictsWithBoundName(peer.name());
     }
 
-    private String savedDeviceName() { return prefs.getString(DEVICE_NAME, ""); }
+    String savedDeviceName() { return prefs.getString(DEVICE_NAME, ""); }
 
     boolean conflictsWithBoundName(String name) { return name != null && GalaxyKeyPeer.namesConflict(savedDeviceName(), name); }
 
@@ -242,7 +242,7 @@ final class GalaxyProximity {
     }
 
     @SuppressLint("MissingPermission")
-    private boolean hasSystemBond(String address) {
+    boolean hasSystemBond(String address) {
         // Android 16 exposes a protected, peer-specific encryption change event for verifying the original bond.
         if (Build.VERSION.SDK_INT < 36) return false;
         BluetoothManager manager = app.getSystemService(BluetoothManager.class);

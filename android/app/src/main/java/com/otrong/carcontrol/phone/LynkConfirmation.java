@@ -30,15 +30,18 @@ enum LynkConfirmation {
     }
 
     static LynkConfirmation forMark(String ownerCategory, ControlDirection direction) {
-        if ("锁".equals(ownerCategory)) {
-            if (direction == ControlDirection.LOCK) return LOCK;
-            if (direction == ControlDirection.UNLOCK) return UNLOCK;
-        }
+        if ("锁".equals(ownerCategory)) return forLockDirection(direction);
         boolean vent = "车窗微开".equals(ownerCategory);
         if (vent || "车窗全开".equals(ownerCategory)) {
             if (direction == ControlDirection.CLOSE) return CLOSE;
             if (direction == ControlDirection.OPEN) return vent ? VENT : OPEN;
         }
+        return null;
+    }
+
+    static LynkConfirmation forLockDirection(ControlDirection direction) {
+        if (direction == ControlDirection.LOCK) return LOCK;
+        if (direction == ControlDirection.UNLOCK) return UNLOCK;
         return null;
     }
 

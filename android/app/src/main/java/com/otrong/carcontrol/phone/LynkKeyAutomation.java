@@ -114,7 +114,12 @@ final class LynkKeyAutomation {
         return BluetoothAdapter.checkBluetoothAddress(address()) && !reviewedAddresses().encode().isEmpty();
     }
     boolean verifiedAddress(String address) { return reviewedAddresses().contains(address); }
-    private String savedName() { return prefs.getString(REVIEWED_NAME, ""); }
+    String savedName() { return prefs.getString(REVIEWED_NAME, ""); }
+
+    String reviewedScanAddress(Run selected) {
+        var addresses = reviewedAddresses();
+        return addresses.contains(selected.address()) ? selected.address() : addresses.mostRecent();
+    }
 
     CarKeyConnections.Candidate candidate(CarKeyConnections snapshot) {
         return snapshot.candidate(GalaxyKeyPeer.Names.LYNK);

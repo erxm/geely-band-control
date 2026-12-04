@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class ConfirmationTest {
@@ -80,5 +81,16 @@ public final class ConfirmationTest {
         assertEquals("寻车", LynkConfirmation.FIND.functionName());
         assertEquals("发动机", LynkConfirmation.ENGINE.functionName());
         assertFalse(LynkConfirmation.FIND.matches("确认寻车"));
+    }
+
+    @Test public void lynkAutomaticLockConfirmationRequiresTheRequestedDirection() {
+        var departure = LynkConfirmation.forLockDirection(ControlDirection.LOCK);
+        var approach = LynkConfirmation.forLockDirection(ControlDirection.UNLOCK);
+        assertTrue(departure.matches("确认闭锁车辆？"));
+        assertFalse(departure.matches("确认解锁车门？"));
+        assertTrue(approach.matches("确认解锁车门？"));
+        assertFalse(approach.matches("确认闭锁车辆？"));
+        assertFalse(approach.matches("确认车锁操作？"));
+        assertNull(LynkConfirmation.forLockDirection(ControlDirection.OPEN));
     }
 }
