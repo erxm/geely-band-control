@@ -35,7 +35,7 @@ final class LynkKeyLink {
 
     static boolean matchesAdvertisement(String bound, String savedName, String address, String name) {
         return bound.equals(address) && GalaxyKeyPeer.Names.LYNK.isFullName(savedName)
-                && savedName.equalsIgnoreCase(name);
+                && (name == null || name.isEmpty() || savedName.equalsIgnoreCase(name));
     }
 
     static boolean canControl(CarKeyConnections snapshot, String address, String name, GalaxyKeyAddresses reviewed) {

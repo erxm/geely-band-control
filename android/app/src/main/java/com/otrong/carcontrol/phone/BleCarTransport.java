@@ -105,9 +105,14 @@ final class BleCarTransport implements CarTransport {
         }
     }
 
-    /** The hardware address filter also lets Android deliver results with the display off. */
-    @SuppressLint("MissingPermission")
     void startScanning(Context context, String address, int mode, BiConsumer<ScanResult, Sample> samples, IntConsumer error) {
+        startScanning(context, address, "", mode, samples, error);
+    }
+
+    /** Filtered scans let Android deliver results with the display off. */
+    @SuppressLint("MissingPermission")
+    void startScanning(Context context, String address, String reconnectName, int mode,
+                       BiConsumer<ScanResult, Sample> samples, IntConsumer error) {
         stopScanning();
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         adapter = manager == null ? null : manager.getAdapter();
@@ -124,7 +129,8 @@ final class BleCarTransport implements CarTransport {
                     error.accept(0);
                     return;
                 }
-                if (!address.equals(seen)) return;
+                if (!address.equals(seen)
+                        && !KeyReconnectDiscovery.matchesName(reconnectName, advertisedName(result))) return;
                 long at = result.getTimestampNanos() / 1_000_000;
                 samples.accept(result, new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan"));
             }
@@ -139,14 +145,23 @@ final class BleCarTransport implements CarTransport {
                 error.accept(code);
             }
         };
-        var filter = new ScanFilter.Builder().setDeviceAddress(address).build();
         var settings = new ScanSettings.Builder().setScanMode(mode).setReportDelay(0).build();
         try {
-            scanner.startScan(List.of(filter), settings, scanCallback);
+            scanner.startScan(scanFilters(address, reconnectName), settings, scanCallback);
         } catch (RuntimeException failed) {
             stopScanning();
             throw failed;
         }
+    }
+
+    static List<ScanFilter> scanFilters(String address, String reconnectName) {
+        var bound = new ScanFilter.Builder().setDeviceAddress(address).build();
+        return reconnectName.isEmpty() ? List.of(bound)
+                : List.of(bound, new ScanFilter.Builder().setDeviceName(reconnectName).build());
+    }
+
+    static String advertisedName(ScanResult result) {
+        return result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
     }
 
     boolean scanning() { return scanCallback != null; }

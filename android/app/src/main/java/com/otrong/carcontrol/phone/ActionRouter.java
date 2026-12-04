@@ -52,10 +52,10 @@ final class ActionRouter {
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
-                                    ControlDirection proximityDirection) {
+                                    ControlDirection proximityDirection, BooleanSupplier confirmationSource) {
         AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                          BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {
-            this(entry, session, action, target, expected, voiceTitle, null);
+            this(entry, session, action, target, expected, voiceTitle, null, null);
         }
     }
     private record VoiceObservation(String title, long previousReadingAt) {}
@@ -71,6 +71,7 @@ final class ActionRouter {
         final LynkKeyAutomation.Run lynkRun;
         final long manualSequence;
         boolean sharedConfirmation;
+        boolean confirmationSubmitted;
 
         PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
             this.dispatch = dispatch;
@@ -440,7 +441,8 @@ final class ActionRouter {
     private Dispatch lastLynkAutoDispatch;
 
     DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
-                                       boolean requireConfirmedLock, BooleanSupplier stillEligible) {
+                                       boolean requireConfirmedLock, BooleanSupplier stillEligible,
+                                       BooleanSupplier canConfirm) {
         if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或本车距离证据已失效");
         }
@@ -468,7 +470,7 @@ final class ActionRouter {
             return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或本车距离证据已变化" : check.reason());
         }
         var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
-                check.target(), null, null, direction));
+                check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm));
         if ("dispatched".equals(result.state())) nextLynkKeyActionAt = SystemClock.elapsedRealtime() + 2_000L;
         return result;
     }
@@ -634,8 +636,15 @@ final class ActionRouter {
             app.appendEvent("准备" + target.title(), "车辆状态「" + app.widgets.read().motion()
                     + "」 · 锁态「" + target.lockState() + "」", false);
         }
-        LegacyLynkConfirmation.Attempt attempt = app.brand == BrandConfig.LYNKCO && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
-                ? legacyLynk.prepare(target, authorized.expected(), fromVoice, authorized.session()) : null;
+        LegacyLynkConfirmation.Attempt attempt = null;
+        if (app.brand == BrandConfig.LYNKCO) {
+            BooleanSupplier confirmationReady = switch (authorized.entry()) {
+                case MI_HOME -> app::miHomeReady;
+                case LYNK_PROXIMITY -> authorized.confirmationSource();
+                default -> () -> app.hasService() && app.link.isCurrent(authorized.session());
+            };
+            attempt = legacyLynk.prepare(target, authorized.expected(), confirmationReady);
+        }
         VoiceObservation voice = fromVoice
                 ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
         ControlDirection phoneLock = switch (authorized.entry()) {
@@ -713,20 +722,30 @@ final class ActionRouter {
     private void finishControlObservation(PendingControl pending, boolean widgetUpdated, boolean timedOut) {
         Dispatch finished = pending.dispatch;
         boolean confirming = app.widgets.hasOfficialConfirmation(finished.cardId());
+        if (confirming && pending.confirmationSubmitted && !timedOut) return;
         if (confirming) confirmationCandidates(finished.cardId());
         if (!inFlight.remove(pending.function, pending)) return;
         main.removeCallbacks(pending.timeout);
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
+            if (pending.confirmationSubmitted) {
+                app.setResult("领克自动车锁 · 官方确认已提交，锁态待核对");
+                return;
+            }
             if (pending.sharedConfirmation) {
                 updateConfirmationNotice();
                 app.changed();
                 return;
             }
-            if (app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
+            if (pending.clicked && app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
                     handledConfirmation = finished.cardId();
+                    if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
+                        pending.confirmationSubmitted = true;
+                        inFlight.add(pending.function, pending, pending.exclusive);
+                        main.postDelayed(pending.timeout, CONTROL_WAIT_MS);
+                    }
                     updateConfirmationNotice();
                     String note = "已提交领克官方确认，等待车况回传";
                     if (voice == null) app.setResult(note);

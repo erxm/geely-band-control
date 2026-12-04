@@ -10,10 +10,12 @@ public final class LynkKeyRangingTest {
     private static final String ADDRESS = "02:00:00:00:10:01";
     private static final String NAME = "Lynk&CoVehicle007";
 
-    @Test public void broadcastRangingRequiresBothTheBoundAddressAndItsFullName() {
+    @Test public void broadcastRangingRequiresTheBoundAddressAndRejectsAnExplicitlyDifferentName() {
         assertTrue(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, ADDRESS, "LYNK&COVEHICLE007"));
+        assertTrue(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, ADDRESS, null));
+        assertTrue(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, ADDRESS, ""));
         assertFalse(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, "02:00:00:00:10:02", NAME));
-        for (String other : new String[]{null, "", "Lynk&Co007", "Lynk&CoVehicle7", "GeelyVehicle007"}) {
+        for (String other : new String[]{"Lynk&Co007", "Lynk&CoVehicle7", "GeelyVehicle007"}) {
             assertFalse(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, ADDRESS, other));
         }
         assertFalse(LynkKeyLink.matchesAdvertisement(ADDRESS, "Lynk&Co007", ADDRESS, "Lynk&Co007"));

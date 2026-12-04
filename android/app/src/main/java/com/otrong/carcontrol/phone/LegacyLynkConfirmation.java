@@ -3,12 +3,14 @@ package com.otrong.carcontrol.phone;
 import android.os.SystemClock;
 import android.util.Log;
 
-/** The existing same-card confirmation exception for authorized legacy Lynk requests. */
+import java.util.function.BooleanSupplier;
+
+/** Submits a matching official prompt for an authorized Lynk request. */
 final class LegacyLynkConfirmation {
     private static final long WINDOW_MS = 5_000;
 
     private record Approval(LynkConfirmation expected, long revision, long expiresAt, long authorization,
-                            boolean fromVoice, WearTransport.Session session) {}
+                            BooleanSupplier sourceReady) {}
     record Attempt(Approval approval, String fallback) {}
 
     private final GarageApp app;
@@ -18,7 +20,7 @@ final class LegacyLynkConfirmation {
 
     void revoke() { authorization++; }
 
-    Attempt prepare(BrandAdapter.Target target, LynkConfirmation expected, boolean fromVoice, WearTransport.Session session) {
+    Attempt prepare(BrandAdapter.Target target, LynkConfirmation expected, BooleanSupplier sourceReady) {
         Approval approval = null;
         String fallback = "";
         long revision = target.revision();
@@ -30,7 +32,7 @@ final class LegacyLynkConfirmation {
             fallback = "当前槽位未识别为可切换的车锁、车窗或后备箱，也没有已核对的动作方向";
         } else {
             approval = new Approval(expected, revision, SystemClock.elapsedRealtime() + WINDOW_MS,
-                    authorization, fromVoice, session);
+                    authorization, sourceReady);
         }
         return new Attempt(approval, fallback);
     }
@@ -45,10 +47,10 @@ final class LegacyLynkConfirmation {
             return prompt == null ? attempt.fallback()
                     : attempt.fallback() + "，官方弹窗为「" + prompt.title() + "」";
         }
-        boolean sourceReady = approval.fromVoice()
-                ? app.miHomeReady() : app.hasService() && app.link.isCurrent(approval.session());
-        if (!app.isArmed() || approval.authorization() != authorization || !sourceReady) return "车控授权或连接已变化";
         if (SystemClock.elapsedRealtime() >= approval.expiresAt()) return "官方确认超过 5 秒";
+        if (!app.isArmed() || approval.authorization() != authorization || !approval.sourceReady().getAsBoolean()) {
+            return "车控授权、连接或距离已变化";
+        }
         GalaxyWidgets.Card card = app.widgets.primary();
         if (card == null || card.id != cardId || card.id == handledId
                 || app.widgets.revision(card) <= approval.revision()) return "卡片已切换，或弹窗不是本次派发后出现";

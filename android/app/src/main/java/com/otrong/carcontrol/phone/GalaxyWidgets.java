@@ -105,11 +105,10 @@ class GalaxyWidgets implements BrandAdapter {
         boolean receivedSameTime;
         boolean sawLoading;
 
-        Refresh(Card card, RefreshResult result) {
+        Refresh(Card card) {
             this.card = card;
             this.revision = card.view.revision;
             this.previousTime = card.latest.updatedAt();
-            waiters.add(result);
         }
     }
 
@@ -447,8 +446,9 @@ class GalaxyWidgets implements BrandAdapter {
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
             return;
         }
-        boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
         boolean normal = hasNormalLayout(card);
+        if (normal && card == primary()) watchLynkRefresh(card);
+        boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
         if (responding && normal && tree.loading(card.view)) {
             refresh.sawLoading = tree.refreshLoading(card.view);
         }
@@ -779,6 +779,7 @@ class GalaxyWidgets implements BrandAdapter {
             result.accept("blocked", "请先添加" + config.name + "小组件");
             return;
         }
+        watchLynkRefresh(card);
         if (refresh != null && refresh.card == card) {
             refresh.waiters.add(result);
             return;
@@ -793,12 +794,24 @@ class GalaxyWidgets implements BrandAdapter {
                     ? config.name + "卡片正在获取车况" : "当前卡片没有可用的刷新按钮");
             return;
         }
-        refresh = new Refresh(card, result);
-        main.postDelayed(refreshTimeout, REFRESH_TIMEOUT_MS);
+        startRefresh(card).waiters.add(result);
         try {
             if (!button.view().performClick()) finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
         } catch (RuntimeException unavailable) {
             finishRefresh("cached", config.name + "卡片刷新暂不可用");
+        }
+    }
+
+    private Refresh startRefresh(Card card) {
+        refresh = new Refresh(card);
+        main.postDelayed(refreshTimeout, REFRESH_TIMEOUT_MS);
+        return refresh;
+    }
+
+    private void watchLynkRefresh(Card card) {
+        if (refresh == null && config == BrandConfig.LYNKCO && card.latest.updatedAt() > 0 && hasNormalLayout(card)
+                && tree.refreshLoading(card.view) && !tree.confirmationVisible(card.view)) {
+            startRefresh(card).sawLoading = true;
         }
     }
 
