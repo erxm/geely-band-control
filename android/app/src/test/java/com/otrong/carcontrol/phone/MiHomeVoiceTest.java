@@ -8,6 +8,7 @@ import static com.otrong.carcontrol.phone.MiHomeVoice.Command.FIND;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TEST;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.UNLOCK;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_CLOSE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_OPEN;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_VENT;
 import static org.junit.Assert.assertEquals;
@@ -42,7 +43,7 @@ public final class MiHomeVoiceTest {
                 assertEquals(code, LynkConfirmation.valueOf(command.name()), proposal.toggle());
             }
         }
-        for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{LOCK, UNLOCK, WINDOW_OPEN, WINDOW_VENT, MiHomeVoice.Command.WINDOW_CLOSE}) {
+        for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{LOCK, UNLOCK, WINDOW_OPEN, WINDOW_VENT, WINDOW_CLOSE}) {
             assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
         }
         assertNull(MiHomeVoice.match("UNKNOWN", "UNKNOWN:TEST", null, null));
@@ -98,7 +99,7 @@ public final class MiHomeVoiceTest {
         EnumSet<CarAction> galaxy = EnumSet.allOf(CarAction.class);
         galaxy.removeIf(action -> action.id.startsWith("lynk_"));
         assertEquals(galaxy, mapped);
-        assertEquals(13, MiHomeVoice.commands("GALAXY_V1").length);
+        assertEquals(14, MiHomeVoice.commands("GALAXY_V1").length);
     }
 
     @Test public void oldAndNewGalaxyCodesShareOneAuthorizedNamespaceAndRepeatWindow() {
@@ -134,6 +135,30 @@ public final class MiHomeVoiceTest {
             assertEquals("", command.directionBlock(ControlDirection.OPEN));
             assertFalse(command.directionBlock(ControlDirection.CLOSE).isEmpty());
             assertFalse(command.directionBlock(null).isEmpty());
+        }
+    }
+
+    @Test public void galaxyCloseCommandMatchesOnlyClosingButtons() {
+        for (String code : new String[]{"GALAXY_V1:WINDOW_CLOSE", "GARAGE_V1:WINDOW_CLOSE"}) {
+            VoiceAdapter.Proposal close = proposal(BrandConfig.GALAXY, code);
+            assertNotNull(close);
+            assertEquals(ControlDirection.CLOSE, close.direction());
+            assertEquals("", close.directionBlock(ControlDirection.CLOSE));
+            assertFalse(close.directionBlock(ControlDirection.OPEN).isEmpty());
+            assertFalse(close.directionBlock(null).isEmpty());
+        }
+        for (BrandConfig brand : java.util.List.of(BrandConfig.LYNKCO, BrandConfig.GEELY, BrandConfig.ZEEKR)) {
+            assertNull(proposal(brand, brand.namespace + ":WINDOW_CLOSE"));
+        }
+    }
+
+    @Test public void closingAndOpeningHaveSeparateRepeatWindows() {
+        for (MiHomeVoice.Command open : new MiHomeVoice.Command[]{WINDOW_VENT, WINDOW_OPEN}) {
+            VoiceIngress ingress = new VoiceIngress();
+            long now = 60_000;
+            assertNotNull(receive(ingress, "open", now, now, 0, open));
+            assertNotNull(receive(ingress, "close", now + 1, now + 1, 1, WINDOW_CLOSE));
+            assertNull(receive(ingress, "repeat", now + 2, now + 2, 2, WINDOW_CLOSE));
         }
     }
 

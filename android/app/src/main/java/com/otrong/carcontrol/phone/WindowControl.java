@@ -1,5 +1,9 @@
 package com.otrong.carcontrol.phone;
 
+import java.util.Map;
+
+import static com.otrong.carcontrol.phone.CarAction.WINDOW_OPEN;
+import static com.otrong.carcontrol.phone.CarAction.WINDOW_VENT;
 import static com.otrong.carcontrol.phone.ControlDirection.CLOSE;
 import static com.otrong.carcontrol.phone.ControlDirection.OPEN;
 
@@ -15,5 +19,19 @@ final class WindowControl {
     static Decision resolve(ControlDirection iconDirection) {
         if (iconDirection == CLOSE) return CLOSE_WINDOW;
         return iconDirection == OPEN ? OPEN_WINDOW : UNKNOWN;
+    }
+
+    static CarAction preferredCloseAction(Map<CarAction, BrandAdapter.Control> controls) {
+        BrandAdapter.Control full = controls.get(WINDOW_OPEN);
+        BrandAdapter.Control vent = controls.get(WINDOW_VENT);
+        if (canClose(full)) return WINDOW_OPEN;
+        if (canClose(vent)) return WINDOW_VENT;
+        // Let the caller report the existing block reason when neither button can close.
+        return full == null && vent != null ? WINDOW_VENT : WINDOW_OPEN;
+    }
+
+    private static boolean canClose(BrandAdapter.Control control) {
+        return control != null && control.ready() && control.target() != null
+                && control.target().direction() == CLOSE;
     }
 }

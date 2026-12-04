@@ -11,18 +11,42 @@ public class LateConnectionApproachTest {
     private static final String BOUND = "bound";
     private static final GalaxyUnlockProfiles.Choice PLAN = GalaxyUnlockProfiles.fallback(-75);
 
-    @Test public void sameEngineCanRecoverAfterTheNormalRangingWindowWasReset() {
+    @Test public void sameEngineCanRecoverAfterAllIntermediateBroadcastsWereMissed() {
         var engine = new CarProximityEngine();
-        scanApproach(engine, engine, PLAN);
+        scanFar(engine, engine, PLAN);
         engine.resetDistanceEvidence();
         assertLateUnlockOnce(engine, PLAN);
     }
 
-    @Test public void connectedEngineCanUseVerifiedPassiveApproach() {
+    @Test public void connectedEngineCanRetainConfirmedFarAcrossABroadcastGap() {
         var engine = new CarProximityEngine();
-        scanApproach(engine, new CarProximityEngine(), PLAN);
+        var radio = new CarProximityEngine();
+        scanFar(engine, radio, PLAN);
         engine.markOfficialWakeChosen(12_000);
+        recordBroadcast(engine, radio, PLAN, -81, 13_500);
         assertLateUnlockOnce(engine, PLAN);
+    }
+
+    @Test public void anEligibleStandardUnlockKeepsItsOwnPath() {
+        var engine = new CarProximityEngine();
+        scanFar(engine, engine, PLAN);
+        engine.changeSampleSource();
+        connect(engine, PLAN, BOUND, 11_000);
+        var proposal = engine.nextProposal(13_000);
+        assertNotNull(proposal);
+        assertEquals(GalaxyProximityPolicy.ProposalSource.STANDARD, proposal.source());
+    }
+
+    @Test public void officialWakeStillAllowsTheLateUnlockInsteadOfABlockedStandardUnlock() {
+        var engine = new CarProximityEngine();
+        scanFar(engine, engine, PLAN);
+        engine.markOfficialWakeChosen(10_000);
+        engine.changeSampleSource();
+        connect(engine, PLAN, BOUND, 11_000);
+        var proposal = engine.nextProposal(13_000);
+        assertNotNull(proposal);
+        assertTrue(proposal.lateConnection());
+        assertFalse(engine.blocksUnlockProposal(proposal));
     }
 
     @Test public void verifiedHandoffCanFinishNearDwellAfterTheBroadcastDeadline() {
@@ -37,14 +61,15 @@ public class LateConnectionApproachTest {
         assertEquals(21_500, proposal.at());
     }
 
-    @Test public void connectionAfterTheBroadcastDeadlineDoesNotGetAnExtension() {
+    @Test public void aNewerBroadcastDoesNotRefreshTheFarDeadline() {
         var engine = new CarProximityEngine();
-        scanApproach(engine, engine, PLAN);
+        scanFar(engine, engine, PLAN);
+        recordBroadcast(engine, engine, PLAN, -81, 20_500);
         engine.resetDistanceEvidence();
         connect(engine, PLAN, BOUND, 21_500);
         assertNull(engine.nextProposal(23_500));
         assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 23_500, false, true)
-                .contains("连接前的靠近记录已过期"));
+                .contains("连接前的远场记录已过期"));
     }
 
     @Test public void interruptedConnectionCannotReuseTheVerifiedHandoff() {
@@ -89,14 +114,14 @@ public class LateConnectionApproachTest {
         assertEquals("", engine.unlockEndReason());
     }
 
-    @Test public void aStrongFirstConnectedReadingDoesNotCreateAnApproach() {
+    @Test public void strongConnectedReadingsStillNeedConfirmedFar() {
         var engine = new CarProximityEngine();
-        for (long at = 0; at <= 10_000; at += 500) recordBroadcast(engine, engine, PLAN, -97, at);
+        for (long at = 0; at <= 1_000; at += 500) recordBroadcast(engine, engine, PLAN, -97, at);
         engine.resetDistanceEvidence();
         connect(engine, PLAN, BOUND, 14_000);
         assertNull(engine.nextProposal(16_000));
         assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 16_000, false, true)
-                .contains("连接前的靠近样本不足"));
+                .contains("缺少已确认的远场记录"));
     }
 
     @Test public void ignoresExpiredApproachesDifferentAddressesAndNewPlans() {
@@ -151,8 +176,12 @@ public class LateConnectionApproachTest {
     }
 
     private static void scanApproach(CarProximityEngine engine, CarProximityEngine radio, GalaxyUnlockProfiles.Choice choice) {
-        for (long at = 0; at <= 9_000; at += 500) recordBroadcast(engine, radio, choice, -96, at);
+        scanFar(engine, radio, choice);
         for (long at = 9_500; at <= 11_500; at += 500) recordBroadcast(engine, radio, choice, -81, at);
+    }
+
+    private static void scanFar(CarProximityEngine engine, CarProximityEngine radio, GalaxyUnlockProfiles.Choice choice) {
+        for (long at = 0; at <= 9_000; at += 500) recordBroadcast(engine, radio, choice, -96, at);
     }
 
     private static void recordBroadcast(CarProximityEngine engine, CarProximityEngine radio, GalaxyUnlockProfiles.Choice choice,

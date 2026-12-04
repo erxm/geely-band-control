@@ -21,7 +21,7 @@ final class MiHomeVoice implements VoiceAdapter {
         PURIFY(CarAction.PURIFY),
         DEFROST(CarAction.DEFROST),
         SENTRY(CarAction.SENTRY),
-        WINDOW_CLOSE(CarAction.WINDOW_OPEN, "关窗", ControlDirection.CLOSE),
+        WINDOW_CLOSE(CarAction.WINDOW_OPEN, "关闭车窗", ControlDirection.CLOSE),
         ENGINE(null, "发动机", null),
         SUNROOF(null, "天窗", null);
 
@@ -58,7 +58,7 @@ final class MiHomeVoice implements VoiceAdapter {
                     FIND, ENGINE, SUNROOF, HEAT, COOL -> true;
             default -> false;
         };
-        return BrandConfig.GALAXY_NAMESPACE.equals(BrandConfig.canonicalVoiceNamespace(namespace)) && command != Command.WINDOW_CLOSE
+        return BrandConfig.GALAXY_NAMESPACE.equals(BrandConfig.canonicalVoiceNamespace(namespace))
                 && command != Command.WINDOW_TOGGLE && command != Command.LOCK_TOGGLE && command != Command.TRUNK_TOGGLE
                 && command != Command.ENGINE && command != Command.SUNROOF;
     }

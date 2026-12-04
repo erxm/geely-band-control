@@ -234,8 +234,12 @@ final class ActionRouter {
             action = selected.getKey();
             control = selected.getValue();
         } else {
+            Map<CarAction, BrandAdapter.Control> controls = app.activeBrand().resolve();
             action = proposal.action();
-            control = control(action);
+            if (action == CarAction.WINDOW_OPEN && proposal.direction() == ControlDirection.CLOSE) {
+                action = WindowControl.preferredCloseAction(controls);
+            }
+            control = controls.get(action);
         }
         String blocked = voiceBlockedReason(action, control);
         if (blocked.isEmpty()) {
