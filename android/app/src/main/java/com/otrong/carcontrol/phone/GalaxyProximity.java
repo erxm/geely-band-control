@@ -110,7 +110,7 @@ final class GalaxyProximity {
     }
 
     GalaxyUnlockProfiles unlockProfiles() {
-        if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs);
+        if (unlockProfiles == null) unlockProfiles = new GalaxyUnlockProfiles(prefs, prefs.getInt(POCKET_UNLOCK, 0));
         return unlockProfiles;
     }
 
@@ -128,17 +128,6 @@ final class GalaxyProximity {
 
     boolean allowsOfficialWake() {
         return binding != null && enabled(ControlDirection.UNLOCK) && prefs.getBoolean(WAKE_OFFICIAL, false);
-    }
-
-    PocketUnlockMode pocketUnlockMode() {
-        return PocketUnlockMode.fromPreference(prefs.getInt(POCKET_UNLOCK, 0));
-    }
-
-    void setPocketUnlockMode(PocketUnlockMode mode) {
-        if (binding == null || pocketUnlockMode() == mode) return;
-        prefs.edit().putInt(POCKET_UNLOCK, mode.value).apply();
-        recheckMonitoring();
-        app.galaxyProximityChanged();
     }
 
     void setAllowsOfficialWake(boolean allowed) {
@@ -319,6 +308,7 @@ final class GalaxyProximity {
                 .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).putBoolean(WAKE_OFFICIAL, false)
                 .remove(POCKET_UNLOCK).apply();
+        unlockProfiles().clearPocketUnlock();
         revision++;
         app.note("银河钥匙档案已保存", "已关联官方卡片与用户核对的车机蓝牙地址", false);
         return "钥匙档案已保存，选择要启用的自动动作";
@@ -393,13 +383,18 @@ final class GalaxyProximity {
         binding = null;
         addresses = null;
         revision++;
-        revokeSavedBinding(prefs);
+        revokeSavedBinding(prefs, unlockProfiles);
     }
 
     static void revokeSavedBinding(SharedPreferences prefs) {
+        revokeSavedBinding(prefs, null);
+    }
+
+    private static void revokeSavedBinding(SharedPreferences prefs, GalaxyUnlockProfiles profiles) {
         if (!prefs.contains(CARD)) return;
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(POCKET_UNLOCK).apply();
+        (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();
     }
 
     void ended(long id, String reason) {

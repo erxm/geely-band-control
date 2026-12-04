@@ -9,7 +9,8 @@ import static org.junit.Assert.*;
 
 public class PocketProximityTest {
     private static final long DISPATCH_WALL = 100_000L;
-    private static final GalaxyUnlockProfiles.Choice UNLOCK = GalaxyUnlockProfiles.fallback(-75);
+    private static final GalaxyUnlockProfiles.Choice UNLOCK =
+            new GalaxyUnlockProfiles.Choice("其他地点", -75, List.of(), true, "");
     private static final GalaxyUnlockProfiles.Choice LOCK = new GalaxyUnlockProfiles.Choice("上锁", -85, List.of());
     private static final GalaxyProximityPolicy.Tuning LYNK = new GalaxyProximityPolicy.Tuning(
             4_000L, 3_000L, 1_000L, 2_500L, 6_000L, 3_500L,
@@ -23,7 +24,7 @@ public class PocketProximityTest {
     }
 
     @Test public void defaultApproachCanOfferUnlockWithoutChangingEitherRawBand() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         var proposal = rig.approach();
         assertTrue(proposal.pocketUnlock());
         assertEquals(ControlDirection.UNLOCK, proposal.direction());
@@ -33,17 +34,30 @@ public class PocketProximityTest {
         assertTrue(rig.engine.isProposalValid(ControlDirection.UNLOCK, 1, rig.now, proposal, LocalDateTime.now()));
     }
 
-    @Test public void observationModeRecordsButNeverOffersTheCompensatedAction() {
-        var rig = new Ranging(PocketUnlockMode.OBSERVE);
+    @Test public void switchingOnDoesNotReuseAnApproachMeasuredWhileOff() {
+        var rig = new Ranging(false);
         assertNull(rig.approach());
-        assertEquals(1, rig.engine.recentTransitions().stream().filter(t -> t.toState().equals("POCKET_NEAR")).count());
-        rig.engine.setPocketMode(PocketUnlockMode.ENABLED);
+        assertFalse(rig.engine.recentTransitions().stream().anyMatch(t -> t.toState().equals("POCKET_NEAR")));
+        rig.selectUnlockPlan(UNLOCK);
         rig.send(-83, 8);
         assertNull(rig.engine.nextProposal(rig.now));
     }
 
+    @Test public void changingPlansRevokesACompensatedUnlockEvenAtTheSameDistance() {
+        var rig = new Ranging(true);
+        var first = new GalaxyUnlockProfiles.Choice("家里", -75, List.of(), false, "first");
+        rig.selectUnlockPlan(first);
+        assertNotNull(rig.approach());
+        assertTrue(rig.engine.matchesPocketApproach(first, rig.coveredAt));
+        var another = new GalaxyUnlockProfiles.Choice(first.name(), first.dbm(), List.of(), false, "another");
+        assertFalse(rig.engine.matchesPocketApproach(another, rig.coveredAt));
+        rig.selectUnlockPlan(another);
+        assertNull(rig.engine.nextProposal(rig.now));
+        assertFalse(rig.engine.matchesPocketApproach(first, rig.coveredAt));
+    }
+
     @Test public void coverAfterArrivalAndColdStartAtTheThresholdDoNotOfferUnlock() {
-        var arrived = new Ranging(PocketUnlockMode.ENABLED);
+        var arrived = new Ranging(true);
         arrived.coveredAt = -1;
         arrived.send(-97, 24);
         arrived.send(-83, 8);
@@ -51,7 +65,7 @@ public class PocketProximityTest {
         arrived.send(-83, 12);
         assertNull(arrived.engine.nextProposal(arrived.now));
 
-        var cold = new Ranging(PocketUnlockMode.ENABLED);
+        var cold = new Ranging(true);
         cold.send(-83, 12);
         assertNull(cold.engine.nextProposal(cold.now));
     }
@@ -68,7 +82,7 @@ public class PocketProximityTest {
         assertNotNull(approach.pending(10_800, 12_000));
         assertNull(approach.pending(13_801, 12_000));
 
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         var old = rig.approach();
         rig.coveredAt = -1;
         rig.send(-83, 1);
@@ -80,7 +94,7 @@ public class PocketProximityTest {
     }
 
     @Test public void passiveFarCanArmLynkPocketRangingWithoutChangingItsConnectedVisit() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED, LYNK);
+        var rig = new Ranging(true, LYNK);
         CarProximityEngine passive = new CarProximityEngine(LYNK);
         passive.syncSettings(1, 0);
         for (long at = 500; at <= 6_000; at += 500) {
@@ -96,7 +110,7 @@ public class PocketProximityTest {
     }
 
     @Test public void lynkConfirmationKeepsCheckingCoverageAndDistanceAfterTheFirstClick() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED, LYNK);
+        var rig = new Ranging(true, LYNK);
         var proposal = rig.approach();
         rig.engine.markPocketUnlocked(proposal, rig.now, DISPATCH_WALL, true);
         assertFalse(rig.engine.isProposalValid(ControlDirection.UNLOCK, 1, rig.now, proposal, LocalDateTime.now()));
@@ -113,7 +127,7 @@ public class PocketProximityTest {
     }
 
     @Test public void earlyUnlockCanRelockOnlyWithFreshReadbackAndSameSourceDrop() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         rig.engine.markPocketUnlocked(rig.approach(), rig.now, DISPATCH_WALL, false);
         rig.send(-83, 6);
         rig.confirmAt(DISPATCH_WALL - 1);
@@ -137,7 +151,7 @@ public class PocketProximityTest {
     }
 
     @Test public void sourceSwitchCannotTurnAnEarlierPeakIntoProofOfLeaving() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         rig.engine.markPocketUnlocked(rig.approach(), rig.now, DISPATCH_WALL, false);
         rig.send(-83, 6);
         rig.confirmAt(DISPATCH_WALL + 1);
@@ -148,7 +162,7 @@ public class PocketProximityTest {
     }
 
     @Test public void pocketObservationDoesNotCancelAnOriginalLockOrItsDepartureRun() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         rig.send(-66, 10);
         rig.send(-96, 17);
         var original = rig.engine.nextProposal(rig.now);
@@ -162,7 +176,7 @@ public class PocketProximityTest {
     }
 
     @Test public void manualInterventionInvalidatesTheAttemptAndRequiresFreshFarEvidence() {
-        var rig = new Ranging(PocketUnlockMode.ENABLED);
+        var rig = new Ranging(true);
         assertNotNull(rig.approach());
         rig.engine.suppressPocketVisit(rig.now);
         rig.send(-88, 8);
@@ -179,15 +193,21 @@ public class PocketProximityTest {
         long coveredAt;
         long now;
         String source = "connection";
+        GalaxyUnlockProfiles.Choice choice;
 
-        Ranging(PocketUnlockMode mode) { this(mode, GalaxyProximityPolicy.Tuning.DEFAULT); }
+        Ranging(boolean enabled) { this(enabled, GalaxyProximityPolicy.Tuning.DEFAULT); }
 
-        Ranging(PocketUnlockMode mode, GalaxyProximityPolicy.Tuning tuning) {
+        Ranging(boolean enabled, GalaxyProximityPolicy.Tuning tuning) {
             engine = new CarProximityEngine(tuning);
             engine.syncSettings(1, 0);
             engine.syncUnlockSelection(1);
             engine.selectLockProfile(LOCK);
-            engine.setPocketMode(mode);
+            selectUnlockPlan(enabled ? UNLOCK : GalaxyUnlockProfiles.fallback(-75));
+        }
+
+        void selectUnlockPlan(GalaxyUnlockProfiles.Choice plan) {
+            choice = plan;
+            engine.selectPocketPlan(plan);
         }
 
         GalaxyProximityPolicy.Proposal approach() {
@@ -201,8 +221,8 @@ public class PocketProximityTest {
             for (int i = 0; i < samples; i++) {
                 now += 500;
                 var sample = new CarTransport.Sample("bound", rssi, now, now, source);
-                assertTrue(engine.recordSample(sample, true, true, true, () -> UNLOCK));
-                if ("connection".equals(source)) engine.recordPocketApproach(UNLOCK, coveredAt, now);
+                assertTrue(engine.recordSample(sample, true, true, true, () -> choice));
+                if ("connection".equals(source)) engine.recordPocketApproach(coveredAt, now);
             }
         }
 

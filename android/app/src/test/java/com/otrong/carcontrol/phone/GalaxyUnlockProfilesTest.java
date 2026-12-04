@@ -43,6 +43,27 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals("其他地点", choose(List.of(another, work), AREA, MONDAY_NOON).name());
     }
 
+    @Test public void pocketUnlockComesFromTheSelectedUnlockPlan() throws Exception {
+        var work = profile("公司", -78, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 18 * 60)));
+        var home = new GalaxyUnlockProfiles.Profile("home", "家里", AREA,
+                new GalaxyUnlockProfiles.Actions(true, -78, true, -88, true),
+                List.of(new GalaxyUnlockProfiles.Period(1, 18 * 60, 23 * 60)), "", true);
+        var fallback = new GalaxyUnlockProfiles.Choice("其他地点", -78, List.of(), true, "");
+        var storedHome = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(home));
+        var plans = List.of(work, storedHome);
+
+        assertEquals(home, storedHome);
+        assertFalse(GalaxyUnlockProfiles.choose(plans, fallback, AREA, MONDAY_NOON).pocketUnlock());
+        var evening = MONDAY_NOON.withHour(19);
+        var homeUnlock = GalaxyUnlockProfiles.choose(plans, fallback, AREA, evening);
+        assertTrue(homeUnlock.pocketUnlock());
+        assertEquals("home", homeUnlock.pocketPlanId());
+        var homeLock = GalaxyUnlockProfiles.choose(plans, fallback, AREA, evening, ControlDirection.LOCK);
+        assertEquals(-88, homeLock.dbm());
+        assertFalse(homeLock.pocketUnlock());
+        assertEquals(fallback, GalaxyUnlockProfiles.choose(plans, fallback, null, evening));
+    }
+
     @Test public void multiplePeriodsAreAlternativesAndEndIsExclusive() {
         var work = profile("公司", -78, List.of(new GalaxyUnlockProfiles.Period(1, 8 * 60, 12 * 60),
                 new GalaxyUnlockProfiles.Period(1, 14 * 60, 17 * 60)));
@@ -74,6 +95,7 @@ public final class GalaxyUnlockProfilesTest {
         assertTrue(loaded.enabled(ControlDirection.UNLOCK));
         assertFalse(loaded.enabled(ControlDirection.LOCK));
         assertEquals(-65, loaded.actions().unlockDbm());
+        assertFalse(loaded.actions().pocketUnlock());
     }
 
     @Test public void directionsMatchIndependentlyAndOnlyDuringTheirSchedule() {

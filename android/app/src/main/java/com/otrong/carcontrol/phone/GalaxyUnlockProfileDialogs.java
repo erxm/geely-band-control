@@ -54,7 +54,7 @@ final class GalaxyUnlockProfileDialogs {
         this.onChanged = onChanged;
     }
 
-    void show() {
+    AlertDialog show() {
         LinearLayout content = column();
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
@@ -82,7 +82,7 @@ final class GalaxyUnlockProfileDialogs {
         }
 
         ScrollView scroll = scroll(content);
-        AlertDialog list = dialogs.builder().setTitle("自动车锁方案").setView(scroll).setNegativeButton("关闭", null)
+        AlertDialog list = planDialog("自动车锁方案").setView(scroll).setNegativeButton("关闭", null)
                 .setPositiveButton("新建方案", (dialog, which) -> {
                     listScrollY = scroll.getScrollY();
                     editProfile(null);
@@ -99,6 +99,7 @@ final class GalaxyUnlockProfileDialogs {
             }), 8);
         }
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
+        return list;
     }
 
     private LinearLayout profileRow(GalaxyUnlockProfiles.Profile profile, TextView enabledCount, Runnable closeList) {
@@ -163,11 +164,11 @@ final class GalaxyUnlockProfileDialogs {
         if (pending != null) pending.run();
     }
 
-    private void editDefault() {
+    AlertDialog editDefault() {
         LinearLayout content = column();
         add(content, label("按所选动作启用默认方案，地点或时段未匹配时生效。"), 0);
         ActionEditor actions = addActions(content, profiles.defaults());
-        AlertDialog editor = dialogs.builder().setTitle("默认方案").setView(scroll(content))
+        AlertDialog editor = planDialog("默认方案").setView(scroll(content))
                 .setNegativeButton("返回", (dialog, which) -> show())
                 .setPositiveButton("保存", null).show();
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
@@ -179,6 +180,7 @@ final class GalaxyUnlockProfileDialogs {
             show();
         });
         returnToListOnBack(editor);
+        return editor;
     }
 
     private static final class Draft {
@@ -196,7 +198,7 @@ final class GalaxyUnlockProfileDialogs {
         }
     }
 
-    private void editProfile(GalaxyUnlockProfiles.Profile original) {
+    AlertDialog editProfile(GalaxyUnlockProfiles.Profile original) {
         Draft draft = new Draft(original);
         LinearLayout content = column();
         EditText name = new EditText(dialogs.context());
@@ -206,6 +208,7 @@ final class GalaxyUnlockProfileDialogs {
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
         if (original != null) name.setText(original.name());
         dialogs.styleInput(name);
+        name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         add(content, heading("方案名称"), 0);
         add(content, name, 7);
 
@@ -243,7 +246,7 @@ final class GalaxyUnlockProfileDialogs {
             add(content, remove, 12);
         }
 
-        AlertDialog editor = dialogs.builder().setTitle(original == null ? "新建自动车锁方案" : "编辑自动车锁方案")
+        AlertDialog editor = planDialog(original == null ? "新建自动车锁方案" : "编辑自动车锁方案")
                 .setView(scroll(content)).setNegativeButton("返回", (dialog, which) -> show())
                 .setPositiveButton("保存", null).show();
         returnToListOnBack(editor);
@@ -292,6 +295,7 @@ final class GalaxyUnlockProfileDialogs {
                     show();
                 }).show());
         if (draft.point != null && draft.nearbyAddress.isEmpty()) lookupAddress(editor, draft, address);
+        return editor;
     }
 
     private void capturePoint(AlertDialog editor, Draft draft, Button mark, TextView status, Button help, TextView address) {
@@ -403,7 +407,7 @@ final class GalaxyUnlockProfileDialogs {
         addTime(fields, "开始", start);
         addTime(fields, "结束", end);
         add(fields, label("结束早于开始时，延续到次日。"), 8);
-        AlertDialog.Builder builder = dialogs.builder().setTitle("生效时段").setView(scroll(fields))
+        AlertDialog.Builder builder = planDialog("生效时段").setView(scroll(fields))
                 .setNegativeButton("取消", null).setPositiveButton("确定", null);
         if (remove != null) builder.setNeutralButton("移除此时段", (dialog, which) -> remove.run());
         AlertDialog editor = builder.show();
@@ -439,10 +443,10 @@ final class GalaxyUnlockProfileDialogs {
         add(fields, button, 7);
     }
 
-    private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance) {
+    private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance, Switch pocket) {
         GalaxyUnlockProfiles.Actions value() {
             return new GalaxyUnlockProfiles.Actions(unlock.isChecked(), GalaxyUnlockProfiles.MIN_DBM + unlockDistance.getProgress(),
-                    lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress());
+                    lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress(), pocket.isChecked());
         }
     }
 
@@ -452,6 +456,11 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout unlockDistance = group();
         SeekBar unlockSlider = addSensitivity(unlockDistance, "解锁距离", settings.unlockDbm(),
                 GalaxyUnlockProfiles.MIN_DBM, GalaxyUnlockProfiles.MAX_DBM);
+        Switch pocket = addActionToggle(unlockDistance, "口袋补偿", settings.pocketUnlock());
+        if (!PocketDetector.supported(activity)) {
+            pocket.setEnabled(false);
+            add(unlockDistance, label("此设备无接近传感器"), 2);
+        }
         add(content, unlockDistance, 0);
         Switch lock = addActionToggle(content, "离开上锁", settings.lock());
         LinearLayout lockDistance = group();
@@ -468,7 +477,7 @@ final class GalaxyUnlockProfileDialogs {
         unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         showDistances.run();
-        return new ActionEditor(unlock, unlockSlider, lock, lockSlider);
+        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket);
     }
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
@@ -487,7 +496,10 @@ final class GalaxyUnlockProfileDialogs {
 
     private static String actionsLabel(GalaxyUnlockProfiles.Actions actions) {
         List<String> labels = new ArrayList<>();
-        if (actions.unlock()) labels.add("解锁 " + thresholdLabel(actions.unlockDbm()));
+        if (actions.unlock()) {
+            labels.add("解锁 " + thresholdLabel(actions.unlockDbm()));
+            if (actions.pocketUnlock()) labels.add("口袋补偿");
+        }
         if (actions.lock()) labels.add("上锁 " + thresholdLabel(actions.lockDbm()));
         return labels.isEmpty() ? "未启用自动动作" : String.join(" · ", labels);
     }
@@ -617,11 +629,19 @@ final class GalaxyUnlockProfileDialogs {
     private TextView label(String value, int size, boolean bold, int color) {
         TextView text = new TextView(dialogs.context());
         text.setText(value);
+        text.setGravity(Gravity.START | Gravity.TOP);
         text.setTextSize(size);
         text.setTextColor(color);
         text.setLineSpacing(dp(2), 1f);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return text;
+    }
+
+    private AlertDialog.Builder planDialog(String title) {
+        TextView heading = label(title, 22, true, dialogs.palette().ink());
+        heading.setPaddingRelative(dp(24), dp(22), dp(24), dp(12));
+        heading.setAccessibilityHeading(true);
+        return dialogs.builder().setTitle(title).setCustomTitle(heading);
     }
 
     private Button button(String title, Runnable click) {

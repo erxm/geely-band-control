@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -22,9 +23,12 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.otrong.carcontrol.appearance.ThemeConfig;
+import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -184,7 +188,7 @@ final class KeyPanelSmoke {
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
         require(find(panel, identity) != null && find(panel, "钥匙设置") != null && find(panel, "自动车锁方案") != null, "key details");
-        checkPocketSetting(panel, context, "Lynk");
+        checkPlanEntry(panel, "Lynk");
         Switch optionalWake = find(panel, "允许唤醒官方钥匙", Switch.class);
         require(optionalWake != null && !optionalWake.isChecked(), "optional wake default");
         require(find(panel, "收起蓝牙钥匙信息").performClick(), "collapse");
@@ -216,15 +220,95 @@ final class KeyPanelSmoke {
         panel = show(activity, galaxy, radio);
         require(find(panel, "广播信号 · -88 dBm · 远场") != null && find(panel, "钥匙设置") != null
                 && find(panel, "离开自动上锁") != null && find(panel, "允许唤醒官方钥匙") != null, "Galaxy regression");
-        checkPocketSetting(panel, context, "Galaxy");
+        checkPlanEntry(panel, "Galaxy");
+        checkPlanDialog(activity, context);
+        checkPocketMigration(context);
     }
 
-    private static void checkPocketSetting(View panel, Context context, String brand) {
-        var title = find(panel, "口袋靠近解锁（实验）");
-        require(title != null && title.getParent() instanceof View, brand + " pocket setting");
-        var details = (View) title.getParent();
-        String initial = PocketDetector.supported(context) ? "关闭" : "此设备无接近传感器";
-        require(find(details, initial) != null, brand + " pocket defaults");
+    private static void checkPlanEntry(View panel, String brand) {
+        var title = find(panel, "自动车锁方案", TextView.class);
+        var subtitle = find(panel, "地点、时段和距离", TextView.class);
+        require(leftAligned(title), brand + " plan entry title");
+        require(leftAligned(subtitle), brand + " plan entry subtitle");
+        require(find(panel, "口袋补偿", Switch.class) == null, brand + " pocket switch belongs in the plan editor");
+    }
+
+    private static void checkPlanDialog(MainActivity activity, Context context) {
+        var prefs = context.getSharedPreferences("key_plan_display_fixture", Context.MODE_PRIVATE);
+        prefs.edit().clear().apply();
+        var profiles = new GalaxyUnlockProfiles(prefs);
+        profiles.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false));
+        var place = new GalaxyUnlockProfiles.Profile("pocket-on", "试验地点",
+                new GalaxyUnlockProfiles.Point(31, 120, 20),
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true), List.of(), "附近小区", true);
+        profiles.save(place);
+        var plans = new GalaxyUnlockProfileDialogs(activity, new ThemeDialogs(activity, new ThemeStyles()), profiles,
+                () -> {});
+        var list = plans.show();
+        try {
+            var root = list.getWindow().getDecorView();
+            require(leftAligned(find(root, "自动车锁方案", TextView.class)), "plan dialog heading");
+            require(leftAligned(find(root, "未匹配地点或时段时使用", TextView.class)), "plan dialog caption");
+            require(find(root, "口袋补偿", Switch.class) == null, "no shared switch on the plan list");
+        } finally {
+            list.dismiss();
+        }
+        var placeEditor = plans.editProfile(place);
+        try {
+            var root = placeEditor.getWindow().getDecorView();
+            require(leftAligned(find(root, "编辑自动车锁方案", TextView.class)), "place editor heading");
+            var toggle = find(root, "口袋补偿", Switch.class);
+            require(leftAligned(find(root, "口袋补偿", TextView.class)), "pocket switch label alignment");
+            require(toggle != null && toggle.isChecked(), "place plan shows its saved pocket switch");
+        } finally {
+            placeEditor.dismiss();
+        }
+        var defaults = plans.editDefault();
+        try {
+            var root = defaults.getWindow().getDecorView();
+            require(leftAligned(find(root, "默认方案", TextView.class)), "default editor heading");
+            var toggle = find(root, "口袋补偿", Switch.class);
+            require(toggle != null && !toggle.isChecked(), "default switch is independent of the place plan");
+            require(toggle.isEnabled() == PocketDetector.supported(context), "pocket sensor availability");
+            if (toggle.isEnabled()) {
+                toggle.performClick();
+                require(toggle.isChecked() && !profiles.defaults().pocketUnlock(), "edits apply only after save");
+                toggle.performClick();
+                require(!toggle.isChecked(), "plan pocket switch turns off");
+            }
+        } finally {
+            defaults.dismiss();
+        }
+    }
+
+    private static void checkPocketMigration(Context context) {
+        for (int legacyMode : new int[]{1, 2}) {
+            var prefs = context.getSharedPreferences("key_plan_migration_" + legacyMode, Context.MODE_PRIVATE);
+            prefs.edit().clear().putString("galaxyUnlock.placeProfiles", """
+                    [{"id":"home","name":"家里","lat":31,"lon":120,"accuracy":20,"dbm":-72}]
+                    """).apply();
+            var migrated = new GalaxyUnlockProfiles(prefs, legacyMode);
+            boolean enabled = legacyMode == 2;
+            require(migrated.defaults().pocketUnlock() == enabled, "migrated default pocket switch");
+            var place = migrated.profiles().get(0);
+            require(place.actions().pocketUnlock() == enabled && place.actions().unlockDbm() == -72,
+                    "migrated place switch and saved distance");
+            migrated.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, false, -85, false));
+            var reloaded = new GalaxyUnlockProfiles(prefs, legacyMode);
+            require(!reloaded.defaults().pocketUnlock(), "migration preserves later default edits");
+            require(reloaded.profiles().get(0).actions().pocketUnlock() == enabled,
+                    "default edits do not change the place switch");
+            reloaded.clearPocketUnlock();
+            var reset = new GalaxyUnlockProfiles(prefs, legacyMode);
+            require(!reset.profiles().get(0).actions().pocketUnlock()
+                    && reset.profiles().get(0).actions().unlockDbm() == -72,
+                    "reset clears the opt-in while preserving the original plan");
+        }
+    }
+
+    private static boolean leftAligned(TextView view) {
+        return view != null && (Gravity.getAbsoluteGravity(view.getGravity(), view.getLayoutDirection())
+                & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.LEFT;
     }
 
     private static LinearLayout show(MainActivity activity, GalaxyProximity galaxy, MainActivity.KeyCardContent content) {

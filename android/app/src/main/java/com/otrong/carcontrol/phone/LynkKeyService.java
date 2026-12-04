@@ -232,22 +232,20 @@ public final class LynkKeyService extends Service {
         var card = app.lynkKey.cardState();
         if (card != LynkKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
         long now = SystemClock.elapsedRealtime();
-        engine.setPocketMode(app.lynkKey.pocketUnlockMode());
         engine.syncUnlockSelection(profiles.selectionRevision());
         var time = LocalDateTime.now();
         var choice = chooseUnlockProfile(time);
+        engine.selectPocketPlan(choice);
         if (choice == null && engine.upcoming() != null) engine.selectUnlockProfile(() -> null);
         var lockChoice = chooseLockProfile(engine, time, choice);
         engine.selectLockProfile(lockChoice);
         var sample = new CarTransport.Sample(run.address(), rssi, at, now, CONNECTION);
         if (engine.recordSample(sample, lockChoice != null, choice != null, true, () -> choice)) {
-            if (app.lynkKey.pocketUnlockMode() != PocketUnlockMode.OFF) {
-                boolean watch = shouldWatchPocket(choice, now) && app.lynkKey.verifiedAddress(run.address());
-                if (watch) engine.observePocketFar(broadcastDistance, choice, now);
-                pocket.observe(watch, at, now, rssi > engine.farDbm());
-                if (watch) engine.recordPocketApproach(choice, pocket.coveredSince(), now);
-                else engine.clearPocketApproach();
-            }
+            boolean watch = shouldWatchPocket(choice, now) && app.lynkKey.verifiedAddress(run.address());
+            if (watch) engine.observePocketFar(broadcastDistance, choice, now);
+            pocket.observe(watch, at, now, rssi > engine.farDbm());
+            if (watch) engine.recordPocketApproach(pocket.coveredSince(), now);
+            else engine.clearPocketApproach();
             if (broadcast.state() != GalaxyProximity.ScanState.CONNECTED) {
                 broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
                 broadcastDistance.resetRanging(now);
@@ -270,10 +268,8 @@ public final class LynkKeyService extends Service {
         // Keep passive observations separate from the engine that proposes vehicle actions.
         if (!broadcastDistance.recordSample(sample, lockChoice != null, choice != null, () -> choice)) return;
         broadcast.accepted(sample.atElapsedMs());
-        engine.setPocketMode(app.lynkKey.pocketUnlockMode());
-        if (app.lynkKey.pocketUnlockMode() != PocketUnlockMode.OFF) {
-            pocket.observe(shouldWatchPocket(choice, now), sample.atElapsedMs(), now, sample.rssi() > engine.farDbm());
-        }
+        engine.selectPocketPlan(choice);
+        pocket.observe(shouldWatchPocket(choice, now), sample.atElapsedMs(), now, sample.rssi() > engine.farDbm());
         maybeWake(sample, now, time, choice, false);
         if (lastBroadcastUi < 0 || now - lastBroadcastUi >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
             lastBroadcastUi = now;
@@ -439,7 +435,7 @@ public final class LynkKeyService extends Service {
     private void evaluate(long now) {
         var time = LocalDateTime.now();
         var choice = chooseUnlockProfile(time);
-        engine.setPocketMode(app.lynkKey.pocketUnlockMode());
+        engine.selectPocketPlan(choice);
         engine.selectLockProfile(chooseLockProfile(engine, time, choice));
         if (manualDispatchSeq != app.actions.nonProximityDispatchSeq()) {
             manualDispatchSeq = app.actions.nonProximityDispatchSeq();
@@ -507,9 +503,8 @@ public final class LynkKeyService extends Service {
             details.append("\n本轮使用 · ").append(BluetoothKeyDisplay.profileLabel(effective));
         }
         if (!lastAction.isEmpty()) details.append('\n').append(lastAction);
-        if (app.lynkKey.pocketUnlockMode() != PocketUnlockMode.OFF) {
-            details.append("\n口袋靠近解锁 · ").append(app.lynkKey.pocketUnlockMode().label)
-                    .append(" · ").append(pocket.status(now));
+        if (choice != null && choice.pocketUnlock()) {
+            details.append("\n口袋靠近解锁 · ").append(pocket.status(now));
         }
         app.lynkKey.report(run, details.toString(), broadcast.state(), signal,
                 engine.recentTransitions(), broadcastDistance.recentTransitions());
@@ -582,8 +577,7 @@ public final class LynkKeyService extends Service {
     private boolean unlockChoiceStillMatches(boolean pocketUnlock) {
         var now = LocalDateTime.now();
         if (pocketUnlock) {
-            return app.lynkKey.pocketUnlockMode() == PocketUnlockMode.ENABLED
-                    && window.phase() == KeyRangingWindow.Phase.ACTIVE
+            return window.phase() == KeyRangingWindow.Phase.ACTIVE
                     && engine.unlockSelectionRevision() == profiles.selectionRevision()
                     && engine.matchesPocketApproach(chooseUnlockProfile(now), pocket.coveredSince());
         }
@@ -619,7 +613,7 @@ public final class LynkKeyService extends Service {
     }
 
     private boolean shouldWatchPocket(GalaxyUnlockProfiles.Choice choice, long now) {
-        return choice != null && window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
+        return choice != null && choice.pocketUnlock() && window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
                 && manualDispatchSeq == app.actions.nonProximityDispatchSeq() && engine.pocketMonitoring(now);
     }
 

@@ -744,9 +744,12 @@ public final class MainActivity extends Activity {
         item.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
         themeStyles.bind(item, (view, palette) -> applyButtonBackground(view, palette, false));
         LinearLayout copy = column();
-        add(copy, text(label, 15, INK, false), 0);
+        TextView title = text(label, 15, INK, false);
+        title.setGravity(Gravity.START | Gravity.TOP);
+        add(copy, title, 0);
         item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         TextView detail = text(summary, 13, MUTED, false);
+        detail.setGravity(Gravity.START | Gravity.TOP);
         add(copy, detail, 2);
         TextView chevron = text("›", 22, MUTED, false);
         chevron.setPaddingRelative(dp(8), 0, 0, 0);
@@ -1989,9 +1992,6 @@ public final class MainActivity extends Activity {
         bindSurface(switches, CONTROL, 14);
         addSettingsRow(switches, "自动车锁方案", "地点、时段和距离", () -> showUnlockProfiles(proximity));
         Switch unlock = addProximitySwitch(switches, "靠近自动解锁", proximity, ControlDirection.UNLOCK);
-        boolean pocketSupported = PocketDetector.supported(this);
-        TextView pocketMode = addSettingsRow(switches, "口袋靠近解锁（实验）", "",
-                () -> showPocketUnlockSettings(proximity, pocketSupported));
         LinearLayout wakeRow = row();
         wakeRow.addView(text("允许唤醒官方钥匙", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
         Switch wakeOfficial = styledSwitch("允许唤醒官方钥匙");
@@ -2070,7 +2070,6 @@ public final class MainActivity extends Activity {
             try {
                 unlock.setChecked(bound && unlockOn);
                 lock.setChecked(bound && lockOn);
-                updateKeyText(pocketMode, pocketSupported ? pocketUnlockMode(proximity).label : "此设备无接近传感器");
                 wakeRow.setVisibility(bound && unlockOn ? View.VISIBLE : View.GONE);
                 wakeOfficial.setChecked(bound && content.wake());
             } finally {
@@ -2083,30 +2082,6 @@ public final class MainActivity extends Activity {
 
     private static void updateKeyText(TextView view, String next) {
         if (!TextUtils.equals(view.getText(), next)) view.setText(next);
-    }
-
-    private PocketUnlockMode pocketUnlockMode(GalaxyProximity proximity) {
-        return proximity == null ? app.lynkKey.pocketUnlockMode() : proximity.pocketUnlockMode();
-    }
-
-    private void showPocketUnlockSettings(GalaxyProximity proximity, boolean supported) {
-        KeyStep step = keyStep(proximity);
-        if (step != KeyStep.READY && step != KeyStep.MONITORING) return;
-        var dialog = dialogs.builder().setTitle("口袋靠近解锁（实验）").setNegativeButton("关闭", null);
-        if (!supported) {
-            dialog.setMessage("此设备无接近传感器").show();
-            return;
-        }
-        var labels = new String[]{"关闭", "仅记录补偿判定", "熄屏时自动解锁"};
-        dialog.setSingleChoiceItems(labels, pocketUnlockMode(proximity).value, (choice, index) -> {
-            KeyStep current = keyStep(proximity);
-            if (current == KeyStep.READY || current == KeyStep.MONITORING) {
-                var mode = PocketUnlockMode.fromPreference(index);
-                if (proximity == null) app.lynkKey.setPocketUnlockMode(mode);
-                else proximity.setPocketUnlockMode(mode);
-            }
-            choice.dismiss();
-        }).show();
     }
 
     private void showKeySettings(GalaxyProximity proximity) {

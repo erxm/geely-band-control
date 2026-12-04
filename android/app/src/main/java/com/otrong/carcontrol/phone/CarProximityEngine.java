@@ -47,7 +47,7 @@ final class CarProximityEngine {
     private boolean departureFarRun;
     private FarEvidence addressChangeFar;
     private final PocketApproach pocketApproach = new PocketApproach();
-    private PocketUnlockMode pocketMode = PocketUnlockMode.OFF;
+    private GalaxyUnlockProfiles.Choice pocketPlan;
     private GalaxyUnlockProfiles.Choice pocketBroadcastFar;
     private boolean pocketSuppressed;
     private long pocketFarSince = -1;
@@ -332,23 +332,27 @@ final class CarProximityEngine {
         return true;
     }
 
-    void setPocketMode(PocketUnlockMode mode) {
-        if (pocketMode == mode) return;
-        pocketMode = mode;
+    void selectPocketPlan(GalaxyUnlockProfiles.Choice choice) {
+        var next = choice != null && choice.pocketUnlock() ? choice : null;
+        if (Objects.equals(pocketPlan, next)) return;
+        pocketPlan = next;
         clearPocketApproach();
         pocketBroadcastFar = null;
     }
 
     boolean pocketMonitoring(long now) {
-        return pocketMode != PocketUnlockMode.OFF && !pocketSuppressed
+        return pocketPlan != null && !pocketSuppressed
                 && (!unlockPathChosenThisApproach() || pocketApproach.confirmationPending(now));
     }
 
     void observePocketFar(CarProximityEngine broadcast, GalaxyUnlockProfiles.Choice choice, long now) {
-        if (choice != null && broadcast.unlockPolicy.confirmedFarFor(now, choice)) pocketBroadcastFar = choice;
+        if (choice != null && choice.equals(pocketPlan) && broadcast.unlockPolicy.confirmedFarFor(now, choice)) {
+            pocketBroadcastFar = choice;
+        }
     }
 
-    void recordPocketApproach(GalaxyUnlockProfiles.Choice choice, long coveredAt, long now) {
+    void recordPocketApproach(long coveredAt, long now) {
+        var choice = pocketPlan;
         boolean confirming = pocketApproach.confirmationPending(now);
         boolean far = choice != null && (choice.equals(pocketBroadcastFar)
                 || unlockPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY && choice.equals(unlockPolicy.sensitivity()));
@@ -366,7 +370,7 @@ final class CarProximityEngine {
         var next = pocketApproach.pending(now, tuning.requestAgeMs());
         if (next != null && next != previous) {
             recordTransition("UNLOCK", "POCKET_NEAR",
-                    pocketMode.label + " · 原始 " + lastRssi + " dBm · 滤波 " + unlockPolicy.smoothedRssi()
+                    "原始 " + lastRssi + " dBm · 滤波 " + unlockPolicy.smoothedRssi()
                             + " dBm · 门槛 " + threshold + " dBm");
         }
     }
@@ -383,12 +387,13 @@ final class CarProximityEngine {
     }
 
     boolean matchesPocketApproach(GalaxyUnlockProfiles.Choice choice, long coveredAt) {
-        return pocketMode == PocketUnlockMode.ENABLED && pocketApproach.matches(choice, coveredAt);
+        return pocketPlan != null && pocketPlan.equals(choice) && pocketApproach.matches(choice, coveredAt);
     }
 
     boolean canConfirmPocketUnlock(GalaxyProximityPolicy.Proposal expected, GalaxyUnlockProfiles.Choice choice,
                                    long coveredAt, long now) {
-        return pocketMode == PocketUnlockMode.ENABLED && pocketApproach.canConfirm(expected, choice, coveredAt, now);
+        return pocketPlan != null && pocketPlan.equals(choice)
+                && pocketApproach.canConfirm(expected, choice, coveredAt, now);
     }
 
     void markPocketUnlocked(GalaxyProximityPolicy.Proposal proposal, long now, long wall, boolean awaitConfirmation) {
@@ -502,7 +507,7 @@ final class CarProximityEngine {
             if (departure != null) return departure;
         }
         if (unlock != null && unlock.direction() == ControlDirection.UNLOCK) return unlock;
-        return pocketMode == PocketUnlockMode.ENABLED && !pocketSuppressed && !unlockPathChosenThisApproach()
+        return pocketPlan != null && !pocketSuppressed && !unlockPathChosenThisApproach()
                 ? pocketApproach.pending(nowElapsedMs, tuning.requestAgeMs()) : null;
     }
 
@@ -593,7 +598,7 @@ final class CarProximityEngine {
         clearRefreshState();
         boundLink = GattState.UNKNOWN;
         clearUnlockPath();
-        pocketMode = PocketUnlockMode.OFF;
+        pocketPlan = null;
         pocketSuppressed = false;
         pocketRearmAfter = -1;
         cancelPocketDeparture();

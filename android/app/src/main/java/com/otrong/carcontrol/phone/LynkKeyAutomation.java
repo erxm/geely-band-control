@@ -73,16 +73,6 @@ final class LynkKeyAutomation {
     boolean lock() { return prefs.getBoolean(LOCK, false); }
     boolean allowsOfficialWake() { return unlock() && prefs.getBoolean(WAKE, false); }
 
-    PocketUnlockMode pocketUnlockMode() {
-        return PocketUnlockMode.fromPreference(prefs.getInt(POCKET_UNLOCK, 0));
-    }
-
-    void setPocketUnlockMode(PocketUnlockMode mode) {
-        if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || pocketUnlockMode() == mode) return;
-        prefs.edit().putInt(POCKET_UNLOCK, mode.value).apply();
-        recheckMonitoring();
-    }
-
     void setAllowsOfficialWake(boolean allowed) {
         if (app.brand != BrandConfig.LYNKCO || !addressReviewed() || prefs.getBoolean(WAKE, false) == allowed) return;
         prefs.edit().putBoolean(WAKE, allowed).apply();
@@ -201,7 +191,8 @@ final class LynkKeyAutomation {
 
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) {
-            unlockProfiles = new GalaxyUnlockProfiles(app.getSharedPreferences("lynkUnlockProfiles", Context.MODE_PRIVATE));
+            unlockProfiles = new GalaxyUnlockProfiles(app.getSharedPreferences("lynkUnlockProfiles", Context.MODE_PRIVATE),
+                    prefs.getInt(POCKET_UNLOCK, 0));
         }
         return unlockProfiles;
     }
@@ -226,6 +217,7 @@ final class LynkKeyAutomation {
     void revokeWidget() {
         link.clear();
         prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(POCKET_UNLOCK).apply();
+        unlockProfiles().clearPocketUnlock();
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
 
@@ -243,6 +235,7 @@ final class LynkKeyAutomation {
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
         if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).remove(WAKE).remove(POCKET_UNLOCK);
         editor.apply();
+        if (!keepSettings) unlockProfiles().clearPocketUnlock();
         link.clear();
         status = "已核对本车和顶部小组件";
         app.changed();

@@ -610,15 +610,13 @@ public final class GalaxyProximityService extends Service {
         var lockChoice = chooseLockProfile(LocalDateTime.now());
         engine.selectLockProfile(lockChoice);
         engine.recordSample(sample, lockChoice != null, unlock, source == SampleSource.CONNECTION, this::chooseUnlockProfile);
-        if (proximity.pocketUnlockMode() != PocketUnlockMode.OFF) {
-            var pocketChoice = unlock ? chooseUnlockProfile() : null;
-            boolean verified = source == SampleSource.CONNECTION && hasLiveKeyLink();
-            boolean watch = shouldWatchPocket(pocketChoice, now)
-                    && (source == SampleSource.BROADCAST || verified);
-            pocket.observe(watch, at, now, rssi > engine.farDbm());
-            if (watch && verified) engine.recordPocketApproach(pocketChoice, pocket.coveredSince(), now);
-            else engine.clearPocketApproach();
-        }
+        var pocketChoice = currentPocketChoice();
+        engine.selectPocketPlan(pocketChoice);
+        boolean watch = shouldWatchPocket(pocketChoice, now);
+        boolean verified = watch && source == SampleSource.CONNECTION && hasLiveKeyLink();
+        pocket.observe(watch && (source == SampleSource.BROADCAST || verified), at, now, rssi > engine.farDbm());
+        if (verified) engine.recordPocketApproach(pocket.coveredSince(), now);
+        else engine.clearPocketApproach();
         if (source == SampleSource.BROADCAST) fastScanUntil = now + FAST_SCAN_IDLE_MS;
         if (pendingLockRetry != null && (!sampleFresh(now)
                 || !engine.inDepartureFarRun()
@@ -635,7 +633,6 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void syncSettings() {
-        engine.setPocketMode(proximity.pocketUnlockMode());
         long sequence = app.actions.nonProximityDispatchSeq();
         if (pocketManualSequence != sequence) {
             pocketManualSequence = sequence;
@@ -736,13 +733,13 @@ public final class GalaxyProximityService extends Service {
     }
 
     private GalaxyUnlockProfiles.Choice currentPocketChoice() {
-        return proximity.pocketUnlockMode() != PocketUnlockMode.OFF && canMonitorUnlock(LocalDateTime.now())
-                ? chooseUnlockProfile() : null;
+        if (!canMonitorUnlock(LocalDateTime.now())) return null;
+        var choice = chooseUnlockProfile();
+        return choice != null && choice.pocketUnlock() ? choice : null;
     }
 
     private boolean pocketUnlockRangeValid() {
-        return proximity.pocketUnlockMode() == PocketUnlockMode.ENABLED
-                && app.actions.nonProximityDispatchSeq() == pocketManualSequence && pendingLockRetry == null
+        return app.actions.nonProximityDispatchSeq() == pocketManualSequence && pendingLockRetry == null
                 && sampleSource == SampleSource.CONNECTION && hasLiveKeyLink()
                 && engine.matchesPocketApproach(currentPocketChoice(), pocket.coveredSince());
     }
@@ -947,7 +944,9 @@ public final class GalaxyProximityService extends Service {
         updateLocation(lastEvaluatedAt);
         if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
         engine.selectLockProfile(chooseLockProfile(now.toLocalDateTime()));
-        boolean watch = shouldWatchPocket(currentPocketChoice(), lastEvaluatedAt);
+        var pocketChoice = currentPocketChoice();
+        engine.selectPocketPlan(pocketChoice);
+        boolean watch = shouldWatchPocket(pocketChoice, lastEvaluatedAt);
         pocket.update(watch, lastEvaluatedAt);
         if (!watch || pocket.coveredSince() < 0L) engine.clearPocketApproach();
         long nowWall = System.currentTimeMillis();
@@ -1329,8 +1328,8 @@ public final class GalaxyProximityService extends Service {
                 + BluetoothKeyDisplay.planMatchStatus(ControlDirection.LOCK, true, proximity.unlockProfiles(),
                 engine.lockProfile(), location, this, localTime));
         if (location.locating() && !"正在定位".equals(profile)) details.add("正在定位");
-        if (proximity.pocketUnlockMode() != PocketUnlockMode.OFF) {
-            details.add("口袋靠近解锁 · " + proximity.pocketUnlockMode().label + " · " + pocket.status(now));
+        if (currentPocketChoice() != null) {
+            details.add("口袋靠近解锁 · " + pocket.status(now));
         }
         GalaxyUnlockProfiles.Choice effective = engine.effectiveUnlockProfile();
         if (effective != null && !effective.equals(engine.upcoming())) details.add("本轮使用 · " + BluetoothKeyDisplay.profileLabel(effective));
