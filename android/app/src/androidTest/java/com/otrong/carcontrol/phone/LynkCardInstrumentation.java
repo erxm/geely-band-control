@@ -206,16 +206,6 @@ public final class LynkCardInstrumentation extends Instrumentation {
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(delayed.equals(List.of("refreshed")), "use the completed refresh after the delayed click binding");
 
-        icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
-        icon.setOnClickListener(ignored -> clicks[0]++);
-        var errors = new ArrayList<String>();
-        widgets.refresh((state, note) -> errors.add(state + "|" + note));
-        var error = refreshFrame(resources, oldTime, false, false);
-        error.setViewVisibility(id(resources, BRAND.packageName, "ll_loading_error", "id"), View.VISIBLE);
-        view.updateAppWidget(error);
-        expect(errors.equals(List.of("cached|领克卡片返回车况读取失败"))
-                && widgets.freshLockObservedAt(card, System.currentTimeMillis()) == 0,
-                "official failure is reported without making the old lock reading fresh");
     }
 
     private static RemoteViews refreshFrame(Resources resources, String reading, boolean loading, boolean authLoading) {

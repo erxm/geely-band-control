@@ -451,12 +451,6 @@ class GalaxyWidgets implements BrandAdapter {
         boolean normal = hasNormalLayout(card);
         if (normal && card == primary()) watchLynkRefresh(card);
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
-        if (normal && config == BrandConfig.LYNKCO && tree.lynkRefreshError(card.view)) {
-            card.validReading = false;
-            card.refreshCompletedAt = -1;
-            if (responding) finishRefresh("cached", "领克卡片返回车况读取失败");
-            return;
-        }
         if (responding && normal && tree.loading(card.view)) {
             refresh.sawLoading = tree.refreshLoading(card.view);
             if (refresh.waitingForButton && refresh.sawLoading) waitForRefreshResult();
@@ -804,7 +798,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         View button = refreshButton(card);
         if (button == null) {
-            if (lynk && hasNormalLayout(card) && !tree.loading(card.view) && !tree.lynkRefreshError(card.view)) {
+            if (lynk && hasNormalLayout(card) && !tree.loading(card.view)) {
                 var waiting = startRefresh(card, LYNK_REFRESH_BUTTON_WAIT_MS);
                 waiting.waitingForButton = true;
                 waiting.waiters.add(result);
@@ -854,7 +848,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private void watchLynkRefresh(Card card) {
         if (refresh == null && config == BrandConfig.LYNKCO && card.latest.updatedAt() > 0 && hasNormalLayout(card)
-                && tree.refreshLoading(card.view)) {
+                && tree.refreshLoading(card.view) && !tree.confirmationVisible(card.view)) {
             startRefresh(card, REFRESH_TIMEOUT_MS).sawLoading = true;
         }
     }
