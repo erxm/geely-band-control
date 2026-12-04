@@ -15,17 +15,17 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 ## 下载
 
-手机端为 **v0.5.42**（构建号 130），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
+手机端为 **v0.5.44**（构建号 132），Watch 5、Vela 完整版和 Lite 为 **v0.5.36**（构建号 123），独立安装助手为 **v0.4.22**（构建号 83）。从旧包名版本升级时，请手动下载安装新版助手，并按[旧包名迁移与重新授权](#旧包名迁移与重新授权)操作。
 
 | 设备 | 安装包 |
 | --- | --- |
-| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.42/pocket-car-control.apk) |
+| Android 手机 | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.44/pocket-car-control.apk) |
 | 小米手环 10 Pro、其他支持 Vela RPK 的圆形或方形手表 | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control.rpk) |
 | 小米手环 9 Pro / 8 Pro、手环 10、小米 Watch S4 | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-lite.rpk) |
 | 支持 APK 侧载的小米 Watch 5 | [Watch 5 APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/wrist-car-control-watch.apk) |
 | Android 安装助手（内置手机与穿戴安装包） | [安装助手 0.4.22 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.4.22/wrist-car-control-installer.apk) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.42) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.42/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v0.5.44) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v0.5.36) · [下载镜像](https://car.otrong.com/) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.5.44/SHA256SUMS.txt) · [穿戴端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.5.36/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)可检查最新稳定版并校验 SHA-256，也可用内置包离线安装手机 APK、Vela 完整版/Lite RPK 和 Watch 5 APK。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端和 Watch 5 都可从「设置 → 桌面图标」切换四套图标。Vela 可选图标包可按[构建说明](docs/development.md)生成。
 
@@ -153,6 +153,7 @@ Android 手机应用「**口袋车控**」可读取**吉利银河、吉利汽车
 
 在「蓝牙钥匙 → 自动车锁方案」中编辑默认方案，或添加家里、公司等地点。每个方案可以分别启用靠近解锁和离开上锁，并独立设置 RSSI 阈值。解锁范围为 `−90 至 −55 dBm`，上锁范围为 `−100 至 −80 dBm`。两个动作同时生效时，上锁信号至少比解锁弱 `5 dB`。例如解锁阈值为 `−90 dBm` 时，上锁需设为 `−95 dBm` 或更远，常规靠近流程也需先在 `−95 dBm` 或更弱的信号下确认远场。保存的地点和时段只在手机本机使用。
 
+- 银河和领克可在默认方案或地点方案的「靠近解锁」下单独开启「口袋补偿」。手机熄屏、接近传感器检测到遮挡时，应用根据当前命中的解锁方案判断是否补偿。新建方案的开关默认关闭。
 - 新建方案保存后可勾选启用。取消勾选会保留设置并重新判定下一次靠近，已有方案升级后继续启用。每条方案可添加多个时段，未设置时段时全天生效。结束早于开始时延续到次日，例如周一 `22:00–次日 02:00` 在周二凌晨仍生效。
 - 位置用于选择动作和距离。位置不可用、地点或时段未匹配、或者同一个动作同时匹配多个地点时，使用该动作的默认方案。可分别关闭两个默认动作。已有地点方案升级后继续用于解锁，默认上锁沿用原有设置。地点是约 1.5 公里的粗略匹配区，接近的地点可以用时段区分。 [Android 近似定位](https://developer.android.com/develop/sensors-and-location/location/permissions#accuracy)
 - 只开靠近自动解锁且关闭默认方案时，监测会在地点方案时段外暂停蓝牙扫描和连接态测距。首页显示下次恢复时间。手机深度休眠时，Android 可能延迟唤醒。开启离开自动上锁时，继续测距以支持上锁。
