@@ -255,6 +255,10 @@ final class KeyPanelSmoke {
             var wake = find(root, "允许唤醒官方钥匙", Switch.class);
             require(wake != null && wake.isEnabled() && !wake.isChecked(), "shared wake is available on the list");
             require(leftAligned(find(root, "允许唤醒官方钥匙", TextView.class)), "shared wake label alignment");
+            var wakeCard = (View) wake.getParent().getParent();
+            var content = (LinearLayout) wakeCard.getParent();
+            require(content.getParent() instanceof ScrollView && content.getChildAt(content.getChildCount() - 1) == wakeCard,
+                    "shared wake is the last item in the plan list");
             wake.performClick();
             require(sharedWake.get(), "shared wake saves immediately");
             require(find(root, "核对车机") != null && find(root, galaxy ? "通知授权" : "打开领克 App") != null,

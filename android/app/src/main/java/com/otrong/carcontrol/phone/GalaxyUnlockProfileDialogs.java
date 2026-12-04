@@ -69,12 +69,6 @@ final class GalaxyUnlockProfileDialogs {
 
     AlertDialog show() {
         LinearLayout content = column();
-        LinearLayout keyWake = surface();
-        Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
-        wake.setEnabled(reviewVehicle != null);
-        wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
-        add(content, keyWake, 0);
-
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
         LinearLayout fallbackEdit = group();
@@ -83,7 +77,7 @@ final class GalaxyUnlockProfileDialogs {
         add(fallbackEdit, summary("编辑  ›"), 7);
         fallbackRow.addView(fallbackEdit, new LinearLayout.LayoutParams(0, -2, 1));
         add(fallback, fallbackRow, 0);
-        add(content, heading("默认方案"), 16);
+        add(content, heading("默认方案"), 0);
         add(content, fallback, 8);
 
         List<GalaxyUnlockProfiles.Profile> places = profiles.profiles();
@@ -127,6 +121,13 @@ final class GalaxyUnlockProfileDialogs {
         }
         add(key, button(galaxy ? "通知授权" : "打开领克 App", keyUtility), 6);
         add(content, key, 18);
+
+        LinearLayout keyWake = surface();
+        Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
+        wake.setEnabled(reviewVehicle != null);
+        wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        add(content, keyWake, 8);
+
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
