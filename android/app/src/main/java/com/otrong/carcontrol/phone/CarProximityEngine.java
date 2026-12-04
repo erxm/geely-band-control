@@ -5,6 +5,7 @@ import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -34,7 +35,7 @@ final class CarProximityEngine {
     private GalaxyProximityPolicy.Proposal observed;
     private boolean refreshRequested;
     private long refreshRequestedAtMs = -1;
-    private enum UnlockPath { NONE, OFFICIAL_WAKE, REGULAR_UNLOCK }
+    private enum UnlockPath { NONE, OFFICIAL_WAKE, REGULAR_UNLOCK, POCKET_UNLOCK }
 
     private String waitingReason = "";
     private GattState boundLink = GattState.UNKNOWN;
@@ -45,6 +46,15 @@ final class CarProximityEngine {
     private long lastWakeActivityAtMs = -1L;
     private boolean departureFarRun;
     private FarEvidence addressChangeFar;
+    private final PocketApproach pocketApproach = new PocketApproach();
+    private GalaxyUnlockProfiles.Choice pocketPlan;
+    private GalaxyUnlockProfiles.Choice pocketBroadcastFar;
+    private boolean pocketSuppressed;
+    private long pocketFarSince = -1;
+    private long pocketRearmAfter = -1;
+    private PocketDeparture pocketDeparture;
+    private boolean pocketConfirmedUnlocked;
+    private long rangingRevision;
 
     CarProximityEngine() {
         this(GalaxyProximityPolicy.Tuning.DEFAULT);
@@ -61,6 +71,7 @@ final class CarProximityEngine {
         revision = nextRevision;
         acceptAfterElapsedMs = nowElapsedMs;
         addressChangeFar = null;
+        cancelPocketDeparture();
         resetDistanceEvidence();
         recordTransition("ANY", "WAITING", "sync_revision=" + nextRevision);
     }
@@ -71,6 +82,9 @@ final class CarProximityEngine {
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         upcoming = null;
         addressChangeFar = null;
+        clearPocketApproach();
+        pocketBroadcastFar = null;
+        pocketFarSince = -1;
     }
 
     long unlockSelectionRevision() { return unlockSelectionRevision; }
@@ -80,6 +94,7 @@ final class CarProximityEngine {
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         lastSampleAtMs = -1;
         departureFarRun = false;
+        resetPocketSamples();
     }
 
     void resetRanging(long nowElapsedMs) {
@@ -116,6 +131,7 @@ final class CarProximityEngine {
         lockPolicy.changeSampleSource();
         unlockPolicy.changeSampleSource();
         departureFarRun = false;
+        resetPocketSamples();
     }
 
     boolean sampleFresh(long now) {
@@ -134,19 +150,24 @@ final class CarProximityEngine {
     GalaxyUnlockProfiles.Choice lockProfile() { return lockProfile; }
 
     void selectLockProfile(GalaxyUnlockProfiles.Choice choice) {
-        if (java.util.Objects.equals(lockProfile, choice)) return;
+        if (Objects.equals(lockProfile, choice)) return;
         lockProfile = choice;
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
         departureFarRun = false;
+        clearPocketApproach();
+        cancelPocketDeparture();
     }
 
     void markUnlocked() {
         unlockPolicy.markUnlocked();
         unlockPath = UnlockPath.REGULAR_UNLOCK;
         unlockPathReachedNear = true;
+        resetPocketSamples();
+        cancelPocketDeparture();
     }
 
     void markOfficialWakeChosen(long nowElapsedMs) {
+        clearPocketApproach();
         unlockPath = UnlockPath.OFFICIAL_WAKE;
         unlockPathReachedNear = sampleFresh(nowElapsedMs) && unlockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR;
         wakeRearmAfterMs = -1L;
@@ -232,6 +253,7 @@ final class CarProximityEngine {
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
+        if (!Objects.equals(next, upcoming)) clearPocketApproach();
         if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
         if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) addressChangeFar = null;
         upcoming = next;
@@ -257,6 +279,7 @@ final class CarProximityEngine {
         if (lastSampleAtMs >= 0 && at - lastSampleAtMs > tuning.sampleAgeMs()) {
             departureFarRun = false;
         }
+        if (lastSampleAtMs >= 0 && at - lastSampleAtMs > GalaxyProximityPolicy.SAMPLE_AGE_MS) resetPocketSamples();
         if (unlockEnabled) {
             restoreFarAfterAddressChange(now, profileChooser);
         } else {
@@ -304,7 +327,141 @@ final class CarProximityEngine {
         }
         lastSampleAtMs = at;
         lastRssi = rssi;
+        recordPocketDeparture(lockEnabled, at, rssi);
+        rearmPocketVisit(unlockEnabled && upcoming != null, at);
         return true;
+    }
+
+    void selectPocketPlan(GalaxyUnlockProfiles.Choice choice) {
+        var next = choice != null && choice.pocketUnlock() ? choice : null;
+        if (Objects.equals(pocketPlan, next)) return;
+        pocketPlan = next;
+        clearPocketApproach();
+        pocketBroadcastFar = null;
+    }
+
+    boolean pocketMonitoring(long now) {
+        return pocketPlan != null && !pocketSuppressed
+                && (!unlockPathChosenThisApproach() || pocketApproach.confirmationPending(now));
+    }
+
+    void observePocketFar(CarProximityEngine broadcast, GalaxyUnlockProfiles.Choice choice, long now) {
+        if (choice != null && choice.equals(pocketPlan) && broadcast.unlockPolicy.confirmedFarFor(now, choice)) {
+            pocketBroadcastFar = choice;
+        }
+    }
+
+    void recordPocketApproach(long coveredAt, long now) {
+        var choice = pocketPlan;
+        boolean confirming = pocketApproach.confirmationPending(now);
+        boolean far = choice != null && (choice.equals(pocketBroadcastFar)
+                || unlockPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY && choice.equals(unlockPolicy.sensitivity()));
+        if (!pocketMonitoring(now) || !sampleFresh(now) || choice == null || !Objects.equals(upcoming, choice)
+                || (!far && !confirming)) {
+            clearPocketApproach();
+            return;
+        }
+        int farDbm = unlockPolicy.farThreshold(choice);
+        if (lockProfile != null) farDbm = Math.max(farDbm, lockProfile.dbm());
+        int threshold = PocketApproach.threshold(choice.dbm(), farDbm);
+        var previous = pocketApproach.pending(now, tuning.requestAgeMs());
+        pocketApproach.record(choice, coveredAt, threshold, lastRssi, unlockPolicy.medianRssi(),
+                unlockPolicy.smoothedRssi(), lastSampleAtMs, tuning);
+        var next = pocketApproach.pending(now, tuning.requestAgeMs());
+        if (next != null && next != previous) {
+            recordTransition("UNLOCK", "POCKET_NEAR",
+                    "原始 " + lastRssi + " dBm · 滤波 " + unlockPolicy.smoothedRssi()
+                            + " dBm · 门槛 " + threshold + " dBm");
+        }
+    }
+
+    void clearPocketApproach() { pocketApproach.clear(); }
+
+    void suppressPocketVisit(long now) {
+        clearPocketApproach();
+        cancelPocketDeparture();
+        pocketBroadcastFar = null;
+        pocketSuppressed = true;
+        pocketFarSince = -1;
+        pocketRearmAfter = now;
+    }
+
+    boolean matchesPocketApproach(GalaxyUnlockProfiles.Choice choice, long coveredAt) {
+        return pocketPlan != null && pocketPlan.equals(choice) && pocketApproach.matches(choice, coveredAt);
+    }
+
+    boolean canConfirmPocketUnlock(GalaxyProximityPolicy.Proposal expected, GalaxyUnlockProfiles.Choice choice,
+                                   long coveredAt, long now) {
+        return pocketPlan != null && pocketPlan.equals(choice)
+                && pocketApproach.canConfirm(expected, choice, coveredAt, now);
+    }
+
+    void markPocketUnlocked(GalaxyProximityPolicy.Proposal proposal, long now, long wall, boolean awaitConfirmation) {
+        if (!pocketApproach.delivered(proposal, now, awaitConfirmation)) clearPocketApproach();
+        unlockPath = UnlockPath.POCKET_UNLOCK;
+        pocketFarSince = -1;
+        pocketRearmAfter = now;
+        pocketBroadcastFar = null;
+        observed = null;
+        clearRefreshState();
+        cancelPocketDeparture();
+        if (lockProfile != null && lockPolicy.visit() != GalaxyProximityPolicy.Visit.NEAR) {
+            pocketDeparture = new PocketDeparture(now, wall, lockProfile);
+        }
+        recordTransition("UNLOCK", "POCKET_DISPATCHED", "等待官方锁态回读");
+    }
+
+    long pocketUnlockDispatchWall() { return pocketDeparture == null ? 0L : pocketDeparture.dispatchedWall; }
+    long rangingRevision() { return rangingRevision; }
+    int pocketDepartureDbm() { return pocketDeparture == null ? Integer.MIN_VALUE : pocketDeparture.departureDbm(); }
+
+    void updatePocketDepartureEvidence(GalaxyKeyLockDeliveryPolicy.LockEvidence evidence, long nowWall) {
+        if (pocketDeparture == null) return;
+        if (evidence.conflict() || evidence.known() && evidence.locked()
+                && evidence.observedWallMs() > pocketDeparture.dispatchedWall) {
+            cancelPocketDeparture();
+        } else {
+            pocketConfirmedUnlocked = GalaxyKeyLockDeliveryPolicy.confirmsPocketUnlock(
+                    evidence, pocketDeparture.dispatchedWall, nowWall);
+        }
+    }
+
+    void cancelPocketDeparture() {
+        pocketDeparture = null;
+        pocketConfirmedUnlocked = false;
+    }
+
+    private void resetPocketSamples() {
+        rangingRevision++;
+        clearPocketApproach();
+        pocketBroadcastFar = null;
+        pocketFarSince = -1;
+        if (pocketDeparture != null) pocketDeparture.resetSamples();
+    }
+
+    private void recordPocketDeparture(boolean lockEnabled, long at, int raw) {
+        if (pocketDeparture == null) return;
+        if (!lockEnabled || !pocketDeparture.forProfile(lockProfile)
+                || lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR) {
+            cancelPocketDeparture();
+        } else {
+            pocketDeparture.record(lockPolicy, raw, at, tuning);
+        }
+    }
+
+    private void rearmPocketVisit(boolean unlockEnabled, long at) {
+        if (unlockPath != UnlockPath.POCKET_UNLOCK && !pocketSuppressed) return;
+        if (at <= pocketRearmAfter) return;
+        boolean far = unlockEnabled && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR;
+        if (!far) pocketFarSince = -1;
+        else if (pocketFarSince < 0) pocketFarSince = at;
+        else if (at - pocketFarSince >= GalaxyProximityPolicy.Tuning.DEFAULT.returnDwellMs()) {
+            if (unlockPath == UnlockPath.POCKET_UNLOCK) clearUnlockPath();
+            pocketSuppressed = false;
+            pocketFarSince = -1;
+            pocketRearmAfter = -1;
+            clearPocketApproach();
+        }
     }
 
     private void restoreFarAfterAddressChange(long now, Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
@@ -327,7 +484,7 @@ final class CarProximityEngine {
     }
 
     private void observeUnlockPath(long at, GalaxyProximityPolicy.Visit previousVisit) {
-        if (unlockPath == UnlockPath.NONE) return;
+        if (unlockPath == UnlockPath.NONE || unlockPath == UnlockPath.POCKET_UNLOCK) return;
         // A sample received after a link check can have been taken before the silence threshold.
         if (at < wakeRearmAfterMs) wakeRearmAfterMs = -1L;
         observeWakeSilence(at);
@@ -345,7 +502,13 @@ final class CarProximityEngine {
         GalaxyProximityPolicy.Proposal lock = lockPolicy.pending(nowElapsedMs);
         GalaxyProximityPolicy.Proposal unlock = unlockPolicy.pending(nowElapsedMs);
         if (lock != null && lock.direction() == ControlDirection.LOCK) return lock;
-        return unlock != null && unlock.direction() == ControlDirection.UNLOCK ? unlock : null;
+        if (pocketDeparture != null) {
+            var departure = pocketDeparture.pending(nowElapsedMs, lockPolicy.lastNearAt(), pocketConfirmedUnlocked, tuning);
+            if (departure != null) return departure;
+        }
+        if (unlock != null && unlock.direction() == ControlDirection.UNLOCK) return unlock;
+        return pocketPlan != null && !pocketSuppressed && !unlockPathChosenThisApproach()
+                ? pocketApproach.pending(nowElapsedMs, tuning.requestAgeMs()) : null;
     }
 
     GalaxyProximityPolicy activePolicy(ControlDirection direction) {
@@ -383,6 +546,21 @@ final class CarProximityEngine {
     void consumeProposal(ControlDirection direction) {
         recordTransition("PROPOSAL:" + direction, "CONSUMED", waitingReason.isEmpty() ? "completed" : waitingReason);
         activePolicy(direction).consume();
+        if (direction == ControlDirection.UNLOCK && unlockPath != UnlockPath.POCKET_UNLOCK) clearPocketApproach();
+        else if (direction == ControlDirection.LOCK) cancelPocketDeparture();
+        observed = null;
+        clearRefreshState();
+    }
+
+    void consumeProposal(GalaxyProximityPolicy.Proposal proposal) {
+        if (proposal.pocketUnlock()) {
+            clearPocketApproach();
+        } else if (proposal.pocketDeparture()) {
+            cancelPocketDeparture();
+        } else {
+            consumeProposal(proposal.direction());
+            return;
+        }
         observed = null;
         clearRefreshState();
     }
@@ -400,6 +578,10 @@ final class CarProximityEngine {
     boolean isProposalValid(ControlDirection direction, long currentRevision, long nowElapsedMs,
                             GalaxyProximityPolicy.Proposal proposal, LocalDateTime wallClockNow) {
         GalaxyProximityPolicy policy = activePolicy(direction);
+        if (proposal.pocketUnlock() || proposal.pocketDeparture()) {
+            return revision == currentRevision && nextProposal(nowElapsedMs) == proposal
+                    && (proposal.pocketDeparture() || upcoming != null && upcoming.activeAt(wallClockNow));
+        }
         return revision == currentRevision
                 && policy.pending(nowElapsedMs) == proposal
                 && (direction == ControlDirection.LOCK || policy.sensitivity().activeAt(wallClockNow));
@@ -416,6 +598,10 @@ final class CarProximityEngine {
         clearRefreshState();
         boundLink = GattState.UNKNOWN;
         clearUnlockPath();
+        pocketPlan = null;
+        pocketSuppressed = false;
+        pocketRearmAfter = -1;
+        cancelPocketDeparture();
         departureFarRun = false;
         transitions.clear();
     }

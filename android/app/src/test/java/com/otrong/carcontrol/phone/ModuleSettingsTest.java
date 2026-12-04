@@ -92,7 +92,7 @@ public final class ModuleSettingsTest {
         return (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "contains" -> saved.containsKey(args[0]);
-                    case "getString", "getBoolean" -> saved.getOrDefault(args[0], args[1]);
+                    case "getString", "getBoolean", "getInt" -> saved.getOrDefault(args[0], args[1]);
                     case "edit" -> editor();
                     default -> throw new UnsupportedOperationException(method.getName());
                 });

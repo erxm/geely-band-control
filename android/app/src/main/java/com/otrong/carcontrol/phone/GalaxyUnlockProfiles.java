@@ -35,8 +35,10 @@ final class GalaxyUnlockProfiles {
     private static final String PROFILES = "galaxyUnlock.placeProfiles";
     private static final String FALLBACK = "galaxyUnlock.defaultDbm";
     private static final String FALLBACK_ENABLED = "galaxyUnlock.defaultEnabled";
+    private static final String FALLBACK_POCKET = "galaxyUnlock.defaultPocketUnlock";
     private static final String LOCK_FALLBACK = "galaxyUnlock.defaultLockDbm";
     private static final String LOCK_FALLBACK_ENABLED = "galaxyUnlock.defaultLockEnabled";
+    private static final String POCKET = "pocketUnlock";
 
     record Point(double latitude, double longitude, double accuracy) {
         boolean usable() {
@@ -72,7 +74,11 @@ final class GalaxyUnlockProfiles {
         private boolean includesDay(DayOfWeek day) { return (days & (1 << (day.getValue() - 1))) != 0; }
     }
 
-    record Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
+    record Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm, boolean pocketUnlock) {
+        Actions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
+            this(unlock, unlockDbm, lock, lockDbm, false);
+        }
+
         Actions {
             unlockDbm = clamp(unlockDbm);
             lockDbm = Math.max(MIN_LOCK_DBM, Math.min(MAX_LOCK_DBM, lockDbm));
@@ -102,16 +108,21 @@ final class GalaxyUnlockProfiles {
         }
 
         boolean enabled(ControlDirection direction) { return enabled && actions.enabled(direction); }
-        Choice choice(ControlDirection direction) { return new Choice(name, actions.dbm(direction), periods); }
+        Choice choice(ControlDirection direction) {
+            String pocketPlan = direction == ControlDirection.UNLOCK && actions.pocketUnlock() ? id : null;
+            return new Choice(name, actions.dbm(direction), periods, false, pocketPlan);
+        }
 
         Profile withEnabled(boolean enabled) {
             return new Profile(id, name, point, actions, periods, nearbyAddress, enabled);
         }
     }
 
-    record Choice(String name, int dbm, List<Period> periods, boolean fallback) {
+    record Choice(String name, int dbm, List<Period> periods, boolean fallback, String pocketPlanId) {
+        Choice(String name, int dbm, List<Period> periods, boolean fallback) { this(name, dbm, periods, fallback, null); }
         Choice(String name, int dbm, List<Period> periods) { this(name, dbm, periods, false); }
 
+        boolean pocketUnlock() { return pocketPlanId != null; }
         boolean activeAt(LocalDateTime time) { return activeDuring(periods, time); }
     }
 
@@ -125,19 +136,37 @@ final class GalaxyUnlockProfiles {
     private long selectionRevision;
 
     GalaxyUnlockProfiles(SharedPreferences prefs) {
+        this(prefs, 0);
+    }
+
+    GalaxyUnlockProfiles(SharedPreferences prefs, int legacyPocketMode) {
         this.prefs = prefs;
+        // The former brand preference used 2 to opt in to unlock and 1 for diagnostics.
+        boolean migratePocket = !prefs.contains(FALLBACK_POCKET);
+        boolean legacyPocketEnabled = migratePocket && legacyPocketMode == 2;
         defaults = restoredActions(prefs.getBoolean(FALLBACK_ENABLED, true), prefs.getInt(FALLBACK, DEFAULT_DBM),
-                prefs.getBoolean(LOCK_FALLBACK_ENABLED, true), prefs.getInt(LOCK_FALLBACK, DEFAULT_LOCK_DBM));
+                prefs.getBoolean(LOCK_FALLBACK_ENABLED, true), prefs.getInt(LOCK_FALLBACK, DEFAULT_LOCK_DBM),
+                prefs.getBoolean(FALLBACK_POCKET, legacyPocketEnabled));
+        SharedPreferences.Editor migration = migratePocket
+                ? prefs.edit().putBoolean(FALLBACK_POCKET, defaults.pocketUnlock()) : null;
         try {
             JSONArray saved = new JSONArray(prefs.getString(PROFILES, "[]"));
+            boolean changed = false;
             for (int index = 0; index < saved.length(); index++) {
                 JSONObject entry = saved.optJSONObject(index);
-                Profile profile = entry == null ? null : decode(entry);
-                if (profile != null) profiles.put(profile.id(), profile);
+                Profile profile = entry == null ? null : decode(entry, legacyPocketEnabled);
+                if (profile == null) continue;
+                profiles.put(profile.id(), profile);
+                if (legacyPocketEnabled && !entry.has(POCKET)) {
+                    entry.put(POCKET, true);
+                    changed = true;
+                }
             }
+            if (migration != null && changed) migration.putString(PROFILES, saved.toString());
         } catch (JSONException invalid) {
             // Missing or unreadable settings fall back to the standard sensitivity.
         }
+        if (migration != null) migration.apply();
     }
 
     Actions defaults() { return defaults; }
@@ -168,7 +197,8 @@ final class GalaxyUnlockProfiles {
         defaults = settings;
         selectionRevision++;
         prefs.edit().putBoolean(FALLBACK_ENABLED, settings.unlock()).putInt(FALLBACK, settings.unlockDbm())
-                .putBoolean(LOCK_FALLBACK_ENABLED, settings.lock()).putInt(LOCK_FALLBACK, settings.lockDbm()).apply();
+                .putBoolean(LOCK_FALLBACK_ENABLED, settings.lock()).putInt(LOCK_FALLBACK, settings.lockDbm())
+                .putBoolean(FALLBACK_POCKET, settings.pocketUnlock()).apply();
     }
 
     void save(Profile profile) {
@@ -183,6 +213,25 @@ final class GalaxyUnlockProfiles {
         Profile profile = profiles.get(id);
         if (profile == null || profile.enabled() == enabled) return;
         save(profile.withEnabled(enabled));
+    }
+
+    void clearPocketUnlock() {
+        boolean changed = defaults.pocketUnlock();
+        if (changed) defaults = withoutPocketUnlock(defaults);
+        for (var entry : profiles.entrySet()) {
+            Profile profile = entry.getValue();
+            if (!profile.actions().pocketUnlock()) continue;
+            entry.setValue(new Profile(profile.id(), profile.name(), profile.point(), withoutPocketUnlock(profile.actions()),
+                    profile.periods(), profile.nearbyAddress(), profile.enabled()));
+            changed = true;
+        }
+        if (!changed) return;
+        selectionRevision++;
+        prefs.edit().putBoolean(FALLBACK_POCKET, false).putString(PROFILES, encodeProfiles()).apply();
+    }
+
+    private static Actions withoutPocketUnlock(Actions actions) {
+        return new Actions(actions.unlock(), actions.unlockDbm(), actions.lock(), actions.lockDbm());
     }
 
     void remove(String id) {
@@ -248,7 +297,9 @@ final class GalaxyUnlockProfiles {
     }
 
     private Choice chooseFor(ControlDirection direction, Point location, LocalDateTime time) {
-        Choice fallback = defaults.enabled(direction) ? new Choice("其他地点", defaults.dbm(direction), List.of(), true) : null;
+        String pocketPlan = direction == ControlDirection.UNLOCK && defaults.pocketUnlock() ? "" : null;
+        Choice fallback = defaults.enabled(direction)
+                ? new Choice("其他地点", defaults.dbm(direction), List.of(), true, pocketPlan) : null;
         return choose(profiles.values(), fallback, location, time, direction);
     }
 
@@ -274,10 +325,10 @@ final class GalaxyUnlockProfiles {
 
     static int clamp(int dbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, dbm)); }
 
-    private static Actions restoredActions(boolean unlock, int unlockDbm, boolean lock, int lockDbm) {
-        Actions actions = new Actions(unlock, unlockDbm, lock, lockDbm);
+    private static Actions restoredActions(boolean unlock, int unlockDbm, boolean lock, int lockDbm, boolean pocket) {
+        Actions actions = new Actions(unlock, unlockDbm, lock, lockDbm, pocket);
         return actions.distancesValid() ? actions : new Actions(true, actions.unlockDbm(),
-                true, maxLockDbm(actions.unlockDbm()));
+                true, maxLockDbm(actions.unlockDbm()), pocket);
     }
 
     private static void validateDistances(Actions actions) {
@@ -285,6 +336,10 @@ final class GalaxyUnlockProfiles {
     }
 
     private void persist() {
+        prefs.edit().putString(PROFILES, encodeProfiles()).apply();
+    }
+
+    private String encodeProfiles() {
         JSONArray saved = new JSONArray();
         for (Profile profile : profiles.values()) {
             try {
@@ -293,7 +348,7 @@ final class GalaxyUnlockProfiles {
                 throw new IllegalArgumentException("Invalid unlock profile", invalid);
             }
         }
-        prefs.edit().putString(PROFILES, saved.toString()).apply();
+        return saved.toString();
     }
 
     static JSONObject encode(Profile profile) throws JSONException {
@@ -305,11 +360,15 @@ final class GalaxyUnlockProfiles {
                 .put("lat", profile.point().latitude()).put("lon", profile.point().longitude())
                 .put("accuracy", profile.point().accuracy()).put("dbm", profile.actions().unlockDbm()).put("periods", periods)
                 .put("unlock", profile.actions().unlock()).put("lock", profile.actions().lock())
-                .put("lockDbm", profile.actions().lockDbm())
+                .put("lockDbm", profile.actions().lockDbm()).put(POCKET, profile.actions().pocketUnlock())
                 .put("nearbyAddress", profile.nearbyAddress()).put("enabled", profile.enabled());
     }
 
     static Profile decode(JSONObject entry) {
+        return decode(entry, false);
+    }
+
+    private static Profile decode(JSONObject entry, boolean legacyPocketEnabled) {
         String id = entry.optString("id");
         String name = entry.optString("name").trim();
         Point point = new Point(entry.optDouble("lat"), entry.optDouble("lon"), entry.optDouble("accuracy"));
@@ -326,7 +385,8 @@ final class GalaxyUnlockProfiles {
             }
         }
         Actions actions = restoredActions(entry.optBoolean("unlock", true), entry.optInt("dbm", DEFAULT_DBM),
-                entry.optBoolean("lock", false), entry.optInt("lockDbm", DEFAULT_LOCK_DBM));
+                entry.optBoolean("lock", false), entry.optInt("lockDbm", DEFAULT_LOCK_DBM),
+                entry.optBoolean(POCKET, legacyPocketEnabled));
         return new Profile(id, name, point, actions, periods,
                 entry.optString("nearbyAddress", ""), entry.optBoolean("enabled", true));
     }

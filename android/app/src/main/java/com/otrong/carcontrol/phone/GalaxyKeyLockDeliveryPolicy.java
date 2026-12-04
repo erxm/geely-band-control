@@ -25,12 +25,18 @@ final class GalaxyKeyLockDeliveryPolicy {
         final long sentAtMs;
         final long sentWallMs;
         final long manualDispatchSeq;
+        final int departureLimitDbm;
         private Refresh refresh = Refresh.NOT_STARTED;
 
         PendingRetry(long sentAtMs, long sentWallMs, long manualDispatchSeq) {
+            this(sentAtMs, sentWallMs, manualDispatchSeq, Integer.MAX_VALUE);
+        }
+
+        PendingRetry(long sentAtMs, long sentWallMs, long manualDispatchSeq, int departureLimitDbm) {
             this.sentAtMs = sentAtMs;
             this.sentWallMs = sentWallMs;
             this.manualDispatchSeq = manualDispatchSeq;
+            this.departureLimitDbm = departureLimitDbm;
         }
 
         boolean beginRefresh() {
@@ -110,5 +116,10 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && lockObservedAtMs > unlockDispatchedAtMs
                 && nowMs >= lockObservedAtMs
                 && (nowMs - lockObservedAtMs) <= MAX_CONFIRMED_LOCK_AGE_MS;
+    }
+
+    static boolean confirmsPocketUnlock(LockEvidence evidence, long afterWallMs, long nowWallMs) {
+        return hasFreshConfirmedLock(evidence.known() && !evidence.conflict() && !evidence.locked(),
+                evidence.observedWallMs(), afterWallMs, nowWallMs);
     }
 }

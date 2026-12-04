@@ -744,9 +744,12 @@ public final class MainActivity extends Activity {
         item.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
         themeStyles.bind(item, (view, palette) -> applyButtonBackground(view, palette, false));
         LinearLayout copy = column();
-        add(copy, text(label, 15, INK, false), 0);
+        TextView title = text(label, 15, INK, false);
+        title.setGravity(Gravity.START | Gravity.TOP);
+        add(copy, title, 0);
         item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         TextView detail = text(summary, 13, MUTED, false);
+        detail.setGravity(Gravity.START | Gravity.TOP);
         add(copy, detail, 2);
         TextView chevron = text("›", 22, MUTED, false);
         chevron.setPaddingRelative(dp(8), 0, 0, 0);

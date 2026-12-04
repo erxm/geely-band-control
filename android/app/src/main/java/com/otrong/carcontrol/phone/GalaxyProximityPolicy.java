@@ -47,8 +47,12 @@ final class GalaxyProximityPolicy {
         Band(String label) { this.label = label; }
     }
     private record Sample(long at, int rssi) {}
-    record Proposal(ControlDirection direction, long at, boolean approachFallback) {
-        Proposal(ControlDirection direction, long at) { this(direction, at, false); }
+    enum ProposalSource { STANDARD, APPROACH_FALLBACK, POCKET_UNLOCK, POCKET_DEPARTURE }
+    record Proposal(ControlDirection direction, long at, ProposalSource source) {
+        Proposal(ControlDirection direction, long at) { this(direction, at, ProposalSource.STANDARD); }
+        boolean approachFallback() { return source == ProposalSource.APPROACH_FALLBACK; }
+        boolean pocketUnlock() { return source == ProposalSource.POCKET_UNLOCK; }
+        boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
     }
 
     private final Tuning tuning;
@@ -65,6 +69,7 @@ final class GalaxyProximityPolicy {
     private Proposal pending;
     private boolean smoothInitialized;
     private double smoothDbm;
+    private int medianRssi;
     private boolean relockRecoveryUsed;
     private boolean unlockedThisVisit;
     private long approachWeakSince = -1;
@@ -105,7 +110,7 @@ final class GalaxyProximityPolicy {
         return sustainedFarAt(now) && strongestFarDbm <= requiredFar;
     }
 
-    private int farThreshold(GalaxyUnlockProfiles.Choice choice) {
+    int farThreshold(GalaxyUnlockProfiles.Choice choice) {
         return Math.min(tuning.farDbm(), choice.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM);
     }
 
@@ -115,6 +120,8 @@ final class GalaxyProximityPolicy {
     }
 
     int smoothedRssi() { return smoothInitialized ? (int) Math.round(smoothDbm) : Integer.MIN_VALUE; }
+    int medianRssi() { return medianRssi; }
+    long lastNearAt() { return lastNearAt; }
 
     GalaxyUnlockProfiles.Choice sensitivity() { return sensitivity; }
 
@@ -143,6 +150,7 @@ final class GalaxyProximityPolicy {
         int[] values = samples.stream().mapToInt(Sample::rssi).toArray();
         Arrays.sort(values);
         int median = values[values.length / 2];
+        medianRssi = median;
         if (!smoothInitialized || prevSampleAt < 0) {
             smoothDbm = rssi;
             smoothInitialized = true;
@@ -176,7 +184,9 @@ final class GalaxyProximityPolicy {
 
         if (band == Band.NEAR && visit != Visit.NEAR && at - bandSince >= tuning.nearDwellMs()) {
             if (visit == Visit.AWAY) pending = new Proposal(ControlDirection.UNLOCK, at);
-            else if (trackApproach && approachCrossedMiddle) pending = new Proposal(ControlDirection.UNLOCK, at, true);
+            else if (trackApproach && approachCrossedMiddle) {
+                pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.APPROACH_FALLBACK);
+            }
             clearApproach();
             visit = Visit.NEAR;
             nearEnteredAt = at;
