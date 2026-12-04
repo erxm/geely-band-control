@@ -31,6 +31,32 @@ public final class MiHomeCommandListTest {
         assertEquals("已配置", status(after, "GALAXY_V1:FIND"));
     }
 
+    @Test public void galaxyCloseCodeUsesEitherWindowSlotWithoutChangingTheOpeningCodes() {
+        BrandConfig brand = BrandConfig.GALAXY;
+        String vent = brand.slots.get(0);
+        String full = brand.slots.get(1);
+        var ventOpen = control(brand, CARD, vent, ControlDirection.OPEN, null);
+        var ventClose = control(brand, CARD, vent, ControlDirection.CLOSE, null);
+        var fullOpen = control(brand, CARD, full, ControlDirection.OPEN, null);
+        var fullClose = control(brand, CARD, full, ControlDirection.CLOSE, null);
+
+        var vented = MiHomeCommandList.read(brand, CARD, true, Set.of(vent),
+                Map.of(CarAction.WINDOW_VENT, ventClose));
+        assertEquals("已配置", status(vented, "GALAXY_V1:WINDOW_CLOSE"));
+        assertEquals("已配置 · 当前方向不可用", status(vented, "GALAXY_V1:WINDOW_VENT"));
+        assertEquals("未配置", status(vented, "GALAXY_V1:WINDOW_OPEN"));
+
+        var fullyOpen = MiHomeCommandList.read(brand, CARD, true, Set.of(vent, full),
+                Map.of(CarAction.WINDOW_VENT, ventOpen, CarAction.WINDOW_OPEN, fullClose));
+        assertEquals("已配置", status(fullyOpen, "GALAXY_V1:WINDOW_CLOSE"));
+
+        var closed = MiHomeCommandList.read(brand, CARD, true, Set.of(vent, full),
+                Map.of(CarAction.WINDOW_VENT, ventOpen, CarAction.WINDOW_OPEN, fullOpen));
+        assertEquals("已配置 · 当前方向不可用", status(closed, "GALAXY_V1:WINDOW_CLOSE"));
+        assertEquals("已配置", status(closed, "GALAXY_V1:WINDOW_OPEN"));
+        assertEquals("已配置", status(closed, "GALAXY_V1:WINDOW_VENT"));
+    }
+
     @Test public void unreadableAndPartialCardsDoNotAssertAbsence() {
         BrandConfig brand = BrandConfig.GEELY;
         String first = brand.slots.get(0);

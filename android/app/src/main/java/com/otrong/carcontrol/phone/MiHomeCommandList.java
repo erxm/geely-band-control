@@ -20,7 +20,7 @@ final class MiHomeCommandList {
 
     static Snapshot read(BrandConfig brand, int cardId, boolean readable, Set<String> visibleSlots,
                          Map<CarAction, BrandAdapter.Control> controls) {
-        Map<CarAction, BrandAdapter.Target> targets = new LinkedHashMap<>();
+        Map<CarAction, BrandAdapter.Control> visibleControls = new LinkedHashMap<>();
         Set<String> resolvedSlots = new LinkedHashSet<>();
         Set<String> functions = new LinkedHashSet<>();
         if (readable) {
@@ -30,7 +30,7 @@ final class MiHomeCommandList {
                         || !visibleSlots.contains(target.slot())) return;
                 String label = brand == BrandConfig.LYNKCO ? target.lynkCategory() : action.label;
                 if (label.isEmpty()) return;
-                targets.put(action, target);
+                visibleControls.put(action, control);
                 resolvedSlots.add(target.slot());
                 functions.add("锁".equals(label) ? "车锁" : label);
             });
@@ -43,14 +43,14 @@ final class MiHomeCommandList {
 
         List<Row> rows = new ArrayList<>();
         for (MiHomeVoice.Command command : MiHomeVoice.commands(brand.namespace)) {
-            rows.add(new Row(label(brand, command), status(brand, command, targets, state),
+            rows.add(new Row(label(brand, command), status(brand, command, visibleControls, state),
                     brand.namespace + ":" + command.name()));
         }
         return new Snapshot(state, List.copyOf(functions), List.copyOf(rows));
     }
 
     private static String status(BrandConfig brand, MiHomeVoice.Command command,
-                                 Map<CarAction, BrandAdapter.Target> targets, CardState state) {
+                                 Map<CarAction, BrandAdapter.Control> controls, CardState state) {
         if (command == MiHomeVoice.Command.TEST) return "仅测试通知接收";
         LynkConfirmation toggle = MiHomeVoice.toggle(brand.namespace, command);
         String missing = switch (state) {
@@ -59,12 +59,16 @@ final class MiHomeCommandList {
             case PARTIAL, UNREADABLE -> "配置待确认";
         };
         if (toggle != null) {
-            long matches = targets.values().stream().filter(target -> ActionRouter.matchesLynkToggle(target, toggle)).count();
+            long matches = controls.values().stream().map(BrandAdapter.Control::target)
+                    .filter(target -> ActionRouter.matchesLynkToggle(target, toggle)).count();
             if (matches > 1) return "已配置 · 有多个同类按钮";
             return matches == 1 ? "已配置" : missing;
         }
-        BrandAdapter.Target target = targets.get(MiHomeVoice.action(brand.namespace, command));
-        if (target == null) return missing;
+        CarAction action = command == MiHomeVoice.Command.WINDOW_CLOSE
+                ? WindowControl.preferredCloseAction(controls) : MiHomeVoice.action(brand.namespace, command);
+        BrandAdapter.Control control = controls.get(action);
+        if (control == null) return missing;
+        BrandAdapter.Target target = control.target();
         if (command.directionBlock(target.direction()).isEmpty()) return "已配置";
         return target.direction() == null ? "已配置 · 当前方向待确认" : "已配置 · 当前方向不可用";
     }

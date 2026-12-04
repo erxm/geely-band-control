@@ -2,6 +2,10 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import java.util.Map;
+
+import static com.otrong.carcontrol.phone.CarAction.WINDOW_OPEN;
+import static com.otrong.carcontrol.phone.CarAction.WINDOW_VENT;
 import static com.otrong.carcontrol.phone.ControlDirection.CLOSE;
 import static com.otrong.carcontrol.phone.ControlDirection.OPEN;
 import static org.junit.Assert.assertEquals;
@@ -15,5 +19,31 @@ public final class WindowControlTest {
         WindowControl.Decision unknown = WindowControl.resolve(null);
         assertNull(unknown.direction());
         assertFalse(unknown.blockedReason().isEmpty());
+    }
+
+    @Test public void closeSelectsTheWindowSlotWithTheClosingDirection() {
+        var open = control(OPEN, "");
+        var close = control(CLOSE, "");
+        assertEquals(WINDOW_VENT, WindowControl.preferredCloseAction(Map.of(WINDOW_VENT, close)));
+        assertEquals(WINDOW_VENT, WindowControl.preferredCloseAction(Map.of(WINDOW_VENT, close, WINDOW_OPEN, open)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredCloseAction(Map.of(WINDOW_VENT, open, WINDOW_OPEN, close)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredCloseAction(Map.of(WINDOW_VENT, close, WINDOW_OPEN, close)));
+    }
+
+    @Test public void closePrefersAnUnblockedButtonAndKeepsTheFallbackForRejection() {
+        var close = control(CLOSE, "");
+        var loading = control(CLOSE, "加载中");
+        assertEquals(WINDOW_VENT, WindowControl.preferredCloseAction(Map.of(WINDOW_VENT, close, WINDOW_OPEN, loading)));
+
+        var openOnly = Map.of(WINDOW_VENT, control(OPEN, ""));
+        var selected = openOnly.get(WindowControl.preferredCloseAction(openOnly));
+        assertEquals(OPEN, selected.target().direction());
+        assertFalse(MiHomeVoice.Command.WINDOW_CLOSE.directionBlock(selected.target().direction()).isEmpty());
+    }
+
+    private static BrandAdapter.Control control(ControlDirection direction, String blockedReason) {
+        var target = new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 1, 1, "window", "", "", "",
+                direction, null, 0);
+        return new BrandAdapter.Control(target, blockedReason);
     }
 }
