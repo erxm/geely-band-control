@@ -46,6 +46,7 @@ final class CarProximityEngine {
     private long lastWakeActivityAtMs = -1L;
     private boolean departureFarRun;
     private FarEvidence addressChangeFar;
+    private final LateConnectionApproach lateConnection = new LateConnectionApproach();
     private final PocketApproach pocketApproach = new PocketApproach();
     private GalaxyUnlockProfiles.Choice pocketPlan;
     private GalaxyUnlockProfiles.Choice pocketBroadcastFar;
@@ -70,6 +71,7 @@ final class CarProximityEngine {
         if (revision == nextRevision) return;
         revision = nextRevision;
         acceptAfterElapsedMs = nowElapsedMs;
+        lateConnection.clear();
         addressChangeFar = null;
         cancelPocketDeparture();
         resetDistanceEvidence();
@@ -79,6 +81,7 @@ final class CarProximityEngine {
     void syncUnlockSelection(long nextRevision) {
         if (unlockSelectionRevision == nextRevision) return;
         unlockSelectionRevision = nextRevision;
+        lateConnection.clear();
         unlockPolicy = new GalaxyProximityPolicy(tuning);
         upcoming = null;
         addressChangeFar = null;
@@ -98,6 +101,7 @@ final class CarProximityEngine {
     }
 
     void resetRanging(long nowElapsedMs) {
+        lateConnection.clear();
         acceptAfterElapsedMs = nowElapsedMs;
         resetDistanceEvidence();
         upcoming = null;
@@ -159,10 +163,13 @@ final class CarProximityEngine {
     }
 
     void markUnlocked() {
+        lateConnection.clear();
         unlockPolicy.markUnlocked();
         unlockPath = UnlockPath.REGULAR_UNLOCK;
         unlockPathReachedNear = true;
-        resetPocketSamples();
+        clearPocketApproach();
+        pocketBroadcastFar = null;
+        pocketFarSince = -1;
         cancelPocketDeparture();
     }
 
@@ -184,6 +191,14 @@ final class CarProximityEngine {
 
     boolean officialWakeChosen() {
         return unlockPath == UnlockPath.OFFICIAL_WAKE;
+    }
+
+    boolean blocksUnlockProposal(GalaxyProximityPolicy.Proposal proposal) {
+        return unlockPathChosenThisApproach() && !(proposal.lateConnection() && officialWakeChosen());
+    }
+
+    boolean unlockDispatchedThisApproach() {
+        return unlockPath == UnlockPath.REGULAR_UNLOCK || unlockPath == UnlockPath.POCKET_UNLOCK;
     }
 
     boolean unlockPathChosenThisApproach() {
@@ -253,6 +268,7 @@ final class CarProximityEngine {
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
+        lateConnection.selectPlan(next);
         if (!Objects.equals(next, upcoming)) clearPocketApproach();
         if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
         if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) addressChangeFar = null;
@@ -332,6 +348,30 @@ final class CarProximityEngine {
         return true;
     }
 
+    void recordLateConnectionBroadcast(CarProximityEngine radio, CarTransport.Sample sample,
+                                       GalaxyUnlockProfiles.Choice choice) {
+        var policy = radio.unlockPolicy;
+        boolean far = choice != null && choice.equals(policy.sensitivity()) && policy.sustainedFarAt(sample.nowElapsedMs());
+        if (far && sample.atElapsedMs() - pocketRearmAfter >= tuning.returnDwellMs()) {
+            if (unlockDispatchedThisApproach()) clearUnlockPath();
+            pocketSuppressed = false;
+        }
+        if (pocketSuppressed || unlockDispatchedThisApproach()) return;
+        lateConnection.record(sample, choice, far, policy.medianRssi(), tuning);
+    }
+
+    void offerLateConnectionUnlock(CarTransport.Sample sample, GalaxyUnlockProfiles.Choice choice) {
+        if (choice == null || pocketSuppressed || unlockDispatchedThisApproach()
+                || !unlockPolicy.stableNearFor(choice, sample.nowElapsedMs())) return;
+        if (!lateConnection.take(sample, choice, tuning)) return;
+        clearPocketApproach();
+        pocketBroadcastFar = null;
+        lockPolicy.consume();
+        departureFarRun = false;
+        unlockPolicy.proposeLateConnection(sample.atElapsedMs());
+        recordTransition("UNLOCK:NEAR", "UNLOCK:LATE_CONNECTION", "verified_connection_after_broadcast_approach");
+    }
+
     void selectPocketPlan(GalaxyUnlockProfiles.Choice choice) {
         var next = choice != null && choice.pocketUnlock() ? choice : null;
         if (Objects.equals(pocketPlan, next)) return;
@@ -378,6 +418,9 @@ final class CarProximityEngine {
     void clearPocketApproach() { pocketApproach.clear(); }
 
     void suppressPocketVisit(long now) {
+        lateConnection.clear();
+        var proposal = unlockPolicy.pending(now);
+        if (proposal != null && proposal.lateConnection()) unlockPolicy.consume();
         clearPocketApproach();
         cancelPocketDeparture();
         pocketBroadcastFar = null;
@@ -397,6 +440,7 @@ final class CarProximityEngine {
     }
 
     void markPocketUnlocked(GalaxyProximityPolicy.Proposal proposal, long now, long wall, boolean awaitConfirmation) {
+        lateConnection.clear();
         if (!pocketApproach.delivered(proposal, now, awaitConfirmation)) clearPocketApproach();
         unlockPath = UnlockPath.POCKET_UNLOCK;
         pocketFarSince = -1;
@@ -519,6 +563,8 @@ final class CarProximityEngine {
         return observed;
     }
 
+    String waitingReason() { return waitingReason; }
+
     void setWaitingReason(String reason) {
         this.waitingReason = reason == null ? "" : reason;
     }
@@ -588,6 +634,7 @@ final class CarProximityEngine {
     }
 
     void reset() {
+        lateConnection.clear();
         revision = -1;
         unlockSelectionRevision = -1;
         upcoming = null;

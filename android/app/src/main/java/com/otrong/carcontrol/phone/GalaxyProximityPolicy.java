@@ -47,10 +47,12 @@ final class GalaxyProximityPolicy {
         Band(String label) { this.label = label; }
     }
     private record Sample(long at, int rssi) {}
-    enum ProposalSource { STANDARD, APPROACH_FALLBACK, POCKET_UNLOCK, POCKET_DEPARTURE }
+    enum ProposalSource { STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, POCKET_UNLOCK, POCKET_DEPARTURE }
     record Proposal(ControlDirection direction, long at, ProposalSource source) {
         Proposal(ControlDirection direction, long at) { this(direction, at, ProposalSource.STANDARD); }
         boolean approachFallback() { return source == ProposalSource.APPROACH_FALLBACK; }
+        boolean lateConnection() { return source == ProposalSource.LATE_CONNECTION; }
+        long minimumLockObservedAt(long wall, long elapsed) { return lateConnection() ? wall - (elapsed - at) : 0L; }
         boolean pocketUnlock() { return source == ProposalSource.POCKET_UNLOCK; }
         boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
     }
@@ -94,6 +96,15 @@ final class GalaxyProximityPolicy {
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
     boolean hasFreshSample(long now) { return lastSampleAt >= 0 && now - lastSampleAt <= tuning.sampleAgeMs(); }
+
+    boolean stableNearFor(GalaxyUnlockProfiles.Choice choice, long now) {
+        return visit == Visit.NEAR && band == Band.NEAR && hasFreshSample(now) && bandCount >= tuning.minSamples()
+                && lastSampleAt - bandSince >= tuning.nearDwellMs() && sensitivity.equals(choice);
+    }
+
+    void proposeLateConnection(long at) {
+        pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.LATE_CONNECTION);
+    }
 
     boolean confirmedFarAt(long now) {
         return hasFreshSample(now) && visit == Visit.AWAY && band == Band.FAR;

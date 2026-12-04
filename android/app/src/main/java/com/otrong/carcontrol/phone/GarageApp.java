@@ -418,7 +418,7 @@ public final class GarageApp extends Application {
     }
 
     boolean usesGalaxyKeyNotifications() {
-        return carKey != null && carKey.running() && carKey.hasEnabledAction() && carKey.prefersNotification();
+        return carKey != null && carKey.running() && carKey.canUseOfficialNotifications();
     }
 
     void syncNotificationListener() { MiHomeNotificationListener.syncBinding(this); }

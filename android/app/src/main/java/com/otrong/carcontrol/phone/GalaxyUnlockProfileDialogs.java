@@ -44,14 +44,21 @@ final class GalaxyUnlockProfileDialogs {
     private final ThemeDialogs dialogs;
     private final GalaxyUnlockProfiles profiles;
     private final Runnable onChanged;
+    private final boolean galaxy;
+    private final Runnable reviewVehicle;
+    private final Runnable keyUtility;
     private Runnable afterLocationPermission;
     private int listScrollY;
 
-    GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles, Runnable onChanged) {
+    GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles, Runnable onChanged,
+                              boolean galaxy, Runnable reviewVehicle, Runnable keyUtility) {
         this.activity = activity;
         this.dialogs = dialogs;
         this.profiles = profiles;
         this.onChanged = onChanged;
+        this.galaxy = galaxy;
+        this.reviewVehicle = reviewVehicle;
+        this.keyUtility = keyUtility;
     }
 
     AlertDialog show() {
@@ -98,6 +105,16 @@ final class GalaxyUnlockProfileDialogs {
                 list.dismiss();
             }), 8);
         }
+        LinearLayout key = surface();
+        add(key, heading("车辆与权限"), 0);
+        if (reviewVehicle != null) {
+            add(key, button("核对车机", () -> {
+                list.dismiss();
+                reviewVehicle.run();
+            }), 6);
+        }
+        add(key, button(galaxy ? "通知授权" : "打开领克 App", keyUtility), 6);
+        add(content, key, 18);
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
@@ -443,10 +460,12 @@ final class GalaxyUnlockProfileDialogs {
         add(fields, button, 7);
     }
 
-    private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance, Switch pocket) {
+    private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance,
+                                Switch pocket, Switch wake, Switch notification) {
         GalaxyUnlockProfiles.Actions value() {
             return new GalaxyUnlockProfiles.Actions(unlock.isChecked(), GalaxyUnlockProfiles.MIN_DBM + unlockDistance.getProgress(),
-                    lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress(), pocket.isChecked());
+                    lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress(),
+                    pocket.isChecked(), wake.isChecked(), notification != null && notification.isChecked());
         }
     }
 
@@ -461,6 +480,7 @@ final class GalaxyUnlockProfileDialogs {
             pocket.setEnabled(false);
             add(unlockDistance, label("此设备无接近传感器"), 2);
         }
+        Switch wake = addActionToggle(unlockDistance, "允许唤醒官方钥匙", settings.officialWake());
         add(content, unlockDistance, 0);
         Switch lock = addActionToggle(content, "离开上锁", settings.lock());
         LinearLayout lockDistance = group();
@@ -469,15 +489,24 @@ final class GalaxyUnlockProfileDialogs {
         add(content, lockDistance, 0);
         TextView gap = summary("同时启用时，上锁信号需比解锁弱至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm。");
         add(content, gap, 4);
+        LinearLayout route = group();
+        Switch notification = null;
+        if (galaxy) {
+            add(route, heading("控锁方式"), 0);
+            notification = addActionToggle(route, "优先官方通知", settings.preferNotification());
+            add(route, label("通知按钮可用时优先使用，其余情况使用官方小组件。"), 3);
+            add(content, route, 12);
+        }
         Runnable showDistances = () -> {
             unlockDistance.setVisibility(unlock.isChecked() ? View.VISIBLE : View.GONE);
             lockDistance.setVisibility(lock.isChecked() ? View.VISIBLE : View.GONE);
             gap.setVisibility(unlock.isChecked() && lock.isChecked() ? View.VISIBLE : View.GONE);
+            route.setVisibility(unlock.isChecked() || lock.isChecked() ? View.VISIBLE : View.GONE);
         };
         unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         showDistances.run();
-        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket);
+        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, wake, notification);
     }
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
@@ -499,8 +528,10 @@ final class GalaxyUnlockProfileDialogs {
         if (actions.unlock()) {
             labels.add("解锁 " + thresholdLabel(actions.unlockDbm()));
             if (actions.pocketUnlock()) labels.add("口袋补偿");
+            if (actions.officialWake()) labels.add("唤醒官方钥匙");
         }
         if (actions.lock()) labels.add("上锁 " + thresholdLabel(actions.lockDbm()));
+        if (!labels.isEmpty() && actions.preferNotification()) labels.add("优先官方通知");
         return labels.isEmpty() ? "未启用自动动作" : String.join(" · ", labels);
     }
 

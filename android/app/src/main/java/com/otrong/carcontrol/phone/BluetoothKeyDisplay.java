@@ -29,15 +29,27 @@ final class BluetoothKeyDisplay {
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
         String unlock = "";
         if (monitorUnlock) {
-            unlock = "靠近解锁 · " + switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
-                case WAITING, LEFT -> "等待连续远场";
-                case AWAY -> "已确认远场，等待稳定靠近";
-                case NEAR -> "已到近场，等待离开后重新判定";
-            };
+            unlock = "靠近解锁 · " + unlockDistanceStatus(engine);
         }
         if (!monitorLock) return unlock;
         String lock = "离开上锁 · " + lockDistanceStatus(engine, now);
         return unlock.isEmpty() ? lock : unlock + "\n" + lock;
+    }
+
+    private static String unlockDistanceStatus(CarProximityEngine engine) {
+        var proposal = engine.observed();
+        if (proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
+            if (!engine.waitingReason().isEmpty()) return engine.waitingReason();
+            if (proposal.lateConnection()) return "已确认靠近和本车连接，正在核对锁态";
+            return "已确认靠近，正在核对解锁条件";
+        }
+        return switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
+            case WAITING, LEFT -> "等待连续远场";
+            case AWAY -> "已确认远场，等待稳定靠近";
+            case NEAR -> engine.unlockDispatchedThisApproach() ? "已发出解锁请求，等待车况确认"
+                    : engine.officialWakeChosen() ? "已唤醒官方钥匙，等待车辆响应"
+                    : "已到近场，等待下一次靠近";
+        };
     }
 
     private static String lockDistanceStatus(CarProximityEngine engine, long now) {
@@ -45,7 +57,7 @@ final class BluetoothKeyDisplay {
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
         return switch (engine.activePolicy(ControlDirection.LOCK).visit()) {
             case WAITING, AWAY -> "等待确认近场";
-            case NEAR -> "已确认近场，等待持续远场";
+            case NEAR -> "已确认车旁，等待持续远离";
             case LEFT -> "已确认远场，等待再次靠近";
         };
     }
