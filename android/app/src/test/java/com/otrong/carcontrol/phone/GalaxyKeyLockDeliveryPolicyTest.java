@@ -22,41 +22,37 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
                 ControlDirection.LOCK, true, true, true, true));
     }
 
-    @Test public void allowsRetryOnlyAfterSixSecondsWhileStillFarAndUnconfirmed() {
+    @Test public void allowsRetryOnlyAfterSixSecondsWhileStillFarAndConfirmedUnlocked() {
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -90, -85, true, true, false, false, 5_999L));
+                false, true, true, true, -90, -90, -85, true, true, true, false, 5_999L));
         assertTrue(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -90, -85, true, true, false, false, 6_000L));
+                false, true, true, true, -90, -90, -85, true, true, true, false, 6_000L));
         // Exceeding 15s max retry window (e.g., 120s suspend) or not in LEFT visit must block retry.
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -90, -85, true, true, false, false, 15_001L));
+                false, true, true, true, -90, -90, -85, true, true, true, false, 15_001L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -90, -85, true, false, false, false, 6_000L));
+                false, true, true, true, -90, -90, -85, true, false, true, false, 6_000L));
         // Turning back (raw RSSI -68 / leaving FAR band) must cancel & block retry even if smoothed is -92.
         assertTrue(GalaxyKeyLockDeliveryPolicy.shouldCancelRetry(true, -68, -85, false, false, false));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -68, -92, -85, false, true, false, false, 6_000L));
+                false, true, true, true, -68, -92, -85, false, true, true, false, 6_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -92, -85, true, true, false, true, 6_000L));
+                false, true, true, true, -90, -92, -85, true, true, true, true, 6_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                true, true, true, true, -90, -90, -85, true, true, false, false, 6_000L));
+                true, true, true, true, -90, -90, -85, true, true, true, false, 6_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.canRetryNow(
-                false, true, true, true, -90, -90, -85, true, true, true, false, 6_000L));
+                false, true, true, true, -90, -90, -85, true, true, false, false, 6_000L));
     }
 
-    @Test public void eachLockRetryWaitsForItsOwnSingleRefresh() {
-        var first = new GalaxyKeyLockDeliveryPolicy.PendingRetry(5_000L, 100_000L, 1L);
-        assertFalse(first.refreshFinished());
-        assertTrue(first.beginRefresh());
-        assertFalse(first.refreshFinished());
-        assertFalse(first.beginRefresh());
-
-        var next = new GalaxyKeyLockDeliveryPolicy.PendingRetry(20_000L, 115_000L, 1L);
-        first.finishRefresh();
-        assertTrue(first.refreshFinished());
-        assertFalse(first.beginRefresh());
-        assertFalse(next.refreshFinished());
-        assertTrue(next.beginRefresh());
+    @Test public void lockRetryRequiresUnlockedReadbackAfterItsOwnDispatch() {
+        var pushedUnlocked = new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, false, 101_000L);
+        assertTrue(GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(pushedUnlocked, 100_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(pushedUnlocked, 101_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(pushedUnlocked, 102_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(
+                GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN, 100_000L, 105_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(
+                new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, true, 101_000L), 100_000L, 105_000L));
     }
 
     @Test public void requiresFreshConfirmedLockAfterUnlockForSecondaryUnlockRecovery() {

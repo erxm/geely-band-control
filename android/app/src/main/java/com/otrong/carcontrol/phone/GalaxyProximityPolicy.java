@@ -47,13 +47,14 @@ final class GalaxyProximityPolicy {
         Band(String label) { this.label = label; }
     }
     private record Sample(long at, int rssi) {}
-    enum ProposalSource { STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, POCKET_UNLOCK, POCKET_DEPARTURE }
+    enum ProposalSource { STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE }
     record Proposal(ControlDirection direction, long at, ProposalSource source) {
         Proposal(ControlDirection direction, long at) { this(direction, at, ProposalSource.STANDARD); }
         boolean approachFallback() { return source == ProposalSource.APPROACH_FALLBACK; }
         boolean lateConnection() { return source == ProposalSource.LATE_CONNECTION; }
         long minimumLockObservedAt(long wall, long elapsed) { return lateConnection() ? wall - (elapsed - at) : 0L; }
         boolean pocketUnlock() { return source == ProposalSource.POCKET_UNLOCK; }
+        boolean pocketResume() { return source == ProposalSource.POCKET_RESUME; }
         boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
     }
 
@@ -106,6 +107,14 @@ final class GalaxyProximityPolicy {
 
     void proposeLateConnection(long at) {
         pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.LATE_CONNECTION);
+    }
+
+    void resumePocketApproach(long at) {
+        pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.POCKET_RESUME);
+    }
+
+    void clearPocketResume() {
+        if (pending != null && pending.pocketResume()) pending = null;
     }
 
     boolean confirmedFarAt(long now) {

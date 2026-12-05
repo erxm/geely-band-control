@@ -44,13 +44,7 @@ public final class CarProximityEngineTest {
         assertNull(engine.nextProposal(t + 2_000));
     }
 
-    @Test public void refreshFallbackTimeoutAndCapabilityPackContract() {
-        CarProximityEngine engine = new CarProximityEngine();
-        assertTrue(engine.beginRefreshIfNeeded(1_000));
-        assertFalse(engine.beginRefreshIfNeeded(2_000));
-        assertFalse(engine.isRefreshTimedOut(8_999, CarProximityEngine.DEFAULT_REFRESH_TIMEOUT_MS));
-        assertTrue(engine.isRefreshTimedOut(9_000, CarProximityEngine.DEFAULT_REFRESH_TIMEOUT_MS));
-
+    @Test public void galaxyCapabilityPackContract() {
         ModuleRegistry.CarKey galaxyKey = ModuleRegistry.CarKey.forBrand(BrandConfig.GALAXY);
         assertNotNull(galaxyKey);
         CapabilityPack pack = galaxyKey.capabilityPack();
@@ -58,6 +52,15 @@ public final class CarProximityEngineTest {
         assertTrue(pack.supportsProximity(CarAction.LOCK, ControlDirection.LOCK));
         assertTrue(pack.supportsProximity(CarAction.LOCK, ControlDirection.UNLOCK));
         assertFalse(pack.supportsProximity(CarAction.FIND, null));
+    }
+
+    @Test public void keepsTheMostRecentFiftyBluetoothTransitions() {
+        var engine = new CarProximityEngine();
+        for (int i = 0; i < 60; i++) engine.syncSettings(i, i);
+        var history = engine.recentTransitions();
+        assertEquals(50, history.size());
+        assertEquals("sync_revision=10", history.get(0).detail());
+        assertEquals("sync_revision=59", history.get(49).detail());
     }
 
     @Test public void longestRangeUnlockGivesAConfirmedReturnPriorityOverOldDeparture() {

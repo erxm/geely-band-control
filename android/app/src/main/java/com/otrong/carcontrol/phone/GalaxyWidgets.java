@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 class GalaxyWidgets implements BrandAdapter {
@@ -53,6 +54,8 @@ class GalaxyWidgets implements BrandAdapter {
     interface RefreshResult {
         void accept(String state, String note);
     }
+
+    record StatusPush(long receivedAt, long officialAt) {}
 
     static final class Card {
         final int id;
@@ -106,6 +109,7 @@ class GalaxyWidgets implements BrandAdapter {
         boolean receivedSameTime;
         boolean sawLoading;
         boolean waitingForButton;
+        boolean observedPassively;
 
         Refresh(Card card) {
             this.card = card;
@@ -118,6 +122,7 @@ class GalaxyWidgets implements BrandAdapter {
     private final SharedPreferences prefs;
     private final Handler main;
     private final IntConsumer onChange;
+    private Consumer<StatusPush> statusPushListener;
     private final AppWidgetManager manager;
     private final AppWidgetHost host;
     final BrandConfig config;
@@ -166,16 +171,22 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         @Override public void updateAppWidget(RemoteViews views) {
+            long receivedAt = System.currentTimeMillis();
             super.updateAppWidget(views);
             layout = layoutName(views);
             revision++;
             Card card = cards.get(getAppWidgetId());
             if (card != null && card.view == this) {
-                recordReading(card);
+                var push = recordReading(card, receivedAt);
+                if (push != null && statusPushListener != null) statusPushListener.accept(push);
                 // The visible host may need a layout pass before its new buttons have bounds.
                 main.post(() -> onChange.accept(card.id));
             }
         }
+    }
+
+    void setStatusPushListener(Consumer<StatusPush> listener) {
+        statusPushListener = listener;
     }
 
     void setListening(boolean active) {
@@ -437,7 +448,7 @@ class GalaxyWidgets implements BrandAdapter {
         return slots;
     }
 
-    private void recordReading(Card card) {
+    private StatusPush recordReading(Card card, long receivedAt) {
         if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
@@ -446,34 +457,51 @@ class GalaxyWidgets implements BrandAdapter {
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
-            return;
+            return null;
         }
         boolean normal = hasNormalLayout(card);
-        if (normal && card == primary()) watchLynkRefresh(card);
+        boolean primaryKeyCard = card == primary() && (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO);
+        if (normal && primaryKeyCard) watchPrimaryRefresh(card);
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
-        if (responding && normal && tree.loading(card.view)) {
-            refresh.sawLoading = tree.refreshLoading(card.view);
-            if (refresh.waitingForButton && refresh.sawLoading) waitForRefreshResult();
+        if (normal && tree.loading(card.view)) {
+            if (responding) {
+                refresh.sawLoading = tree.refreshLoading(card.view);
+                if (refresh.waitingForButton && refresh.sawLoading) waitForRefreshResult();
+            }
+            if (primaryKeyCard) {
+                card.validReading = false;
+                return null;
+            }
         }
-        VehicleStatus update = normal ? tree.read(card.view, System.currentTimeMillis(), ZoneId.systemDefault())
+        long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
+        VehicleStatus update = normal ? tree.read(card.view, readingAt, ZoneId.systemDefault())
                 : VehicleStatus.EMPTY;
-        card.validReading = update.updatedAt() != 0 && update.updatedAt() >= card.latest.updatedAt();
+        long previousTime = card.latest.updatedAt();
+        card.validReading = update.updatedAt() != 0 && update.updatedAt() >= previousTime;
         if (!card.validReading) {
             if (responding) retryLynkRefreshButton(card);
-            return;
+            return null;
         }
         card.latest = update;
-        if (!responding) return;
+        boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
+        if (!responding) {
+            boolean newReading = update.updatedAt() > previousTime
+                    && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
+            return canLogPush && refresh == null && newReading ? new StatusPush(receivedAt, update.updatedAt()) : null;
+        }
         if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(), refresh.sawLoading)) {
+            boolean passive = refresh.observedPassively;
             if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
                 card.refreshCompletedAt = SystemClock.elapsedRealtime();
             }
             finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
                     ? "已收到更新的车况" : "官方车况刷新已完成");
+            return canLogPush && passive ? new StatusPush(receivedAt, update.updatedAt()) : null;
         } else {
             refresh.receivedSameTime = true;
             retryLynkRefreshButton(card);
         }
+        return null;
     }
 
     static boolean refreshResponseConfirmed(long previousTime, long reportedTime, boolean sawLoading) {
@@ -711,7 +739,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     static boolean lockReadingFresh(long reportedAt, long completedAt, long now, long elapsedNow) {
-        if (reportedAt <= 0) return false;
+        if (reportedAt <= 0 || reportedAt > now) return false;
         long officialAge = now - reportedAt;
         long refreshAge = elapsedNow - completedAt;
         return (completedAt >= 0 && refreshAge >= 0 && refreshAge <= PHONE_KEY_LOCK_MAX_AGE_MS)
@@ -786,7 +814,7 @@ class GalaxyWidgets implements BrandAdapter {
             result.accept("blocked", "请先添加" + config.name + "小组件");
             return;
         }
-        watchLynkRefresh(card);
+        watchPrimaryRefresh(card);
         if (refresh != null && refresh.card == card) {
             refresh.waiters.add(result);
             return;
@@ -846,10 +874,12 @@ class GalaxyWidgets implements BrandAdapter {
         return refresh;
     }
 
-    private void watchLynkRefresh(Card card) {
-        if (refresh == null && config == BrandConfig.LYNKCO && card.latest.updatedAt() > 0 && hasNormalLayout(card)
+    private void watchPrimaryRefresh(Card card) {
+        if (refresh == null && card.latest.updatedAt() > 0 && hasNormalLayout(card)
                 && tree.refreshLoading(card.view) && !tree.confirmationVisible(card.view)) {
-            startRefresh(card, REFRESH_TIMEOUT_MS).sawLoading = true;
+            var observed = startRefresh(card, REFRESH_TIMEOUT_MS);
+            observed.sawLoading = true;
+            observed.observedPassively = true;
         }
     }
 
@@ -974,7 +1004,7 @@ class GalaxyWidgets implements BrandAdapter {
         Card card = new Card(id, view, bindings);
         cards.put(id, card);
         layoutForScan(card);
-        recordReading(card);
+        recordReading(card, 0L);
     }
 
     private void layoutForScan(Card card) {

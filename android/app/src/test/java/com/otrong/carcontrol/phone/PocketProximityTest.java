@@ -109,6 +109,87 @@ public class PocketProximityTest {
         assertTrue(rig.engine.nextProposal(rig.now).pocketUnlock());
     }
 
+    @Test public void brieflyTakingOutThePhoneRequiresASecondCoveredDwellWithinTheOriginalWindow() {
+        for (var tuning : List.of(GalaxyProximityPolicy.Tuning.DEFAULT, LYNK)) {
+            var rig = new Ranging(true, tuning);
+            var original = rig.approach();
+            assertNotNull(original);
+            rig.engine.observeProposal(original, rig.now);
+            rig.engine.setWaitingReason("等待官方卡片同步车况");
+            rig.engine.markWaitingForLockReadback();
+            rig.coveredAt = -1;
+            rig.engine.updatePocketCover(rig.coveredAt);
+            assertNull(rig.engine.nextProposal(rig.now));
+            assertEquals("", rig.engine.observeProposal(null, rig.now));
+            assertFalse(rig.engine.isProposalValid(ControlDirection.UNLOCK, 1, rig.now, original, LocalDateTime.now()));
+
+            rig.send(-83, 2);
+            rig.coveredAt = rig.now;
+            rig.send(-83, 2);
+            assertNull(rig.engine.nextProposal(rig.now));
+            rig.send(-83, 1);
+            var resumed = rig.engine.nextProposal(rig.now);
+            assertNotNull(resumed);
+            assertTrue(resumed.pocketUnlock());
+            assertNotSame(original, resumed);
+            assertEquals(original.at(), resumed.at());
+            assertEquals("", rig.engine.observeProposal(resumed, rig.now));
+
+            while (rig.now <= original.at() + tuning.requestAgeMs()) rig.send(-83, 1);
+            assertNull(rig.engine.nextProposal(rig.now));
+        }
+    }
+
+    @Test public void pocketToOrdinaryNearCanRecheckAfterMissingSamplesWithoutCancelling() {
+        var rig = new Ranging(true);
+        var original = rig.approach();
+        assertNotNull(original);
+        rig.engine.observeProposal(original, rig.now);
+        rig.engine.setWaitingReason("等待官方卡片同步车况");
+        rig.engine.markWaitingForLockReadback();
+
+        rig.send(-66, 4);
+        var ordinary = rig.engine.nextProposal(rig.now);
+        assertNotNull(ordinary);
+        assertEquals(GalaxyProximityPolicy.ProposalSource.STANDARD, ordinary.source());
+        assertEquals("", rig.engine.observeProposal(ordinary, rig.now));
+        assertEquals("", rig.engine.unlockEndReason());
+        rig.engine.setWaitingReason("等待官方卡片同步车况");
+        rig.engine.markWaitingForLockReadback();
+
+        rig.coveredAt = -1;
+        rig.engine.updatePocketCover(rig.coveredAt);
+        rig.now += 3_001;
+        assertNull(rig.engine.nextProposal(rig.now));
+        assertEquals("", rig.engine.observeProposal(null, rig.now));
+        rig.send(-65, 2);
+        assertNull(rig.engine.nextProposal(rig.now));
+        rig.send(-65, 1);
+        var resumed = rig.engine.nextProposal(rig.now);
+        assertNotNull(resumed);
+        assertTrue(resumed.pocketResume());
+        assertEquals(original.at(), resumed.at());
+        assertEquals("", rig.engine.observeProposal(resumed, rig.now));
+
+        rig.engine.consumeProposal(resumed);
+        rig.send(-65, 4);
+        assertNull(rig.engine.nextProposal(rig.now));
+    }
+
+    @Test public void aConfirmedDisconnectDiscardsThePocketRecovery() {
+        var rig = new Ranging(true);
+        rig.engine.setAclConnected(true, rig.now);
+        assertNotNull(rig.approach());
+        rig.coveredAt = -1;
+        rig.engine.updatePocketCover(rig.coveredAt);
+        rig.engine.setAclConnected(false, rig.now);
+        rig.engine.resetRangingAfterDisconnect(rig.now);
+        rig.engine.setAclConnected(true, rig.now);
+        rig.coveredAt = rig.now;
+        rig.send(-66, 7);
+        assertNull(rig.engine.nextProposal(rig.now));
+    }
+
     @Test public void lynkConfirmationKeepsCheckingCoverageAndDistanceAfterTheFirstClick() {
         var rig = new Ranging(true, LYNK);
         var proposal = rig.approach();
