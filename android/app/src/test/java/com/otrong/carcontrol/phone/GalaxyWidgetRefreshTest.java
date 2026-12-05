@@ -24,5 +24,6 @@ public final class GalaxyWidgetRefreshTest {
     @Test public void independentlyFreshOfficialTimeIsStillUsable() {
         assertTrue(GalaxyWidgets.lockReadingFresh(60_000, -1, 90_000, 10_000));
         assertFalse(GalaxyWidgets.lockReadingFresh(60_000, -1, 59_999, 10_000));
+        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 59_999, 10_001));
     }
 }

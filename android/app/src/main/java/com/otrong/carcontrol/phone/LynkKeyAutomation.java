@@ -85,7 +85,7 @@ final class LynkKeyAutomation {
         appendTransitions(all, connectedTransitions, "连接态");
         appendTransitions(all, broadcastTransitions, "广播测距");
         all.sort(Comparator.comparingLong(CarProximityEngine.TransitionEntry::timeMs));
-        return List.copyOf(all.subList(Math.max(0, all.size() - 20), all.size()));
+        return List.copyOf(all.subList(Math.max(0, all.size() - CarProximityEngine.TRANSITION_LIMIT), all.size()));
     }
 
     private static void appendTransitions(List<CarProximityEngine.TransitionEntry> out,

@@ -458,14 +458,14 @@ final class ActionRouter {
             return new DispatchResult("blocked", "顶部小组件或授权已变化，请重新核对本车");
         }
         var check = widgets.checkAutomaticLock(System.currentTimeMillis());
-        if (check.needsRefresh()) return new DispatchResult("refresh", check.reason());
+        if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
         if (minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
-            return new DispatchResult("refresh", "等待连上本车后的官方锁态");
+            return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
         if (last != null && check.target() != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
-            return new DispatchResult("refresh", "等待上次自动车锁操作之后的新车况");
+            return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
         }
         if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "顶部卡片已显示闭锁" : "顶部卡片已显示解锁");

@@ -151,6 +151,8 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private void checkObservedRefresh(Context context, Resources resources) throws Exception {
         var widgets = new LynkWidgets(context, context.getSharedPreferences("lynk_refresh_fixture", Context.MODE_PRIVATE),
                 new Handler(Looper.getMainLooper()), id -> {}, BRAND);
+        var pushes = new ArrayList<GalaxyWidgets.StatusPush>();
+        widgets.setStatusPushListener(pushes::add);
         var view = widgets.new HostedView(context);
         var card = new GalaxyWidgets.Card(view.getAppWidgetId(), view, new ArrayList<>());
         var cards = GalaxyWidgets.class.getDeclaredField("cards");
@@ -168,6 +170,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         expect(!widgets.showingPrimaryRefresh(), "login loading cannot start vehicle refresh");
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(widgets.freshLockObservedAt(card, System.currentTimeMillis()) == 0, "same minute without refresh");
+        expect(pushes.isEmpty(), "stale and repeated frames are not logged as new pushes");
 
         view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
         expect(widgets.showingPrimaryRefresh(), "watch real official loading");
@@ -177,6 +180,8 @@ public final class LynkCardInstrumentation extends Instrumentation {
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(result.equals(List.of("refreshed")) && widgets.read().updatedAt() == reading
                 && widgets.freshLockObservedAt(card, System.currentTimeMillis()) > 0, "same-minute official response");
+        expect(pushes.size() == 1 && pushes.get(0).officialAt() == reading
+                && pushes.get(0).receivedAt() > reading, "passive response logs both timestamps");
 
         View icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
         expect(icon != null && icon.getVisibility() == View.VISIBLE && !icon.hasOnClickListeners(),
@@ -191,6 +196,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
         expect(offscreen.isEmpty(), "loading frame must not complete refresh");
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(offscreen.equals(List.of("refreshed")), "use the valid response to the offscreen click");
+        expect(pushes.size() == 1, "an app-requested refresh does not duplicate the passive push log");
 
         icon = view.findViewById(id(resources, BRAND.packageName, BRAND.refresh, "id"));
         icon.setOnClickListener(null);

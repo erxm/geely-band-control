@@ -219,11 +219,12 @@ final class WearDiagnostics {
             }
         }
 
-        out.append("--- 最近蓝牙钥匙状态机转移（最多 20 条） ---\n");
+        out.append("--- 最近蓝牙钥匙状态机转移（最多 ").append(CarProximityEngine.TRANSITION_LIMIT).append(" 条） ---\n");
         if (transitions == null || transitions.isEmpty()) {
             out.append("暂无状态机转移记录\n");
         } else {
-            for (int i = transitions.size() - 1; i >= 0; i--) {
+            int first = Math.max(0, transitions.size() - CarProximityEngine.TRANSITION_LIMIT);
+            for (int i = transitions.size() - 1; i >= first; i--) {
                 CarProximityEngine.TransitionEntry item = transitions.get(i);
                 out.append('[').append(time.format(new Date(item.timeMs()))).append("] ")
                         .append(item.fromState()).append(" -> ").append(item.toState());

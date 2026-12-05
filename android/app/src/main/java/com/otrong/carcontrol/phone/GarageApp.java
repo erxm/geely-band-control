@@ -17,6 +17,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -29,6 +32,7 @@ public final class GarageApp extends Application {
     final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
+    private static final DateTimeFormatter OFFICIAL_STATUS_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm");
     private static final String ARMED_CARD_ID = "armedCardId";
     private static final String ARMED_BRAND = "armedBrand";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
@@ -136,9 +140,15 @@ public final class GarageApp extends Application {
 
     private GalaxyWidgets createWidgets() {
         int generation = ++widgetGeneration;
-        return ModuleRegistry.openBrand(brand, this, prefs, main, id -> {
+        var host = ModuleRegistry.openBrand(brand, this, prefs, main, id -> {
             if (generation == widgetGeneration) onWidgetChange(id);
         });
+        host.setStatusPushListener(push -> {
+            if (generation != widgetGeneration) return;
+            String reported = OFFICIAL_STATUS_TIME.format(Instant.ofEpochMilli(push.officialAt()).atZone(ZoneId.systemDefault()));
+            appendEvent(new UiEvent(push.receivedAt(), "收到" + brand.name + "官方车况推送", "车况更新时间 " + reported, false));
+        });
+        return host;
     }
 
     boolean needsBrandSelection() { return !modules.hasBrand(); }
@@ -369,7 +379,11 @@ public final class GarageApp extends Application {
     }
 
     void appendEvent(String title, String detail, boolean warning) {
-        uiEvents.add(new UiEvent(System.currentTimeMillis(), title, detail, warning));
+        appendEvent(new UiEvent(System.currentTimeMillis(), title, detail, warning));
+    }
+
+    private void appendEvent(UiEvent event) {
+        uiEvents.add(event);
         if (uiEvents.size() > 40) uiEvents.remove(0);
         saveUiEvents();
     }

@@ -17,6 +17,7 @@ final class PocketApproach {
     private int nearCount;
     private long lastAt = -1;
     private GalaxyProximityPolicy.Proposal proposal;
+    private long qualifiedAt = -1;
     private long confirmationUntil = -1;
 
     static int threshold(int nearDbm, int farDbm) {
@@ -26,47 +27,60 @@ final class PocketApproach {
 
     void record(GalaxyUnlockProfiles.Choice choice, long coveredAt, int nearDbm, int raw, int median, int smooth,
                 long at, GalaxyProximityPolicy.Tuning tuning) {
-        if (coveredAt < 0 || choice == null || nearDbm >= choice.dbm()) {
+        if (choice == null || nearDbm >= choice.dbm()) {
             clear();
             return;
         }
-        if (at < coveredAt) return;
-        if (!Objects.equals(profile, choice) || coveredSince != coveredAt || threshold != nearDbm
-                || lastAt >= 0 && at - lastAt > GalaxyProximityPolicy.SAMPLE_AGE_MS) {
-            if (confirmationUntil >= 0) {
-                clear();
-                return;
-            }
+        if (!Objects.equals(profile, choice) || threshold != nearDbm
+                || qualifiedAt >= 0 && at - qualifiedAt > tuning.requestAgeMs() && confirmationUntil < 0) {
             clear();
             profile = choice;
-            coveredSince = coveredAt;
             threshold = nearDbm;
         }
+        if (coveredSince != coveredAt || lastAt >= 0 && at - lastAt > GalaxyProximityPolicy.SAMPLE_AGE_MS) {
+            boolean confirming = confirmationUntil >= 0;
+            suspend();
+            if (confirming) return;
+            coveredSince = coveredAt;
+        }
+        if (coveredAt < 0 || at < coveredAt) return;
         lastAt = at;
         if (raw < threshold || median < threshold || smooth < threshold) {
-            if (confirmationUntil >= 0 || proposal != null) {
+            if (confirmationUntil >= 0) {
                 clear();
                 return;
             }
             seenBelow |= raw < threshold;
             nearSince = -1;
             nearCount = 0;
+            proposal = null;
             return;
         }
-        if (!seenBelow || proposal != null) return;
+        if ((!seenBelow && qualifiedAt < 0) || proposal != null) return;
         if (nearSince < 0) nearSince = at;
         if (nearCount < tuning.minSamples()) nearCount++;
         if (nearCount >= tuning.minSamples() && at - nearSince >= tuning.nearDwellMs()
                 && at - coveredSince >= COVER_DWELL_MS) {
-            proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, at,
+            if (qualifiedAt < 0) qualifiedAt = at;
+            proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, qualifiedAt,
                     GalaxyProximityPolicy.ProposalSource.POCKET_UNLOCK);
         }
     }
 
     GalaxyProximityPolicy.Proposal pending(long now, long requestAgeMs) {
         if (confirmationUntil >= 0 || proposal == null) return null;
-        if (!fresh(now) || now - proposal.at() > requestAgeMs) clear();
+        if (qualifiedAt(now, requestAgeMs) < 0) clear();
+        else if (!fresh(now)) suspend();
         return proposal;
+    }
+
+    long qualifiedAt(long now, long requestAgeMs) {
+        return confirmationUntil < 0 && qualifiedAt >= 0 && now >= qualifiedAt && now - qualifiedAt <= requestAgeMs
+                ? qualifiedAt : -1;
+    }
+
+    void updateCover(long coveredAt) {
+        if (coveredSince >= 0 && coveredSince != coveredAt) suspend();
     }
 
     boolean canConfirm(GalaxyProximityPolicy.Proposal expected, GalaxyUnlockProfiles.Choice choice,
@@ -93,14 +107,28 @@ final class PocketApproach {
         return lastAt >= 0 && now >= lastAt && now - lastAt <= GalaxyProximityPolicy.SAMPLE_AGE_MS;
     }
 
-    void clear() {
-        profile = null;
+    /** A brief sensor or sample interruption invalidates the run and any previously issued proposal. */
+    void suspend() {
+        if (confirmationUntil >= 0) {
+            clear();
+            return;
+        }
+        resetNearRun();
+    }
+
+    private void resetNearRun() {
         coveredSince = -1;
         seenBelow = false;
         nearSince = -1;
         nearCount = 0;
         lastAt = -1;
         proposal = null;
+    }
+
+    void clear() {
+        profile = null;
+        qualifiedAt = -1;
         confirmationUntil = -1;
+        resetNearRun();
     }
 }

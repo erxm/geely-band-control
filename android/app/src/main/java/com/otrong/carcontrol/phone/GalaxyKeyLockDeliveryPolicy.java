@@ -20,17 +20,10 @@ final class GalaxyKeyLockDeliveryPolicy {
     }
 
     static final class PendingRetry {
-        private enum Refresh { NOT_STARTED, IN_PROGRESS, FINISHED }
-
         final long sentAtMs;
         final long sentWallMs;
         final long manualDispatchSeq;
         final int departureLimitDbm;
-        private Refresh refresh = Refresh.NOT_STARTED;
-
-        PendingRetry(long sentAtMs, long sentWallMs, long manualDispatchSeq) {
-            this(sentAtMs, sentWallMs, manualDispatchSeq, Integer.MAX_VALUE);
-        }
 
         PendingRetry(long sentAtMs, long sentWallMs, long manualDispatchSeq, int departureLimitDbm) {
             this.sentAtMs = sentAtMs;
@@ -38,16 +31,6 @@ final class GalaxyKeyLockDeliveryPolicy {
             this.manualDispatchSeq = manualDispatchSeq;
             this.departureLimitDbm = departureLimitDbm;
         }
-
-        boolean beginRefresh() {
-            if (refresh != Refresh.NOT_STARTED) return false;
-            refresh = Refresh.IN_PROGRESS;
-            return true;
-        }
-
-        void finishRefresh() { refresh = Refresh.FINISHED; }
-
-        boolean refreshFinished() { return refresh == Refresh.FINISHED; }
     }
 
     private GalaxyKeyLockDeliveryPolicy() {}
@@ -92,7 +75,7 @@ final class GalaxyKeyLockDeliveryPolicy {
                                boolean officialConnected, boolean signalFresh,
                                int rawRssi, int smoothedRssi, int farDbm,
                                boolean inFarBand, boolean inSameDepartureRun,
-                               boolean confirmedLockedAfterDispatch, boolean manualControlIntervened,
+                               boolean confirmedUnlockedAfterDispatch, boolean manualControlIntervened,
                                long elapsedSinceDeliveryMs) {
         return !retryUsed
                 && autoLockEnabled
@@ -100,7 +83,7 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && signalFresh
                 && inFarBand
                 && inSameDepartureRun
-                && !confirmedLockedAfterDispatch
+                && confirmedUnlockedAfterDispatch
                 && !manualControlIntervened
                 && elapsedSinceDeliveryMs >= RETRY_DELAY_MS
                 && elapsedSinceDeliveryMs <= MAX_RETRY_WINDOW_MS
@@ -118,7 +101,7 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && (nowMs - lockObservedAtMs) <= MAX_CONFIRMED_LOCK_AGE_MS;
     }
 
-    static boolean confirmsPocketUnlock(LockEvidence evidence, long afterWallMs, long nowWallMs) {
+    static boolean confirmsUnlockedAfter(LockEvidence evidence, long afterWallMs, long nowWallMs) {
         return hasFreshConfirmedLock(evidence.known() && !evidence.conflict() && !evidence.locked(),
                 evidence.observedWallMs(), afterWallMs, nowWallMs);
     }
